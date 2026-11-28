@@ -173,9 +173,99 @@ pub enum ExternalStudyInputStream {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExternalStudyPlotKind {
     Line,
+    LineWithBreaks,
     StepLine,
     Histogram,
+    Columns,
     Area,
+    Circles,
+    Cross,
+}
+
+/// Horizontal text alignment for study-owned boxes and table cells.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExternalStudyTextAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// Vertical text alignment inside study-owned boxes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExternalStudyTextVAlign {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+/// Semantic font/marker size scale for study-owned labels, shapes, boxes, and table cells.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExternalStudyTextSize {
+    Tiny,
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl ExternalStudyTextSize {
+    #[must_use]
+    pub const fn scale_factor(self) -> f64 {
+        match self {
+            Self::Tiny => 0.74,
+            Self::Small => 0.86,
+            Self::Normal => 1.0,
+            Self::Large => 1.22,
+        }
+    }
+}
+
+/// Semantic vector marker or callout shape for study-owned labels (`plot_shape` / `label.new`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExternalStudyLabelShape {
+    #[default]
+    Pill,
+    CalloutUp,
+    CalloutDown,
+    CalloutLeft,
+    CalloutRight,
+    TextOnly,
+    Circle,
+    TriangleUp,
+    TriangleDown,
+    ArrowUp,
+    ArrowDown,
+    Diamond,
+    Square,
+    Cross,
+    Flag,
+}
+
+/// Per-output presentation refinements (line style, horizontal bar offset, histogram baseline,
+/// decimal precision, and price-line/value-chip toggles).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExternalStudyOutputPresentation {
+    pub line_style: Option<ExternalStudyLineStyle>,
+    pub bar_offset: i32,
+    pub histbase: Option<f64>,
+    pub precision: Option<u8>,
+    pub price_line_visible: Option<bool>,
+    pub last_value_visible: Option<bool>,
+}
+
+/// One bar-aligned custom OHLC candle/bar emitted by an external study (`plotcandle` / `plotbar`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExternalStudyCandleBar {
+    pub timestamp_unix_nanos: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub body_color_rgba: Option<u32>,
+    pub wick_color_rgba: Option<u32>,
+    pub border_color_rgba: Option<u32>,
 }
 
 /// Viewport corner anchor for a study-owned dashboard table.
@@ -206,8 +296,16 @@ pub struct ExternalStudySceneLine {
     pub extend_right: bool,
 }
 
+/// Study-owned shaded fill connecting two [`ExternalStudySceneLine`] objects in the same study.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExternalStudySceneLineFill {
+    pub first_object_id: u64,
+    pub second_object_id: u64,
+    pub color_rgba: u32,
+}
+
 /// Study-owned shaded rectangle between two `(timestamp_unix_nanos, price)` corners.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalStudySceneBox {
     pub left_unix_nanos: i64,
     pub top: f64,
@@ -216,16 +314,25 @@ pub struct ExternalStudySceneBox {
     pub border_color_rgba: Option<u32>,
     pub fill_color_rgba: Option<u32>,
     pub border_width: u8,
+    pub border_style: ExternalStudyLineStyle,
+    pub extend_left: bool,
+    pub extend_right: bool,
+    pub text: Option<String>,
+    pub text_color_rgba: Option<u32>,
+    pub text_halign: ExternalStudyTextAlign,
+    pub text_valign: ExternalStudyTextVAlign,
+    pub text_size: ExternalStudyTextSize,
 }
 
 /// Study-owned polyline connecting `(timestamp_unix_nanos, price)` vertices.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalStudyScenePolyline {
     pub points: Vec<(i64, f64)>,
     pub closed: bool,
     pub line_color_rgba: u32,
     pub fill_color_rgba: Option<u32>,
     pub width: u8,
+    pub style: ExternalStudyLineStyle,
 }
 
 /// Label anchor placement relative to `(x_unix_nanos, y)`.
@@ -239,8 +346,8 @@ pub enum ExternalStudyLabelPlacement {
     Left,
 }
 
-/// Study-owned text annotation anchored at `(timestamp_unix_nanos, price)`.
-#[derive(Clone, Debug, PartialEq)]
+/// Study-owned text annotation or vector marker anchored at `(timestamp_unix_nanos, price)`.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalStudySceneLabel {
     pub x_unix_nanos: i64,
     pub y: f64,
@@ -248,16 +355,23 @@ pub struct ExternalStudySceneLabel {
     pub text_color_rgba: u32,
     pub background_color_rgba: Option<u32>,
     pub placement: ExternalStudyLabelPlacement,
+    pub shape: ExternalStudyLabelShape,
+    pub size: ExternalStudyTextSize,
 }
 
 /// One cell inside an [`ExternalStudySceneTable`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExternalStudySceneTableCell {
     pub row: u16,
     pub col: u16,
     pub text: String,
     pub text_color_rgba: Option<u32>,
     pub background_color_rgba: Option<u32>,
+    pub align: Option<ExternalStudyTextAlign>,
+    pub text_size: ExternalStudyTextSize,
+    pub bold: bool,
+    pub colspan: u16,
+    pub rowspan: u16,
 }
 
 /// Study-owned viewport-anchored grid table.
@@ -268,6 +382,7 @@ pub struct ExternalStudySceneTable {
     pub cols: u16,
     pub border_color_rgba: Option<u32>,
     pub background_color_rgba: Option<u32>,
+    pub border_width: u8,
     pub cells: Vec<ExternalStudySceneTableCell>,
 }
 
@@ -275,13 +390,14 @@ pub struct ExternalStudySceneTable {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExternalStudySceneObject {
     Line(ExternalStudySceneLine),
+    LineFill(ExternalStudySceneLineFill),
     Box(ExternalStudySceneBox),
     Polyline(ExternalStudyScenePolyline),
     Label(ExternalStudySceneLabel),
     Table(ExternalStudySceneTable),
 }
 
-/// Line stroke pattern for study-owned horizontal levels.
+/// Line stroke pattern for study-owned horizontal levels, lines, boxes, and polylines.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ExternalStudyLineStyle {
     #[default]
@@ -299,12 +415,15 @@ pub struct ExternalStudyLevel {
     pub title: Option<String>,
 }
 
-/// Study-owned shaded band between two scalar outputs of the same study.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Study-owned shaded band between two scalar outputs of the same study (supports uniform,
+/// vertical top-to-bottom gradient, or per-bar dynamic cloud colors).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExternalStudyFill {
     pub first_output_index: usize,
     pub second_output_index: usize,
     pub color_rgba: u32,
+    pub bottom_color_rgba: Option<u32>,
+    pub per_bar_colors: Vec<(i64, u32)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -380,7 +499,7 @@ pub struct ExternalStudyOutputInfo {
     pub input_requirements: ExternalStudyInputRequirements,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ExternalStudyOutputState {
     pub(crate) series_id: SeriesId,
     generation: u64,
@@ -393,6 +512,7 @@ pub(crate) struct ExternalStudyOutputState {
     output_visible: bool,
     study_visible: bool,
     momentum_histogram: bool,
+    presentation: Option<ExternalStudyOutputPresentation>,
     pub(crate) options_volume: bool,
     pub(crate) open_interest: bool,
     open_interest_options: OpenInterestOptions,
@@ -501,29 +621,41 @@ impl ChartEngine {
         }
         validate_descriptor(descriptor)?;
         let columns = prepare_columns(timestamps_unix_nanos, values)?;
-        let existing = self
-            .external_study_outputs
-            .get(&key)
-            .map(|state| (state.series_id, state.output_visible, state.study_visible));
-        let (series_id, output_visible, study_visible) = if let Some(existing) = existing {
-            set_series_data(self, existing.0, &columns)?;
-            existing
-        } else {
-            if self.external_study_outputs.len() >= MAX_EXTERNAL_STUDY_OUTPUTS {
-                return Err(ExternalStudyError::CapacityExceeded);
-            }
-            // An output that first arrives while its study is hidden joins it hidden.
-            let study_visible = self.external_study_visible(study_id).unwrap_or(true);
-            let series_id = self.install_new_external_study_series(
-                study_id,
-                output_index,
-                descriptor,
-                &columns,
-            )?;
-            self.set_series_visible(series_id, study_visible);
-            (series_id, true, study_visible)
-        };
+        let existing = self.external_study_outputs.get(&key).map(|state| {
+            (
+                state.series_id,
+                state.output_visible,
+                state.study_visible,
+                state.presentation,
+            )
+        });
+        let (series_id, output_visible, study_visible, saved_presentation) =
+            if let Some(existing) = existing {
+                let desired_kind = series_kind(descriptor.plot);
+                if self.series_entry(existing.0).map(|entry| entry.kind) != Some(desired_kind) {
+                    self.convert_series_kind(existing.0, desired_kind);
+                }
+                set_series_data(self, existing.0, &columns)?;
+                existing
+            } else {
+                if self.external_study_outputs.len() >= MAX_EXTERNAL_STUDY_OUTPUTS {
+                    return Err(ExternalStudyError::CapacityExceeded);
+                }
+                // An output that first arrives while its study is hidden joins it hidden.
+                let study_visible = self.external_study_visible(study_id).unwrap_or(true);
+                let series_id = self.install_new_external_study_series(
+                    study_id,
+                    output_index,
+                    descriptor,
+                    &columns,
+                )?;
+                self.set_series_visible(series_id, study_visible);
+                (series_id, true, study_visible, None)
+            };
         apply_presentation(self, series_id, descriptor);
+        if let Some(pres) = saved_presentation {
+            apply_output_presentation_refinements(self, series_id, pres);
+        }
         self.external_study_outputs.insert(
             key,
             ExternalStudyOutputState {
@@ -536,7 +668,244 @@ impl ChartEngine {
                 study_visible,
                 momentum_histogram: descriptor.point_style
                     == ExternalStudyPointStyle::MomentumHistogram,
+                presentation: saved_presentation,
                 options_volume,
+                open_interest: false,
+                open_interest_options: OpenInterestOptions::default(),
+                liquidations: false,
+                liquidation_options: LiquidationOptions::default(),
+                forming_wick: None,
+            },
+        );
+        Ok(true)
+    }
+
+    /// Refines per-output presentation (`line_style`, `bar_offset`, `histbase`, `precision`,
+    /// `price_line_visible`, `last_value_visible`) on an installed external study output and
+    /// retains those refinements across subsequent data pushes.
+    pub fn set_external_study_output_presentation(
+        &mut self,
+        study_id: u64,
+        output_index: usize,
+        presentation: ExternalStudyOutputPresentation,
+    ) -> bool {
+        if let Some(base) = presentation.histbase
+            && (!base.is_finite() || base.abs() > MAX_SAFE_VALUE)
+        {
+            return false;
+        }
+        let key = (study_id, output_index);
+        let Some(series_id) = self
+            .external_study_outputs
+            .get(&key)
+            .map(|state| state.series_id)
+        else {
+            return false;
+        };
+        if self.series_entry(series_id).is_none() {
+            return false;
+        }
+        if let Some(state) = self.external_study_outputs.get_mut(&key) {
+            if state.presentation == Some(presentation) {
+                return false;
+            }
+            state.presentation = Some(presentation);
+        }
+        apply_output_presentation_refinements(self, series_id, presentation);
+        self.invalidate_frame_all();
+        true
+    }
+
+    /// Installs or replaces a study-owned custom OHLC candlestick or bar series (`plotcandle` /
+    /// `plotbar`) with optional per-bar body, wick, and border RGBA overrides.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_external_study_candles(
+        &mut self,
+        study_id: u64,
+        output_index: usize,
+        title: &str,
+        pane: ExternalStudyPaneTarget,
+        scale: ExternalStudyScaleTarget,
+        ohlc_bars: bool,
+        generation: u64,
+        bars: &[ExternalStudyCandleBar],
+    ) -> Result<bool, ExternalStudyError> {
+        if self.is_options_volume_study(study_id)
+            || self.is_open_interest_study(study_id)
+            || self.is_liquidation_study(study_id)
+        {
+            return Err(ExternalStudyError::InstallationRejected);
+        }
+        if title.len() > MAX_EXTERNAL_STUDY_TITLE_BYTES {
+            return Err(ExternalStudyError::MetadataTooLong);
+        }
+        let key = (study_id, output_index);
+        if self
+            .external_study_outputs
+            .get(&key)
+            .is_some_and(|state| state.generation >= generation)
+        {
+            return Ok(false);
+        }
+        let mut times = Vec::with_capacity(bars.len());
+        let mut open = Vec::with_capacity(bars.len());
+        let mut high = Vec::with_capacity(bars.len());
+        let mut low = Vec::with_capacity(bars.len());
+        let mut close = Vec::with_capacity(bars.len());
+        let mut body_colors = Vec::with_capacity(bars.len());
+        let mut wick_colors = Vec::with_capacity(bars.len());
+        let mut border_colors = Vec::with_capacity(bars.len());
+        let mut previous_second = None;
+        for bar in bars {
+            let (second, time) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
+            if previous_second.is_some_and(|prev| prev >= second) {
+                return Err(ExternalStudyError::NonIncreasingTimestamp);
+            }
+            previous_second = Some(second);
+            for value in [bar.open, bar.high, bar.low, bar.close] {
+                if !value.is_finite() || value.abs() > MAX_SAFE_VALUE {
+                    return Err(ExternalStudyError::InvalidValue);
+                }
+            }
+            times.push(time);
+            open.push(bar.open);
+            high.push(bar.high);
+            low.push(bar.low);
+            close.push(bar.close);
+            body_colors.push(bar.body_color_rgba.unwrap_or(0));
+            wick_colors.push(bar.wick_color_rgba.unwrap_or(0));
+            border_colors.push(bar.border_color_rgba.unwrap_or(0));
+        }
+        let desired_kind = if ohlc_bars {
+            SeriesKind::Bar
+        } else {
+            SeriesKind::Candlestick
+        };
+        let existing = self.external_study_outputs.get(&key).map(|state| {
+            (
+                state.series_id,
+                state.output_visible,
+                state.study_visible,
+                state.presentation,
+            )
+        });
+        let (series_id, output_visible, study_visible, saved_presentation) = if let Some(existing) =
+            existing
+        {
+            if self.series_entry(existing.0).map(|entry| entry.kind) != Some(desired_kind) {
+                self.convert_series_kind(existing.0, desired_kind);
+            }
+            self.set_series_data_styled(
+                existing.0,
+                &times,
+                &open,
+                &high,
+                &low,
+                &close,
+                [Some(body_colors), Some(wick_colors), Some(border_colors)],
+            )
+            .map_err(|_| ExternalStudyError::InstallationRejected)?;
+            existing
+        } else {
+            if self.external_study_outputs.len() >= MAX_EXTERNAL_STUDY_OUTPUTS {
+                return Err(ExternalStudyError::CapacityExceeded);
+            }
+            let study_visible = self.external_study_visible(study_id).unwrap_or(true);
+            let chrome = self.indicator_chrome;
+            let source_price_format = self.series_entry(0).map(|series| {
+                (
+                    series.price_format.kind,
+                    series.price_format.precision,
+                    series.price_format.min_move,
+                )
+            });
+            let series_id = self.add_series(desired_kind);
+            if self
+                .set_series_data_styled(
+                    series_id,
+                    &times,
+                    &open,
+                    &high,
+                    &low,
+                    &close,
+                    [Some(body_colors), Some(wick_colors), Some(border_colors)],
+                )
+                .is_err()
+            {
+                let _ = self.remove_series(series_id);
+                return Err(ExternalStudyError::InstallationRejected);
+            }
+            if let Some(series) = self.series_entry_mut(series_id) {
+                series.title = title.to_owned();
+                series.title_visible = chrome.name_labels_visible;
+                series.last_value_visible = chrome.value_labels_visible;
+                series.price_line_visible = chrome.price_lines_visible;
+                if let Some((kind, precision, min_move)) = source_price_format {
+                    series.price_format.kind = kind;
+                    series.price_format.precision = precision;
+                    series.price_format.min_move = min_move;
+                }
+            }
+            let mut created_pane = None;
+            let pane_index = match pane {
+                ExternalStudyPaneTarget::Price => 0,
+                ExternalStudyPaneTarget::Dedicated { group } => {
+                    let pane_key = (study_id, group);
+                    if let Some(index) = self
+                        .external_study_panes
+                        .get(&pane_key)
+                        .and_then(|pane_id| self.pane_index_for_id(*pane_id))
+                    {
+                        index
+                    } else {
+                        self.external_study_panes.remove(&pane_key);
+                        let Some(index) = self.add_pane(false) else {
+                            let _ = self.remove_series(series_id);
+                            return Err(ExternalStudyError::InstallationRejected);
+                        };
+                        self.panes[index].stretch_factor = self.separate_pane_stretch();
+                        let Some(pane_id) = self.pane_stable_id(index) else {
+                            let _ = self.remove_series(series_id);
+                            let _ = self.remove_pane(index);
+                            return Err(ExternalStudyError::InstallationRejected);
+                        };
+                        created_pane = Some((pane_key, pane_id, index));
+                        index
+                    }
+                }
+            };
+            if !self.try_set_series_pane_and_scale(series_id, pane_index, None, scale_id(scale)) {
+                let _ = self.remove_series(series_id);
+                if let Some((_, _, index)) = created_pane {
+                    let _ = self.remove_pane(index);
+                }
+                return Err(ExternalStudyError::InstallationRejected);
+            }
+            if let Some((pane_key, pane_id, _)) = created_pane {
+                self.external_study_panes.insert(pane_key, pane_id);
+            }
+            self.set_series_visible(series_id, study_visible);
+            (series_id, true, study_visible, None)
+        };
+        if let Some(series) = self.series_entry_mut(series_id) {
+            series.title = title.to_owned();
+        }
+        if let Some(pres) = saved_presentation {
+            apply_output_presentation_refinements(self, series_id, pres);
+        }
+        self.external_study_outputs.insert(
+            key,
+            ExternalStudyOutputState {
+                series_id,
+                generation,
+                settings_available: true,
+                legend_label: None,
+                input_requirements: ExternalStudyInputRequirements::BARS,
+                output_visible,
+                study_visible,
+                momentum_histogram: false,
+                presentation: saved_presentation,
+                options_volume: false,
                 open_interest: false,
                 open_interest_options: OpenInterestOptions::default(),
                 liquidations: false,
@@ -830,6 +1199,7 @@ impl ChartEngine {
                 output_visible,
                 study_visible,
                 momentum_histogram: false,
+                presentation: None,
                 options_volume: false,
                 open_interest: true,
                 open_interest_options: options,
@@ -1102,6 +1472,7 @@ impl ChartEngine {
                     output_visible: output_visibles[index],
                     study_visible,
                     momentum_histogram: false,
+                    presentation: None,
                     options_volume: false,
                     open_interest: false,
                     open_interest_options: OpenInterestOptions::default(),
@@ -1937,11 +2308,15 @@ fn validate_descriptor(
             || !matches!(
                 descriptor.plot,
                 ExternalStudyPlotKind::Line
+                    | ExternalStudyPlotKind::LineWithBreaks
                     | ExternalStudyPlotKind::StepLine
                     | ExternalStudyPlotKind::Area
             )
     }) || (descriptor.point_style == ExternalStudyPointStyle::MomentumHistogram
-        && descriptor.plot != ExternalStudyPlotKind::Histogram)
+        && !matches!(
+            descriptor.plot,
+            ExternalStudyPlotKind::Histogram | ExternalStudyPlotKind::Columns
+        ))
     {
         return Err(ExternalStudyError::InvalidPresentation);
     }
@@ -2271,6 +2646,36 @@ fn apply_presentation(
         } else {
             aeris_charts_render::draw_list::LineType::Simple
         };
+        match descriptor.plot {
+            ExternalStudyPlotKind::Circles => {
+                series.line_visible = false;
+                series.point_markers = true;
+                series.point_marker_shape = crate::PointMarkerShape::Circle;
+                series.line_break_mode = crate::LineBreakMode::Continuous;
+            }
+            ExternalStudyPlotKind::Cross => {
+                series.line_visible = false;
+                series.point_markers = true;
+                series.point_marker_shape = crate::PointMarkerShape::Cross;
+                series.line_break_mode = crate::LineBreakMode::Continuous;
+            }
+            ExternalStudyPlotKind::LineWithBreaks => {
+                series.line_visible = true;
+                series.point_markers = false;
+                series.line_break_mode = crate::LineBreakMode::OnSegmentBreak;
+            }
+            ExternalStudyPlotKind::Line
+            | ExternalStudyPlotKind::StepLine
+            | ExternalStudyPlotKind::Area => {
+                series.line_visible = true;
+                series.point_markers = false;
+                series.line_break_mode = crate::LineBreakMode::Continuous;
+            }
+            ExternalStudyPlotKind::Histogram | ExternalStudyPlotKind::Columns => {
+                series.line_visible = true;
+                series.point_markers = false;
+            }
+        }
     }
     let threshold = descriptor
         .threshold_region
@@ -2284,6 +2689,40 @@ fn apply_presentation(
     }
 }
 
+fn apply_output_presentation_refinements(
+    engine: &mut ChartEngine,
+    series_id: SeriesId,
+    presentation: ExternalStudyOutputPresentation,
+) {
+    let _ = engine.set_series_bar_offset(series_id, presentation.bar_offset);
+    if let Some(series) = engine.series_entry_mut(series_id) {
+        if let Some(style) = presentation.line_style {
+            series.line_style = match style {
+                ExternalStudyLineStyle::Solid => 0,
+                ExternalStudyLineStyle::Dotted => 1,
+                ExternalStudyLineStyle::Dashed => 2,
+            };
+        }
+        if let Some(base) = presentation.histbase
+            && base.is_finite()
+        {
+            series.base = base;
+        }
+        if let Some(prec) = presentation.precision {
+            let clamped = prec.min(8);
+            series.price_format.precision = u32::from(clamped);
+            series.price_format.min_move = 10_f64.powi(-i32::from(clamped));
+            series.price_format.formatter = None;
+        }
+        if let Some(price_line_visible) = presentation.price_line_visible {
+            series.price_line_visible = price_line_visible;
+        }
+        if let Some(last_value_visible) = presentation.last_value_visible {
+            series.last_value_visible = last_value_visible;
+        }
+    }
+}
+
 fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), ExternalStudyError> {
     let finite_price = |value: f64| value.is_finite() && value.abs() <= MAX_SAFE_VALUE;
     match object {
@@ -2292,9 +2731,17 @@ fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), Extern
                 return Err(ExternalStudyError::InvalidValue);
             }
         }
+        ExternalStudySceneObject::LineFill(_) => {}
         ExternalStudySceneObject::Box(rect) => {
             if !finite_price(rect.top) || !finite_price(rect.bottom) {
                 return Err(ExternalStudyError::InvalidValue);
+            }
+            if rect
+                .text
+                .as_ref()
+                .is_some_and(|text| text.len() > MAX_EXTERNAL_STUDY_TITLE_BYTES)
+            {
+                return Err(ExternalStudyError::MetadataTooLong);
             }
         }
         ExternalStudySceneObject::Polyline(poly) => {
@@ -2331,8 +2778,12 @@ fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), Extern
 
 const fn series_kind(plot: ExternalStudyPlotKind) -> SeriesKind {
     match plot {
-        ExternalStudyPlotKind::Line | ExternalStudyPlotKind::StepLine => SeriesKind::Line,
-        ExternalStudyPlotKind::Histogram => SeriesKind::Histogram,
+        ExternalStudyPlotKind::Line
+        | ExternalStudyPlotKind::LineWithBreaks
+        | ExternalStudyPlotKind::StepLine
+        | ExternalStudyPlotKind::Circles
+        | ExternalStudyPlotKind::Cross => SeriesKind::Line,
+        ExternalStudyPlotKind::Histogram | ExternalStudyPlotKind::Columns => SeriesKind::Histogram,
         ExternalStudyPlotKind::Area => SeriesKind::Area,
     }
 }
@@ -3336,6 +3787,7 @@ mod tests {
             text_color_rgba: 0xFFFF_FFFF,
             background_color_rgba: None,
             placement: ExternalStudyLabelPlacement::Above,
+            ..ExternalStudySceneLabel::default()
         });
         assert_eq!(
             chart.apply_external_study_scene_deltas(
@@ -3355,6 +3807,7 @@ mod tests {
             cols: 2,
             border_color_rgba: Some(0x3341_55FF),
             background_color_rgba: Some(0x0F17_2AE0),
+            border_width: 1,
             cells: vec![
                 ExternalStudySceneTableCell {
                     row: 0,
@@ -3362,6 +3815,7 @@ mod tests {
                     text: "HTF".to_string(),
                     text_color_rgba: Some(0xE2E8_F0FF),
                     background_color_rgba: None,
+                    ..ExternalStudySceneTableCell::default()
                 },
                 ExternalStudySceneTableCell {
                     row: 0,
@@ -3369,6 +3823,7 @@ mod tests {
                     text: "BULL".to_string(),
                     text_color_rgba: Some(0x22C5_5EFF),
                     background_color_rgba: None,
+                    ..ExternalStudySceneTableCell::default()
                 },
             ],
         });
@@ -3433,6 +3888,322 @@ mod tests {
         assert!(
             !still_has_table_text,
             "removing study must clear emitted scene prims"
+        );
+    }
+
+    #[test]
+    fn dedicated_subpane_scenes_plot_modes_linefill_gradients_and_candles_render_isolated() {
+        use aeris_charts_render::draw_list::Prim;
+
+        let mut chart = ChartEngine::new(900.0, 600.0, 1.0);
+        let bars = [1.0, 2.0, 3.0, 4.0];
+        let prices = [100.0, 102.0, 101.0, 104.0];
+        chart
+            .set_series_data(0, &bars, &prices, &prices, &prices, &prices)
+            .unwrap();
+        chart.fit_content();
+
+        let times = [1_000_000_000, 2_000_000_000, 3_000_000_000, 4_000_000_000];
+        let sub_pane = ExternalStudyPaneTarget::Dedicated { group: 0 };
+
+        // Install two sub-pane outputs (Circles + Cross) and verify discrete markers without lines.
+        let mut circles_desc = descriptor("Sub Upper", sub_pane);
+        circles_desc.plot = ExternalStudyPlotKind::Circles;
+        assert_eq!(
+            chart.install_external_study_output(
+                77,
+                0,
+                circles_desc,
+                1,
+                &times,
+                &[Some(70.0), Some(72.0), Some(75.0), Some(78.0)],
+            ),
+            Ok(true)
+        );
+        let mut cross_desc = descriptor("Sub Lower", sub_pane);
+        cross_desc.plot = ExternalStudyPlotKind::Cross;
+        assert_eq!(
+            chart.install_external_study_output(
+                77,
+                1,
+                cross_desc,
+                1,
+                &times,
+                &[Some(30.0), Some(32.0), Some(28.0), Some(25.0)],
+            ),
+            Ok(true)
+        );
+        assert!(chart.set_external_study_output_presentation(
+            77,
+            0,
+            ExternalStudyOutputPresentation {
+                line_style: Some(ExternalStudyLineStyle::Dashed),
+                bar_offset: 2,
+                histbase: None,
+                precision: Some(4),
+                price_line_visible: Some(false),
+                last_value_visible: Some(true),
+            },
+        ));
+        let s0 = chart.external_study_output_info(77, 0).unwrap().series_id;
+        let s1 = chart.external_study_output_info(77, 1).unwrap().series_id;
+        let e0 = chart.series_entry(s0).unwrap();
+        let e1 = chart.series_entry(s1).unwrap();
+        assert_eq!(e0.pane_index, 1);
+        assert!(!e0.line_visible && e0.point_markers);
+        assert_eq!(e0.point_marker_shape, crate::PointMarkerShape::Circle);
+        assert_eq!(e0.bar_offset, 2);
+        assert_eq!(e0.price_format.precision, 4);
+        assert!(!e1.line_visible && e1.point_markers);
+        assert_eq!(e1.point_marker_shape, crate::PointMarkerShape::Cross);
+
+        // Sub-pane overlay: gradient fill + hline + bg tint must land in pane 1, NOT pane 0.
+        assert_eq!(
+            chart.set_external_study_overlay(
+                77,
+                vec![(2_000_000_000, 0x22C5_5E30)],
+                vec![ExternalStudyLevel {
+                    value: 50.0,
+                    color_rgba: 0x94A3_B8FF,
+                    style: ExternalStudyLineStyle::Dotted,
+                    title: Some("SubMid".to_string()),
+                }],
+                vec![ExternalStudyFill {
+                    first_output_index: 0,
+                    second_output_index: 1,
+                    color_rgba: 0x38BD_F866,
+                    bottom_color_rgba: Some(0x38BD_F808),
+                    per_bar_colors: Vec::new(),
+                }],
+            ),
+            Ok(true)
+        );
+
+        // Sub-pane scene: two lines + LineFill + extended labeled Box + vector CalloutUp + 2-col Table.
+        assert_eq!(
+            chart.apply_external_study_scene_deltas(
+                77,
+                &[
+                    ExternalStudySceneDelta::Create {
+                        object_id: 10,
+                        object: ExternalStudySceneObject::Line(ExternalStudySceneLine {
+                            x1_unix_nanos: 1_000_000_000,
+                            y1: 65.0,
+                            x2_unix_nanos: 4_000_000_000,
+                            y2: 75.0,
+                            color_rgba: 0x38BD_F8FF,
+                            width: 2,
+                            style: ExternalStudyLineStyle::Solid,
+                            extend_left: false,
+                            extend_right: false,
+                        }),
+                    },
+                    ExternalStudySceneDelta::Create {
+                        object_id: 11,
+                        object: ExternalStudySceneObject::Line(ExternalStudySceneLine {
+                            x1_unix_nanos: 1_000_000_000,
+                            y1: 35.0,
+                            x2_unix_nanos: 4_000_000_000,
+                            y2: 25.0,
+                            color_rgba: 0xFB71_85FF,
+                            width: 2,
+                            style: ExternalStudyLineStyle::Dashed,
+                            extend_left: false,
+                            extend_right: false,
+                        }),
+                    },
+                    ExternalStudySceneDelta::Create {
+                        object_id: 12,
+                        object: ExternalStudySceneObject::LineFill(ExternalStudySceneLineFill {
+                            first_object_id: 10,
+                            second_object_id: 11,
+                            color_rgba: 0x38BD_F833,
+                        }),
+                    },
+                    ExternalStudySceneDelta::Create {
+                        object_id: 13,
+                        object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                            left_unix_nanos: 2_000_000_000,
+                            top: 60.0,
+                            right_unix_nanos: 3_000_000_000,
+                            bottom: 40.0,
+                            border_color_rgba: Some(0xFACC_15FF),
+                            fill_color_rgba: Some(0xFACC_1522),
+                            border_width: 1,
+                            border_style: ExternalStudyLineStyle::Dashed,
+                            extend_left: false,
+                            extend_right: true,
+                            text: Some("OB Zone".to_string()),
+                            text_color_rgba: Some(0xFEF0_8AFF),
+                            text_halign: ExternalStudyTextAlign::Right,
+                            text_valign: ExternalStudyTextVAlign::Middle,
+                            text_size: ExternalStudyTextSize::Small,
+                        }),
+                    },
+                    ExternalStudySceneDelta::Create {
+                        object_id: 14,
+                        object: ExternalStudySceneObject::Label(ExternalStudySceneLabel {
+                            x_unix_nanos: 3_000_000_000,
+                            y: 30.0,
+                            text: "Div".to_string(),
+                            text_color_rgba: 0xFFFF_FFFF,
+                            background_color_rgba: Some(0x10B9_81FF),
+                            placement: ExternalStudyLabelPlacement::Below,
+                            shape: ExternalStudyLabelShape::CalloutUp,
+                            size: ExternalStudyTextSize::Normal,
+                        }),
+                    },
+                    ExternalStudySceneDelta::Create {
+                        object_id: 15,
+                        object: ExternalStudySceneObject::Table(ExternalStudySceneTable {
+                            position: ExternalStudyTablePosition::TopRight,
+                            rows: 2,
+                            cols: 2,
+                            border_color_rgba: Some(0x4755_69FF),
+                            background_color_rgba: Some(0x0F17_2AE8),
+                            border_width: 1,
+                            cells: vec![
+                                ExternalStudySceneTableCell {
+                                    row: 0,
+                                    col: 0,
+                                    text: "OSC SUMMARY".to_string(),
+                                    text_color_rgba: Some(0xF8FA_FCFF),
+                                    background_color_rgba: Some(0x1E29_3BFF),
+                                    align: Some(ExternalStudyTextAlign::Center),
+                                    text_size: ExternalStudyTextSize::Small,
+                                    bold: true,
+                                    colspan: 2,
+                                    rowspan: 1,
+                                },
+                                ExternalStudySceneTableCell {
+                                    row: 1,
+                                    col: 0,
+                                    text: "RSI".to_string(),
+                                    text_color_rgba: Some(0x94A3_B8FF),
+                                    background_color_rgba: None,
+                                    align: Some(ExternalStudyTextAlign::Left),
+                                    text_size: ExternalStudyTextSize::Small,
+                                    bold: false,
+                                    colspan: 1,
+                                    rowspan: 1,
+                                },
+                                ExternalStudySceneTableCell {
+                                    row: 1,
+                                    col: 1,
+                                    text: "78.00".to_string(),
+                                    text_color_rgba: Some(0x22C5_5EFF),
+                                    background_color_rgba: None,
+                                    align: Some(ExternalStudyTextAlign::Right),
+                                    text_size: ExternalStudyTextSize::Small,
+                                    bold: true,
+                                    colspan: 1,
+                                    rowspan: 1,
+                                },
+                            ],
+                        }),
+                    },
+                ],
+            ),
+            Ok(true)
+        );
+
+        let mut frame = crate::ChartFrame::default();
+        chart.prepare_financial_frame_with_measure(
+            crate::host_layout::FinancialFrameRequest {
+                width: 900.0,
+                height: 600.0,
+                dpr: 1.0,
+                force_layout: true,
+                allow_axis_shrink: true,
+                force_frame: true,
+                force_axis: true,
+                layout_only: false,
+                fit_content: true,
+                frame: &mut frame,
+                axis_frame: None,
+                axis_primitives: None,
+            },
+            |text, _| text.len() as f64 * 6.5,
+            |text, _| text.len() as f64 * 6.5,
+        );
+        assert_eq!(frame.panes.len(), 2);
+
+        // Verify pane 0 did NOT receive sub-pane study scene texts/levels.
+        assert!(
+            !frame.panes[0]
+                .main
+                .iter()
+                .any(|p| matches!(p, Prim::Text { text, .. } if text == "SubMid" || text == "OSC SUMMARY" || text == "OB Zone")),
+            "sub-pane study scene and levels must never leak onto main price pane"
+        );
+        // Verify pane 1 received gradient fill, MeshFill (LineFill), Triangle (CalloutUp tip), box label, and merged bold table!
+        let sub_prims = &frame.panes[1].main;
+        assert!(
+            sub_prims
+                .iter()
+                .any(|p| matches!(p, Prim::BandGradientFill { .. })),
+            "gradient fill must emit BandGradientFill in owning sub-pane"
+        );
+        assert!(
+            sub_prims.iter().any(|p| matches!(p, Prim::MeshFill { .. })),
+            "LineFill must emit MeshFill in owning sub-pane"
+        );
+        assert!(
+            sub_prims.iter().any(|p| matches!(p, Prim::Triangle { .. })),
+            "CalloutUp must emit vector pointer Triangle"
+        );
+        assert!(
+            sub_prims.iter().any(
+                |p| matches!(p, Prim::Text { text, weight: 700, .. } if text == "OSC SUMMARY")
+            ),
+            "table header must emit bold merged Text in owning sub-pane"
+        );
+        assert!(
+            sub_prims
+                .iter()
+                .any(|p| matches!(p, Prim::Text { text, .. } if text == "OB Zone")),
+            "box text must emit in owning sub-pane"
+        );
+
+        // Custom OHLC candles study (`plotcandle`).
+        assert_eq!(
+            chart.set_external_study_candles(
+                88,
+                0,
+                "Smoothed HA",
+                ExternalStudyPaneTarget::Price,
+                ExternalStudyScaleTarget::Primary,
+                false,
+                1,
+                &[
+                    ExternalStudyCandleBar {
+                        timestamp_unix_nanos: 1_000_000_000,
+                        open: 100.0,
+                        high: 103.0,
+                        low: 99.5,
+                        close: 102.5,
+                        body_color_rgba: Some(0x22C5_5EFF),
+                        wick_color_rgba: Some(0x22C5_5EFF),
+                        border_color_rgba: Some(0x16A3_4AFF),
+                    },
+                    ExternalStudyCandleBar {
+                        timestamp_unix_nanos: 2_000_000_000,
+                        open: 102.5,
+                        high: 104.0,
+                        low: 101.0,
+                        close: 101.5,
+                        body_color_rgba: Some(0xEF44_44FF),
+                        wick_color_rgba: Some(0xEF44_44FF),
+                        border_color_rgba: Some(0xDC26_26FF),
+                    },
+                ],
+            ),
+            Ok(true)
+        );
+        let candle_series = chart.external_study_output_info(88, 0).unwrap().series_id;
+        assert_eq!(
+            chart.series_entry(candle_series).unwrap().kind,
+            SeriesKind::Candlestick
         );
     }
 }
