@@ -30,6 +30,7 @@ impl ChartEngine {
         self.hovered_drawing.is_some()
             || self.drawing_drag.is_some()
             || self.trading_state.feedback_hover.is_some()
+            || self.alert_state.hovered.is_some()
             || matches!(
                 self.trading_state.interaction,
                 crate::trading::TradingInteractionState::Hovering { .. }

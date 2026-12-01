@@ -188,7 +188,19 @@ export function install_gestures(chart: chart_impl): { detach: () => void; sync:
   };
 
   const touch_flags = (event: TouchEvent): number => flags(InputDeviceCode.Touch, event);
+  const apply_touch_action = () => {
+    const cfg = chart.gesture_config();
+    const action = (cfg.pan_horz_touch && cfg.pan_vert_touch)
+      ? "none"
+      : cfg.pan_horz_touch
+        ? "pan-y"
+        : cfg.pan_vert_touch
+          ? "pan-x"
+          : "auto";
+    if (overlay.style.touchAction !== action) overlay.style.touchAction = action;
+  };
   const on_touch_start = (event: TouchEvent) => {
+    apply_touch_action();
     if (touch_direction === "page") return;
     if (event.touches.length === 1) {
       const first = event.touches[0]!;
@@ -217,12 +229,12 @@ export function install_gestures(chart: chart_impl): { detach: () => void; sync:
       touch_direction = "chart";
     } else if (touch_direction === "pending" && event.touches.length === 1) {
       const primary = event.touches[0]!;
-      const dx = Math.abs(primary.clientX - touch_origin.x);
-      const dy = Math.abs(primary.clientY - touch_origin.y);
-      if (dx + dy < slop_manhattan) return;
       if (!wasm.controller_touch_page_scroll_candidate(primary.identifier)) {
         touch_direction = "chart";
       } else {
+        const dx = Math.abs(primary.clientX - touch_origin.x);
+        const dy = Math.abs(primary.clientY - touch_origin.y);
+        if (dx + dy < slop_manhattan) return;
         // Native page scrolling gets the vertical direction priority of the public reference.
         const cfg = chart.gesture_config();
         const vertical = dy >= dx * 0.5;
@@ -337,7 +349,7 @@ export function install_gestures(chart: chart_impl): { detach: () => void; sync:
   };
   const gesture_resize_observer = new ResizeObserver(cancel_if_active);
   gesture_resize_observer.observe(overlay);
-  overlay.style.touchAction = "auto";
+  apply_touch_action();
 
   overlay.addEventListener("wheel", on_wheel, { passive: false });
   overlay.addEventListener("pointerdown", on_down);
@@ -392,5 +404,13 @@ export function install_gestures(chart: chart_impl): { detach: () => void; sync:
     detached = true;
     clear_input_wake();
   };
-  return { detach, sync: () => { if (!detached) sync_controller_pointer(); } };
+  return {
+    detach,
+    sync: () => {
+      if (!detached) {
+        apply_touch_action();
+        sync_controller_pointer();
+      }
+    },
+  };
 }

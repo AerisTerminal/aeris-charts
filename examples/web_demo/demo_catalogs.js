@@ -689,7 +689,11 @@ function trading_features(chart, bars) {
           status: "active",
         });
       };
+      const remove_demo_alert = (request) => {
+        demo_alert_ids.delete(request.id);
+      };
       chart.subscribe_crosshair_action(create_demo_alert);
+      alerts.subscribe_remove_requests(remove_demo_alert);
       trading.apply_snapshot({
         instrument: {
           tick_size: 0.01,
@@ -753,6 +757,7 @@ function trading_features(chart, bars) {
       });
       return () => {
         chart.unsubscribe_crosshair_action(create_demo_alert);
+        alerts.unsubscribe_remove_requests(remove_demo_alert);
         for (const id of demo_alert_ids) alerts.remove_line(id);
         trading.apply_snapshot({});
       };

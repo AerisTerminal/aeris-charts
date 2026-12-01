@@ -9,7 +9,7 @@ use std::collections::{HashSet, VecDeque};
 use aeris_charts_render::draw_list::RasterImage;
 use serde::{Deserialize, Serialize};
 
-use crate::{ChartEngine, ChartError, ErrorCode, PANELESS, PriceScaleTarget};
+use crate::{ChartEngine, ChartError, ErrorCode, HitProfile, PANELESS, PriceScaleTarget};
 
 pub const MAX_ALERT_LINES: usize = 4_096;
 const MAX_ALERT_REQUESTS: usize = 256;
@@ -141,13 +141,46 @@ pub struct AlertCreateRequest {
     pub frequency: AlertFrequency,
 }
 
+/// Interactive part of an alert line under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertHitPart {
+    Line,
+    Badge,
+    Pill,
+    RemoveButton,
+}
+
+/// Result of hit-testing rendered alert lines and their active hover/selection pill.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertHit {
+    pub id: AlertId,
+    pub part: AlertHitPart,
+}
+
+/// A click on an alert line's remove button (or Delete/Backspace while selected).
+/// The chart removes the line immediately so UI feedback is instant, and emits this request so
+/// the host can delete it authoritatively (or re-insert it on failure/cancellation).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlertRemoveRequest {
+    pub sequence: u32,
+    pub id: AlertId,
+    pub pane_index: usize,
+    pub price_scale: AlertPriceScale,
+    pub price: f64,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AlertState {
     pub lines: Vec<AlertLine>,
     pub create_button_visible: bool,
     requests: VecDeque<AlertCreateRequest>,
+    remove_requests: VecDeque<AlertRemoveRequest>,
     next_request_sequence: u32,
     pub(crate) create_icon: Option<RasterImage>,
+    pub(crate) hovered: Option<AlertHit>,
+    pub(crate) pressed: Option<AlertHit>,
+    pub(crate) selected: Option<AlertId>,
 }
 
 impl Default for AlertState {
@@ -156,8 +189,12 @@ impl Default for AlertState {
             lines: Vec::new(),
             create_button_visible: true,
             requests: VecDeque::new(),
+            remove_requests: VecDeque::new(),
             next_request_sequence: 0,
             create_icon: None,
+            hovered: None,
+            pressed: None,
+            selected: None,
         }
     }
 }
@@ -175,9 +212,35 @@ impl AlertState {
         self.requests.push_back(request);
     }
 
+    fn push_remove_request(&mut self, request: AlertRemoveRequest) {
+        if self.remove_requests.len() == MAX_ALERT_REQUESTS {
+            self.remove_requests.pop_front();
+        }
+        self.remove_requests.push_back(request);
+    }
+
+    pub(crate) fn reconcile_interaction(&mut self) {
+        let contains = |id: &AlertId| self.lines.iter().any(|line| &line.id == id);
+        if self.hovered.as_ref().is_some_and(|hit| !contains(&hit.id)) {
+            self.hovered = None;
+        }
+        if self.pressed.as_ref().is_some_and(|hit| !contains(&hit.id)) {
+            self.pressed = None;
+        }
+        if self.selected.as_ref().is_some_and(|id| !contains(id)) {
+            self.selected = None;
+        }
+    }
+
     pub(crate) fn estimated_bytes(&self) -> usize {
         self.lines.capacity() * std::mem::size_of::<AlertLine>()
             + self.requests.capacity() * std::mem::size_of::<AlertCreateRequest>()
+            + self.remove_requests.capacity() * std::mem::size_of::<AlertRemoveRequest>()
+            + self
+                .remove_requests
+                .iter()
+                .map(|request| request.id.heap_bytes())
+                .sum::<usize>()
             + self
                 .lines
                 .iter()
@@ -185,6 +248,9 @@ impl AlertState {
                     line.id.heap_bytes() + line.label.as_ref().map_or(0, |label| label.capacity())
                 })
                 .sum::<usize>()
+            + self.hovered.as_ref().map_or(0, |hit| hit.id.heap_bytes())
+            + self.pressed.as_ref().map_or(0, |hit| hit.id.heap_bytes())
+            + self.selected.as_ref().map_or(0, AlertId::heap_bytes)
             + self
                 .create_icon
                 .as_ref()
@@ -238,7 +304,9 @@ impl ChartEngine {
             }
         }
         self.alert_state.lines = snapshot.lines;
+        self.alert_state.reconcile_interaction();
         self.invalidate_frame_trading();
+        self.invalidate_frame_axis();
         Ok(())
     }
 
@@ -261,6 +329,7 @@ impl ChartEngine {
             self.alert_state.lines.push(line);
         }
         self.invalidate_frame_trading();
+        self.invalidate_frame_axis();
         Ok(())
     }
 
@@ -269,9 +338,107 @@ impl ChartEngine {
         self.alert_state.lines.retain(|line| &line.id != id);
         let changed = before != self.alert_state.lines.len();
         if changed {
+            self.alert_state.reconcile_interaction();
             self.invalidate_frame_trading();
+            self.invalidate_frame_axis();
         }
         changed
+    }
+
+    /// Remove an alert line in response to user interaction (clicking its remove button or
+    /// pressing Delete/Backspace while selected) and queue an [`AlertRemoveRequest`] for the host.
+    pub fn remove_alert_by_user(&mut self, id: &AlertId) -> bool {
+        let Some(index) = self
+            .alert_state
+            .lines
+            .iter()
+            .position(|line| &line.id == id)
+        else {
+            return false;
+        };
+        let removed = self.alert_state.lines.remove(index);
+        self.alert_state.reconcile_interaction();
+        let request = AlertRemoveRequest {
+            sequence: self.alert_state.next_sequence(),
+            id: removed.id,
+            pane_index: removed.pane_index,
+            price_scale: removed.price_scale,
+            price: removed.price,
+        };
+        self.alert_state.push_remove_request(request);
+        self.invalidate_frame_trading();
+        self.invalidate_frame_axis();
+        true
+    }
+
+    pub fn take_alert_remove_requests(&mut self) -> Vec<AlertRemoveRequest> {
+        self.alert_state.remove_requests.drain(..).collect()
+    }
+
+    pub fn hovered_alert(&self) -> Option<&AlertHit> {
+        self.alert_state.hovered.as_ref()
+    }
+
+    pub fn selected_alert(&self) -> Option<&AlertId> {
+        self.alert_state.selected.as_ref()
+    }
+
+    pub fn set_selected_alert(&mut self, id: Option<AlertId>) -> bool {
+        let next = id.filter(|candidate| {
+            self.alert_state
+                .lines
+                .iter()
+                .any(|line| &line.id == candidate)
+        });
+        if self.alert_state.selected == next {
+            return false;
+        }
+        self.alert_state.selected = next;
+        self.invalidate_frame_trading();
+        true
+    }
+
+    pub fn set_alert_hover(&mut self, x_css: f64, y_css: f64) -> bool {
+        let next = self.alert_hit_at(x_css, y_css);
+        if self.alert_state.hovered == next {
+            return false;
+        }
+        self.alert_state.hovered = next;
+        self.invalidate_frame_trading();
+        true
+    }
+
+    pub fn clear_alert_hover(&mut self) -> bool {
+        if self.alert_state.hovered.is_none() {
+            return false;
+        }
+        self.alert_state.hovered = None;
+        self.invalidate_frame_trading();
+        true
+    }
+
+    pub(crate) fn set_alert_pressed_with_profile(
+        &mut self,
+        x_css: f64,
+        y_css: f64,
+        profile: HitProfile,
+    ) -> bool {
+        let next = self.alert_hit_at_with_profile(x_css, y_css, profile);
+        if self.alert_state.pressed == next {
+            return false;
+        }
+        self.alert_state.pressed = next;
+        self.invalidate_frame_trading();
+        true
+    }
+
+    pub(crate) fn clear_alert_pressed(&mut self) -> bool {
+        if self.alert_state.pressed.is_none() {
+            return false;
+        }
+        self.alert_state.pressed = None;
+        self.invalidate_frame_trading();
+        true
     }
 
     pub fn set_alert_create_button_visible(&mut self, visible: bool) -> bool {
@@ -691,5 +858,191 @@ mod tests {
                 &next.crosshair_action_icon.unwrap().image.pixels
             ));
         }
+    }
+
+    #[test]
+    fn hovering_alert_line_reveals_title_pill_and_clicking_remove_deletes_and_emits_request() {
+        let mut chart = chart_with_market();
+        let mut active = line("orcl-122", AlertLineStatus::Active);
+        active.label = Some("ORCL Crossing 102".to_string());
+        chart
+            .set_alert_snapshot(AlertSnapshot {
+                lines: vec![active],
+            })
+            .unwrap();
+        let y = chart
+            .runtime_price_coordinate(0, PriceScaleTarget::Right, 102.0)
+            .unwrap();
+
+        // At rest, no pill text is rendered.
+        let idle_frame = chart.build_frame();
+        assert!(idle_frame.panes[0].main.iter().all(|prim| {
+            !matches!(prim, Prim::Text { text, .. } if text == "ORCL Crossing 102")
+        }));
+
+        // Hovering the alert line reveals the pill box with its title and trash remove button.
+        let move_input = crate::PointerInput {
+            id: 1,
+            device: crate::InputDevice::Mouse,
+            x: 180.0,
+            y,
+            modifiers: crate::InputModifiers::default(),
+            timestamp_ms: 100.0,
+        };
+        chart.input_pointer_move(move_input, false);
+        assert_eq!(
+            chart.hovered_alert(),
+            Some(&AlertHit {
+                id: AlertId::new("orcl-122").unwrap(),
+                part: AlertHitPart::Line,
+            })
+        );
+        let hovered_frame = chart.build_frame();
+        assert!(hovered_frame.panes[0].main.iter().any(|prim| {
+            matches!(prim, Prim::Text { text, .. } if text == "ORCL Crossing 102")
+        }));
+
+        // Find the remove button hit coordinate along the alert line (anchored on the right side).
+        let remove_x = (16..380)
+            .map(|px| px as f64)
+            .find(|&px| {
+                chart.alert_hit_at(px, y).is_some_and(|hit| {
+                    hit.id.as_str() == "orcl-122" && hit.part == AlertHitPart::RemoveButton
+                })
+            })
+            .expect("remove button hit rect on hovered alert pill");
+        assert!(
+            remove_x > chart.pane_w * 0.5,
+            "right-scale alert chip must anchor on the right side of the pane"
+        );
+
+        // Moving onto the remove button shows pointer cursor.
+        let on_remove = crate::PointerInput {
+            x: remove_x,
+            y,
+            timestamp_ms: 120.0,
+            ..move_input
+        };
+        chart.input_pointer_move(on_remove, false);
+        assert_eq!(chart.input_cursor(), crate::ChartCursor::Pointer);
+
+        // Clicking the remove button removes the alert immediately and queues a remove request.
+        chart.input_pointer_down(on_remove, 1);
+        chart.input_pointer_up(crate::PointerInput {
+            timestamp_ms: 140.0,
+            ..on_remove
+        });
+        assert!(chart.alert_snapshot().lines.is_empty());
+        let requests = chart.take_alert_remove_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].id.as_str(), "orcl-122");
+        assert!((requests[0].price - 102.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn touch_tap_selects_alert_line_and_removes_via_touch_target() {
+        let mut chart = chart_with_market();
+        chart
+            .set_alert_snapshot(AlertSnapshot {
+                lines: vec![line("mobile-alert", AlertLineStatus::Active)],
+            })
+            .unwrap();
+        let y = chart
+            .runtime_price_coordinate(0, PriceScaleTarget::Right, 102.0)
+            .unwrap();
+
+        let touch = |id, x, y, timestamp_ms| crate::PointerInput {
+            id,
+            device: crate::InputDevice::Touch,
+            x,
+            y,
+            modifiers: crate::InputModifiers::default(),
+            timestamp_ms,
+        };
+        // Tap within HitProfile::TOUCH line tolerance (14px below the line).
+        chart.input_pointer_down(touch(1, 200.0, y + 14.0, 100.0), 1);
+        chart.input_pointer_up(touch(1, 200.0, y + 14.0, 120.0));
+        assert_eq!(
+            chart.selected_alert().map(AlertId::as_str),
+            Some("mobile-alert")
+        );
+
+        // Selected alert synthesizes a readable title ("Crossing 102.00") when label is None.
+        let frame = chart.build_frame();
+        assert!(
+            frame.panes[0].main.iter().any(|prim| {
+                matches!(prim, Prim::Text { text, .. } if text == "Crossing 102.00")
+            })
+        );
+
+        // Find the remove button center and tap 16px vertically offset (inside 44px touch target).
+        let remove_x = (16..380)
+            .map(|px| px as f64)
+            .find(|&px| {
+                chart.alert_hit_at(px, y).is_some_and(|hit| {
+                    hit.id.as_str() == "mobile-alert" && hit.part == AlertHitPart::RemoveButton
+                })
+            })
+            .expect("remove button on selected alert pill");
+        chart.input_pointer_down(touch(2, remove_x, y + 16.0, 200.0), 1);
+        chart.input_pointer_up(touch(2, remove_x, y + 16.0, 220.0));
+        assert!(chart.alert_snapshot().lines.is_empty());
+        assert_eq!(chart.take_alert_remove_requests().len(), 1);
+    }
+
+    #[test]
+    fn left_scale_alert_places_bell_badge_on_left_edge() {
+        let mut chart = chart_with_market();
+        chart
+            .options
+            .apply_str(r#"{"leftPriceScale":{"visible":true}}"#)
+            .unwrap();
+        chart.series[0].price_scale_target = PriceScaleTarget::Left;
+        chart.invalidate_frame_scene();
+        chart.build_frame();
+        let mut left_alert = line("left-alert", AlertLineStatus::Active);
+        left_alert.price_scale = AlertPriceScale::Left;
+        chart
+            .set_alert_snapshot(AlertSnapshot {
+                lines: vec![left_alert],
+            })
+            .unwrap();
+        let frame = chart.build_frame();
+        let color = chart.alert_color(AlertLineStatus::Active);
+        assert!(frame.panes[0].main.iter().any(|prim| matches!(
+            prim,
+            Prim::RoundRect { x, fill, radii, .. }
+                if *fill == color && *x <= 1.0 && radii[0] == 0.0 && radii[1] > 0.0
+        )));
+    }
+
+    #[test]
+    fn touch_crosshair_plus_chip_activates_during_dormant_touch_tracking() {
+        let mut chart = chart_with_market();
+        let y = chart
+            .runtime_price_coordinate(0, PriceScaleTarget::Right, 102.0)
+            .unwrap();
+        let touch = |id, x, y, timestamp_ms| crate::PointerInput {
+            id,
+            device: crate::InputDevice::Touch,
+            x,
+            y,
+            modifiers: crate::InputModifiers::default(),
+            timestamp_ms,
+        };
+        // Long-press to enter touch crosshair tracking, then lift to leave it dormant.
+        chart.input_pointer_down(touch(1, 200.0, y, 100.0), 1);
+        assert!(chart.input_tick(100.0 + crate::chart_input::TOUCH_LONG_PRESS_MS + 10.0));
+        chart.input_pointer_up(touch(1, 200.0, y, 600.0));
+        let chip = chart
+            .alert_create_chip()
+            .expect("visible alert create chip during dormant touch tracking");
+
+        // Tap the "+" chip: should emit an alert create request instead of being swallowed.
+        chart.input_pointer_down(touch(2, chip.x + chip.size / 2.0, chip.y, 700.0), 1);
+        chart.input_pointer_up(touch(2, chip.x + chip.size / 2.0, chip.y, 720.0));
+        let requests = chart.take_alert_create_requests();
+        assert_eq!(requests.len(), 1);
+        assert!((requests[0].price - 102.0).abs() < 1e-9);
     }
 }

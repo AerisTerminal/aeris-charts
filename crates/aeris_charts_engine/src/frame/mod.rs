@@ -2424,6 +2424,7 @@ impl ChartEngine {
                     hpr,
                     vpr,
                     &mut cache.trading.prims,
+                    &mut cache.trading.points,
                 );
                 self.build_trading_frame(
                     pi,

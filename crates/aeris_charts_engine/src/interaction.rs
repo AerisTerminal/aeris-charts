@@ -457,6 +457,7 @@ impl GestureResolver {
             if let Some(remaining) = self.pointers.iter_mut().flatten().next() {
                 let current = remaining.current;
                 if pinch_primary_id == Some(current.id) {
+                    remaining.start = current;
                     self.primary_id = Some(current.id);
                     self.state = GestureState::PendingSinglePointer;
                     self.pinch_allowed = false;

@@ -2151,6 +2151,12 @@ impl ChartEngine {
             });
         };
         for position in &self.trading_state.positions {
+            if !self
+                .trading_state
+                .account_visible(position.account_id.as_ref())
+            {
+                continue;
+            }
             append(
                 &mut tags.positions,
                 position.pane_index,
@@ -2168,6 +2174,12 @@ impl ChartEngine {
             );
         }
         for order in &self.trading_state.orders {
+            if !self
+                .trading_state
+                .account_visible(order.account_id.as_ref())
+            {
+                continue;
+            }
             let color = super::trading_geometry::trading_order_color(
                 &self.trading_style(),
                 order.kind,

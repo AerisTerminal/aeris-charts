@@ -4168,6 +4168,16 @@ export interface crosshair_action_request {
 
 export type crosshair_action_request_handler = (request: crosshair_action_request) => void;
 
+export interface alert_remove_request {
+  sequence: number;
+  id: string;
+  pane_index: number;
+  price_scale: alert_price_scale;
+  price: number;
+}
+
+export type alert_remove_request_handler = (request: alert_remove_request) => void;
+
 /**
  * Alert presentation boundary. The host owns dialogs, persistence, condition evaluation,
  * expiration, notifications, and server/background delivery; Aeris owns the backend-neutral
@@ -4178,6 +4188,8 @@ export interface alert_api {
   state(): Required<alert_snapshot>;
   update_line(line: alert_line): void;
   remove_line(id: string): boolean;
+  subscribe_remove_requests(handler: alert_remove_request_handler): void;
+  unsubscribe_remove_requests(handler: alert_remove_request_handler): void;
 }
 
 export type position_side = "long" | "short";

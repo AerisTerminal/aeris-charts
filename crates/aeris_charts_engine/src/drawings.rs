@@ -6052,8 +6052,17 @@ impl ChartEngine {
     /// the topmost hit is selected; a miss clears the selection. Returns whether a drawing was
     /// hit (the host then skips its series-selection path).
     pub fn select_drawing_at(&mut self, x: f64, y: f64) -> bool {
+        self.select_drawing_at_with_profile(x, y, HitProfile::PRECISION)
+    }
+
+    pub(crate) fn select_drawing_at_with_profile(
+        &mut self,
+        x: f64,
+        y: f64,
+        profile: HitProfile,
+    ) -> bool {
         self.invalidate_frame_overlay();
-        match self.hit_test_drawing(x, y) {
+        match self.hit_test_drawing_with_profile(x, y, profile) {
             Some(hit) => self.select_only_drawing(hit.id),
             None => self.clear_drawing_selection_state(),
         }

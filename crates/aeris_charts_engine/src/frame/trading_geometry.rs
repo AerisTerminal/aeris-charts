@@ -560,7 +560,7 @@ impl ChartEngine {
 
     /// Engine border width (1 CSS px) on the device grid with browser border semantics: whole
     /// device pixels, rounded down, never thinner than one device pixel.
-    fn trading_border_width(vpr: f64) -> f64 {
+    pub(super) fn trading_border_width(vpr: f64) -> f64 {
         aeris_charts_core::style::border_width_device_px(vpr)
     }
 
@@ -576,7 +576,7 @@ impl ChartEngine {
     /// Device-pixel `(left, top, right, bottom)` of a control box centered on `y`, snapped once,
     /// and the device `y` that seats its text. The marker and the TP/SL buttons share this rect,
     /// so every control on a line has the same whole-pixel height.
-    fn trading_control_rect(
+    pub(super) fn trading_control_rect(
         &self,
         left: f64,
         width: f64,
@@ -642,7 +642,7 @@ impl ChartEngine {
     }
 
     /// Device-pixel corner radius of a marker control, never more than half its height.
-    fn trading_marker_radius(hpr: f64, vpr: f64, height: f64) -> f64 {
+    pub(super) fn trading_marker_radius(hpr: f64, vpr: f64, height: f64) -> f64 {
         (MARKER_RADIUS * hpr.min(vpr)).round().min(height / 2.0)
     }
 
@@ -1217,7 +1217,7 @@ impl ChartEngine {
     /// `Polyline` is the one stroke primitive every executor antialiases identically; separate
     /// triangles and cap discs are not, and GPUI feathered the tiny cap discs into blobs around
     /// hard-edged arms.
-    fn push_trading_close_icon(
+    pub(super) fn push_trading_close_icon(
         &self,
         out: &mut Vec<Prim>,
         points: &mut Vec<[f32; 2]>,

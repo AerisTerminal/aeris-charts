@@ -1280,7 +1280,16 @@ impl ChartEngine {
     /// Pointer affordance for the trading object under the cursor, shared by every host so a
     /// line reads as draggable exactly when a drag would start there.
     pub fn trading_cursor_at(&self, x_css: f64, y_css: f64) -> Option<TradingCursor> {
-        self.trading_hit_cursor(&self.trading_hit_at(x_css, y_css)?)
+        self.trading_cursor_at_with_profile(x_css, y_css, HitProfile::PRECISION)
+    }
+
+    pub(crate) fn trading_cursor_at_with_profile(
+        &self,
+        x_css: f64,
+        y_css: f64,
+        profile: HitProfile,
+    ) -> Option<TradingCursor> {
+        self.trading_hit_cursor(&self.trading_hit_at_with_profile(x_css, y_css, profile)?)
     }
 
     /// The affordance a hit answers with; `None` marks a hit a press cannot act on, such as a
@@ -2141,7 +2150,16 @@ impl ChartEngine {
     /// position is gone. A host that gates closes runs its confirmation around the intent and
     /// rejects it to put the object back.
     pub fn trading_activate_at(&mut self, x_css: f64, y_css: f64) -> bool {
-        let Some(hit) = self.trading_hit_at(x_css, y_css) else {
+        self.trading_activate_at_with_profile(x_css, y_css, HitProfile::PRECISION)
+    }
+
+    pub(crate) fn trading_activate_at_with_profile(
+        &mut self,
+        x_css: f64,
+        y_css: f64,
+        profile: HitProfile,
+    ) -> bool {
+        let Some(hit) = self.trading_hit_at_with_profile(x_css, y_css, profile) else {
             return false;
         };
         if !self.trading_state.interaction.is_idle_or_hovering() {
@@ -2268,12 +2286,28 @@ impl ChartEngine {
         if !accepted {
             match rollback.clone() {
                 TradingRollback::RemovedOrder { index, order } => {
-                    let index = index.min(self.trading_state.orders.len());
-                    self.trading_state.orders.insert(index, *order);
+                    if !self
+                        .trading_state
+                        .orders
+                        .iter()
+                        .any(|existing| existing.id == order.id)
+                        && self.ensure_trading_capacity(1).is_ok()
+                    {
+                        let index = index.min(self.trading_state.orders.len());
+                        self.trading_state.orders.insert(index, *order);
+                    }
                 }
                 TradingRollback::RemovedPosition { index, position } => {
-                    let index = index.min(self.trading_state.positions.len());
-                    self.trading_state.positions.insert(index, *position);
+                    if !self
+                        .trading_state
+                        .positions
+                        .iter()
+                        .any(|existing| existing.id == position.id)
+                        && self.ensure_trading_capacity(1).is_ok()
+                    {
+                        let index = index.min(self.trading_state.positions.len());
+                        self.trading_state.positions.insert(index, *position);
+                    }
                 }
                 TradingRollback::MovedOrder { id, price } => {
                     if let Some(order) = self
@@ -2495,8 +2529,10 @@ impl ChartEngine {
             if self.trading_state.interaction.references_position(id) {
                 self.trading_state.interaction = TradingInteractionState::Idle;
             }
+            self.reconcile_trading_interaction();
             self.reconcile_trading_group_visual();
             self.invalidate_frame_trading();
+            self.invalidate_frame_axis();
         }
         changed
     }
@@ -2527,8 +2563,10 @@ impl ChartEngine {
             if self.trading_state.interaction.references_order(id) {
                 self.trading_state.interaction = TradingInteractionState::Idle;
             }
+            self.reconcile_trading_interaction();
             self.reconcile_trading_group_visual();
             self.invalidate_frame_trading();
+            self.invalidate_frame_axis();
         }
         changed
     }
@@ -2563,6 +2601,7 @@ impl ChartEngine {
             if self.trading_state.interaction.references_execution(id) {
                 self.trading_state.interaction = TradingInteractionState::Idle;
             }
+            self.reconcile_trading_interaction();
             self.invalidate_frame_trading();
         }
         changed

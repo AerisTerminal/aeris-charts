@@ -103,8 +103,8 @@ pub use aeris_charts_indicators::study_annotations::{
 pub use aeris_charts_indicators::{PivotKind, VwapReset};
 mod auction_markers;
 pub use alerts::{
-    AlertCondition, AlertCreateRequest, AlertFrequency, AlertId, AlertLine, AlertLineStatus,
-    AlertPriceScale, AlertSnapshot, MAX_ALERT_LINES,
+    AlertCondition, AlertCreateRequest, AlertFrequency, AlertHit, AlertHitPart, AlertId, AlertLine,
+    AlertLineStatus, AlertPriceScale, AlertRemoveRequest, AlertSnapshot, MAX_ALERT_LINES,
 };
 pub use auction_markers::{
     AuctionMark, AuctionMarkKind, AuctionMarkerOptions, AuctionSide, MAX_AUCTION_MARKERS,

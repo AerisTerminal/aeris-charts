@@ -24,7 +24,8 @@ import {
   build_variant, COMPLETE_BUILD_ENTRY, record_loaded_build, require_family_in_build,
 } from "./build_variant.js";
 import type {
-  alert_api, alert_condition, alert_frequency, alert_line, alert_price_scale, alert_snapshot,
+  alert_api, alert_condition, alert_frequency, alert_line, alert_price_scale,
+  alert_remove_request, alert_remove_request_handler, alert_snapshot,
   crosshair_action_request, crosshair_action_request_handler,
   any_series_options, backend_status, bars_info, chart_api, chart_context_handler, chart_context_params, chart_options, chart_state, chart_value_snapshot, comparison_legend_entry, data_changed_handler, dbl_click_handler,
   deep_partial, drawing_api, drawing_created_handler, drawing_info, drawing_kind, drawing_options,
@@ -4289,6 +4290,8 @@ export function restore_chart_host(container: HTMLElement, snapshot: chart_host_
 }
 
 class alert_impl implements alert_api {
+  private readonly remove_handlers = new Set<alert_remove_request_handler>();
+
   constructor(private readonly chart: chart_impl) {}
 
   apply_snapshot(snapshot: alert_snapshot): void {
@@ -4311,6 +4314,22 @@ class alert_impl implements alert_api {
     return changed;
   }
 
+  subscribe_remove_requests(handler: alert_remove_request_handler): void {
+    this.remove_handlers.add(handler);
+  }
+
+  unsubscribe_remove_requests(handler: alert_remove_request_handler): void {
+    this.remove_handlers.delete(handler);
+  }
+
+  dispatch_pending_remove_requests(): void {
+    const requests = JSON.parse(
+      this.chart.wasm.take_alert_remove_requests_json(),
+    ) as alert_remove_request[];
+    for (const request of requests) {
+      for (const handler of this.remove_handlers) handler(request);
+    }
+  }
 }
 
 export class chart_impl implements chart_api {
@@ -8009,6 +8028,7 @@ export class chart_impl implements chart_api {
       for (const handler of this.replay_change_subs) handler(state);
     }
     this.sync_drawing_tool();
+    this.alert_handle.dispatch_pending_remove_requests();
     if (complete_press) {
       this.trading_handle.dispatch_pending_intents();
       this.dispatch_alert_create_requests();

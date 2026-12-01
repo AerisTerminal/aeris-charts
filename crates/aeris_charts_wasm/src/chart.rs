@@ -1064,6 +1064,16 @@ impl AerisChart {
             .unwrap_or_else(|_| "[]".to_string())
     }
 
+    pub fn take_alert_remove_requests_json(&mut self) -> String {
+        serde_json::to_string(&self.inner.borrow_mut().engine.take_alert_remove_requests())
+            .unwrap_or_else(|_| "[]".to_string())
+    }
+
+    pub fn alert_hit_json(&self, x_css: f64, y_css: f64) -> String {
+        serde_json::to_string(&self.inner.borrow().engine.alert_hit_at(x_css, y_css))
+            .unwrap_or_else(|_| "null".to_string())
+    }
+
     /// Replace the chart-local, host-authoritative runtime trading state transactionally.
     pub fn set_trading_snapshot_json(&mut self, snapshot_json: &str) -> String {
         let snapshot = match serde_json::from_str::<TradingSnapshot>(snapshot_json) {

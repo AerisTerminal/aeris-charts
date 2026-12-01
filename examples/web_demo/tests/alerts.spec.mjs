@@ -62,6 +62,47 @@ test("crosshair plus chip emits an exact host request and host alert lines stay 
       label: "Breakout",
     }),
   ]));
+
+  // Hovering an alert line reveals its pill with a remove button; clicking it removes the alert
+  // immediately and notifies host subscribers.
+  const removeProbe = await page.evaluate(() => {
+    window.__alert_removals = [];
+    window.__chart.alerts().subscribe_remove_requests((req) => window.__alert_removals.push(req));
+    const origin = window.__chart.chart_element().getBoundingClientRect();
+    const y = window.__main.price_to_coordinate(window.__chart.alerts().state().lines.find((l) => l.id === "host-alert").price);
+    return {
+      originLeft: origin.left,
+      originTop: origin.top,
+      hoverX: origin.left + 160,
+      y,
+      clientY: origin.top + y,
+    };
+  });
+  await page.mouse.move(removeProbe.hoverX, removeProbe.clientY);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  const removeClientX = await page.evaluate(({ originLeft, y }) => {
+    const plotWidth = window.__chart.time_scale().width();
+    for (let x = 16; x < plotWidth; x += 2) {
+      const hit = JSON.parse(window.__chart.wasm.alert_hit_json(x, y));
+      if (hit && hit.id === "host-alert" && hit.part === "remove_button") {
+        return originLeft + x;
+      }
+    }
+    return null;
+  }, removeProbe);
+  expect(removeClientX).not.toBeNull();
+  await page.mouse.move(removeClientX, removeProbe.clientY);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+  expect(await page.locator("#chart_container canvas:last-of-type").evaluate((canvas) => canvas.style.cursor)).toBe("pointer");
+  await page.mouse.click(removeClientX, removeProbe.clientY);
+  const afterRemove = await page.evaluate(() => ({
+    lines: window.__chart.alerts().state().lines,
+    removals: window.__alert_removals,
+  }));
+  expect(afterRemove.lines.some((line) => line.id === "host-alert")).toBe(false);
+  expect(afterRemove.removals).toEqual([
+    expect.objectContaining({ id: "host-alert", pane_index: 0, price_scale: "right" }),
+  ]);
 });
 
 test("crosshair action remains visible and hit-testable at every DPR", async ({ page }) => {

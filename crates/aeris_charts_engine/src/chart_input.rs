@@ -19,6 +19,12 @@ use crate::general_series::GeneralBrushSelection;
 /// Manhattan distance before a press becomes a drag (reference CancelClickManhattanDistance).
 /// Hosts that arbitrate page scrolling before the engine sees a gesture wait for this distance.
 pub const CLICK_SLOP_MANHATTAN: f64 = 5.0;
+/// Touch double-tap distance tolerance (CSS px Manhattan): human fingertips rarely land within
+/// mouse click slop on two rapid taps.
+pub const TOUCH_DOUBLE_TAP_SLOP_MANHATTAN: f64 = 36.0;
+/// Fingertip movement tolerance before a tap in dormant touch tracking stops dismissing the
+/// crosshair and instead slides it.
+const TOUCH_TRACKING_EXIT_SLOP_MANHATTAN: f64 = 8.0;
 const DOUBLE_CLICK_WINDOW_MS: f64 = 500.0;
 /// A stationary pane touch enters crosshair inspection after this host-clock interval. It matches
 /// the platform long-press convention (Android 400 ms), so a finger that rests briefly before a
@@ -420,6 +426,7 @@ enum PressMode {
         dragging: bool,
     },
     Alert,
+    AlertLine,
     DrawingCreation {
         capture: bool,
         committed_on_press: bool,
@@ -483,7 +490,7 @@ impl PressMode {
             Self::PriceAxis { .. } => InputTarget::PriceAxis,
             Self::Separator { .. } => InputTarget::Separator,
             Self::Trading { .. } => InputTarget::Trading,
-            Self::Alert => InputTarget::Alert,
+            Self::Alert | Self::AlertLine => InputTarget::Alert,
             Self::Measure
             | Self::DrawingCreation { .. }
             | Self::DrawingDrag
@@ -727,6 +734,10 @@ impl ChartEngine {
         self.set_hovered_drawing(None);
         self.clear_general_hover();
         self.clear_general_layout_hover();
+        if self.clear_trading_hover() {
+            self.input.tooltip_deadline_ms = None;
+        }
+        self.clear_alert_hover();
         self.refresh_input_cursor();
     }
 
@@ -987,12 +998,12 @@ impl ChartEngine {
         if let Some(index) = self.pane_separator_at(y, profile.separator_tolerance) {
             return ChartRegion::Separator(index);
         }
+        if y > self.pane_h {
+            return ChartRegion::TimeAxis;
+        }
         let pane = self.pane_index_at_y(y);
         if let Some(target) = self.price_axis_target_at(pane, x) {
             return ChartRegion::PriceAxis { pane, target };
-        }
-        if y > self.pane_h {
-            return ChartRegion::TimeAxis;
         }
         ChartRegion::Pane
     }
@@ -1057,6 +1068,11 @@ impl ChartEngine {
                     // A tool armed over a dormant inspection session: this touch aims the
                     // drawing reticle instead of resuming tracking.
                     self.input.touch_tracking = None;
+                } else if self.active_drawing_tool().is_none()
+                    && self.alert_create_hit_at_with_profile(x, y, HitProfile::TOUCH)
+                {
+                    // Tapping the visible crosshair "+" action chip during dormant touch tracking
+                    // activates alert creation instead of swallowing the tap to dismiss tracking.
                 } else {
                     self.stop_input_motion();
                     self.input
@@ -1119,6 +1135,11 @@ impl ChartEngine {
         let region = self.region_at_with_profile(x, y, HitProfile::for_device(input.device));
         let sequence_or_idle =
             self.active_drawing_tool().is_none() || self.drawing_tool_sequence_active();
+        let double_slop = if input.device == InputDevice::Touch {
+            TOUCH_DOUBLE_TAP_SLOP_MANHATTAN
+        } else {
+            CLICK_SLOP_MANHATTAN
+        };
         let repeated = self
             .input
             .last_click
@@ -1126,7 +1147,7 @@ impl ChartEngine {
                 input.timestamp_ms > 0.0
                     && last_ms > 0.0
                     && (0.0..=DOUBLE_CLICK_WINDOW_MS).contains(&(input.timestamp_ms - last_ms))
-                    && (x - last_x).abs() + (y - last_y).abs() < CLICK_SLOP_MANHATTAN
+                    && (x - last_x).abs() + (y - last_y).abs() < double_slop
             });
         if click_count >= 2 || repeated {
             self.input.last_click = None;
@@ -1187,6 +1208,15 @@ impl ChartEngine {
         if self.input.press.is_some_and(|press| press.id != input.id) {
             return;
         }
+        // A finger without an active press or tracking session (e.g., the remaining finger after
+        // lifting the primary finger during a pinch, or a rejected extra touch) must never produce
+        // a phantom touch hover crosshair.
+        if input.device == InputDevice::Touch
+            && self.input.press.is_none()
+            && self.input.touch_tracking.is_none()
+        {
+            return;
+        }
         let (x, y) = (input.x, input.y);
         self.input.pointer = Some((x, y));
         self.input.modifiers = input.modifiers;
@@ -1235,7 +1265,9 @@ impl ChartEngine {
                 .touch_tracking
                 .filter(|state| state.active_id == Some(input.id))
             {
-                if (x, y) != tracking.start {
+                if (x - tracking.start.0).abs() + (y - tracking.start.1).abs()
+                    >= TOUCH_TRACKING_EXIT_SLOP_MANHATTAN
+                {
                     tracking.exit_on_release = false;
                 }
                 tracking.anchor = (
@@ -1499,6 +1531,8 @@ impl ChartEngine {
             .resolver
             .pointer_up(Self::mouse_sample(input, InputTarget::Pane));
         self.clear_trading_pressed();
+        self.clear_alert_pressed();
+        let profile = HitProfile::for_device(input.device);
         let Some(press) = self.input.press.take() else {
             if input.device == InputDevice::Touch && self.input.touch_tracking.is_none() {
                 self.input.pointer = None;
@@ -1565,6 +1599,7 @@ impl ChartEngine {
                 PressMode::DrawingCreation { capture: false, .. }
                 | PressMode::Trading { dragging: false }
                 | PressMode::Alert
+                | PressMode::AlertLine
                 | PressMode::Separator { .. }
                 | PressMode::TouchTracking
                 | PressMode::TouchReticle
@@ -1596,7 +1631,7 @@ impl ChartEngine {
                 input
             };
             self.input_double_click(
-                self.region_at(double_input.x, double_input.y),
+                self.region_at_with_profile(double_input.x, double_input.y, profile),
                 double_input,
                 press.text_press_selected,
             );
@@ -1693,26 +1728,45 @@ impl ChartEngine {
                 }
                 if !moved
                     && self
-                        .trading_hit_at(press.start.0, press.start.1)
-                        .zip(self.trading_hit_at(x, y))
+                        .trading_hit_at_with_profile(press.start.0, press.start.1, profile)
+                        .zip(self.trading_hit_at_with_profile(x, y, profile))
                         .is_some_and(|(start, end)| {
                             start.object == end.object
                                 && start.kind == end.kind
                                 && start.annotation_id == end.annotation_id
                         })
                 {
-                    self.trading_activate_at(x, y);
+                    self.trading_activate_at_with_profile(x, y, profile);
                 }
             }
             PressMode::Alert => {
-                if !moved && self.alert_create_hit_at(x, y) {
-                    self.activate_alert_create_at(x, y);
+                if !moved && self.alert_create_hit_at_with_profile(x, y, profile) {
+                    self.activate_alert_create_at_with_profile(x, y, profile);
+                    if input.device == InputDevice::Touch {
+                        self.input.touch_tracking = None;
+                    }
+                }
+            }
+            PressMode::AlertLine => {
+                if !moved
+                    && let Some(start) =
+                        self.alert_hit_at_with_profile(press.start.0, press.start.1, profile)
+                    && let Some(end) = self.alert_hit_at_with_profile(x, y, profile)
+                    && start.id == end.id
+                {
+                    if start.part == AlertHitPart::RemoveButton
+                        && end.part == AlertHitPart::RemoveButton
+                    {
+                        self.remove_alert_by_user(&end.id);
+                    } else {
+                        self.set_selected_alert(Some(end.id));
+                    }
                 }
             }
             PressMode::DrawingDrag => {
                 self.finish_drawing_drag(moved);
                 if !moved {
-                    self.input_primary_click(x, y, press.text_press_selected);
+                    self.input_primary_click(x, y, press.text_press_selected, profile);
                     self.push_input_event(ChartInputEvent::Click { x, y });
                 }
             }
@@ -1722,7 +1776,7 @@ impl ChartEngine {
                     self.finish_drawing_marquee();
                 } else {
                     self.cancel_drawing_marquee();
-                    self.input_primary_click(x, y, press.text_press_selected);
+                    self.input_primary_click(x, y, press.text_press_selected, profile);
                     self.push_input_event(ChartInputEvent::Click { x, y });
                 }
             }
@@ -1738,7 +1792,7 @@ impl ChartEngine {
                     self.replay_select_at(x);
                     self.input.last_click = None;
                 } else if !moved {
-                    self.input_primary_click(x, y, press.text_press_selected);
+                    self.input_primary_click(x, y, press.text_press_selected, profile);
                     self.push_input_event(ChartInputEvent::Click { x, y });
                 }
             }
@@ -1751,14 +1805,14 @@ impl ChartEngine {
                 if dragging {
                     self.network_drag(series, row, NetworkDragPhase::End);
                 } else if !moved {
-                    self.input_primary_click(x, y, press.text_press_selected);
+                    self.input_primary_click(x, y, press.text_press_selected, profile);
                     self.push_input_event(ChartInputEvent::Click { x, y });
                 }
             }
             #[cfg(feature = "complete")]
             PressMode::NetworkPan { .. } | PressMode::MapPan { .. } | PressMode::Orbit3d { .. } => {
                 if !moved {
-                    self.input_primary_click(x, y, press.text_press_selected);
+                    self.input_primary_click(x, y, press.text_press_selected, profile);
                     self.push_input_event(ChartInputEvent::Click { x, y });
                 }
             }
@@ -2138,6 +2192,7 @@ impl ChartEngine {
                 cancelled |= self.cancel_drawing_tool();
                 cancelled |= self.selected_drawing().is_some();
                 self.set_selected_drawing(None);
+                cancelled |= self.set_selected_alert(None);
                 cancelled |= self.clear_volume_profile_selection();
                 cancelled |= self.clear_depth_selection();
                 cancelled |= self.clear_brushable_ranges();
@@ -2800,17 +2855,27 @@ impl ChartEngine {
     /// chart object, so they win presses, hover, and the cursor over trading lines too: a
     /// position tool's entry anchor resting on an order line stays draggable.
     fn selected_drawing_anchor_at(&self, x: f64, y: f64) -> Option<DrawingHit> {
-        self.hit_test_drawing(x, y).filter(|hit| {
-            matches!(hit.part, DrawingDragPart::Anchor(_))
-                && self.drawing(hit.id).is_some_and(|drawing| !drawing.locked)
-        })
+        self.selected_drawing_anchor_at_with_profile(x, y, HitProfile::PRECISION)
+    }
+
+    fn selected_drawing_anchor_at_with_profile(
+        &self,
+        x: f64,
+        y: f64,
+        profile: HitProfile,
+    ) -> Option<DrawingHit> {
+        self.hit_test_drawing_with_profile(x, y, profile)
+            .filter(|hit| {
+                matches!(hit.part, DrawingDragPart::Anchor(_))
+                    && self.drawing(hit.id).is_some_and(|drawing| !drawing.locked)
+            })
     }
 
     /// Pane-press arbitration, topmost owner first: a live measure, an armed drawing tool, the
-    /// selected drawing's anchor handles, trading controls, the crosshair action chip, an existing
-    /// drawing, the delta tooltip, a Shift measure, then pan. An armed tool places its anchor
-    /// anywhere in the pane, including on an order or position line, exactly as its crosshair
-    /// cursor promises.
+    /// selected drawing's anchor handles, trading controls, the crosshair action chip, alert
+    /// controls, an existing drawing, the delta tooltip, a Shift measure, then pan. An armed tool
+    /// places its anchor anywhere in the pane, including on an order or position line, exactly as
+    /// its crosshair cursor promises.
     fn begin_pane_press(&mut self, input: PointerInput) -> PressMode {
         // The trim cursor claims every pane press: a click chooses the replay start bar and a
         // drag still pans to reach it.
@@ -2818,6 +2883,7 @@ impl ChartEngine {
             return self.pane_pan_press(input);
         }
         let (x, y) = (input.x, input.y);
+        let profile = HitProfile::for_device(input.device);
         let modifiers = drawing_modifiers(input.modifiers);
         let magnet_only = DrawingModifiers {
             magnet: modifiers.magnet,
@@ -2830,18 +2896,39 @@ impl ChartEngine {
         // Only a trading object a press can act on claims it. A static line, such as a filled
         // position's entry, leaves the press to drawings, Shift measure, and pan.
         if !tool_armed
-            && self.selected_drawing_anchor_at(x, y).is_none()
-            && self.trading_cursor_at(x, y).is_some()
+            && self
+                .selected_drawing_anchor_at_with_profile(x, y, profile)
+                .is_none()
+            && self.trading_cursor_at_with_profile(x, y, profile).is_some()
         {
-            self.set_trading_pressed(x, y);
-            let dragging = self.trading_drag_start_at(x, y);
+            self.set_selected_alert(None);
+            self.set_trading_pressed_with_profile(x, y, profile);
+            let dragging = self.trading_drag_start_at_with_profile(x, y, profile);
             return PressMode::Trading { dragging };
         }
-        if !tool_armed && self.alert_create_hit_at(x, y) {
+        if !tool_armed && self.alert_create_hit_at_with_profile(x, y, profile) {
+            self.set_selected_alert(None);
             return PressMode::Alert;
+        }
+        if !tool_armed
+            && self
+                .selected_drawing_anchor_at_with_profile(x, y, profile)
+                .is_none()
+            && self
+                .alert_hit_at_with_profile(x, y, profile)
+                .is_some_and(|hit| {
+                    matches!(
+                        hit.part,
+                        AlertHitPart::RemoveButton | AlertHitPart::Pill | AlertHitPart::Badge
+                    )
+                })
+        {
+            self.set_alert_pressed_with_profile(x, y, profile);
+            return PressMode::AlertLine;
         }
         self.deactivate_trading_group();
         if tool_armed {
+            self.set_selected_alert(None);
             let freehand = self
                 .active_drawing_tool()
                 .is_some_and(|kind| kind.spec().placement.is_freehand());
@@ -2865,9 +2952,11 @@ impl ChartEngine {
         if (input.modifiers.control || input.modifiers.meta)
             && self.drawing_duplicate_drag_start_at(x, y)
         {
+            self.set_selected_alert(None);
             return PressMode::DrawingDrag;
         }
-        if self.drawing_drag_start_at(x, y) {
+        if self.drawing_drag_start_at_with_profile(x, y, profile) {
+            self.set_selected_alert(None);
             return PressMode::DrawingDrag;
         }
         if (input.modifiers.control || input.modifiers.meta)
@@ -2989,7 +3078,12 @@ impl ChartEngine {
                         .is_some_and(|drawing| drawing.kind.edits_text_inline())
                 };
                 if editable {
-                    self.input_primary_click(x, y, text_press_selected);
+                    self.input_primary_click(
+                        x,
+                        y,
+                        text_press_selected,
+                        HitProfile::for_device(input.device),
+                    );
                 } else {
                     self.clear_brushable_ranges();
                 }
@@ -2997,7 +3091,13 @@ impl ChartEngine {
                 if let Some(id) = selected.filter(|&id| {
                     selected == text_press_selected
                         && self.drawing_text_edit().is_none()
-                        && self.hit_test_drawing(x, y).is_some_and(|hit| hit.id == id)
+                        && self
+                            .hit_test_drawing_with_profile(
+                                x,
+                                y,
+                                HitProfile::for_device(input.device),
+                            )
+                            .is_some_and(|hit| hit.id == id)
                 }) {
                     self.push_input_event(ChartInputEvent::DrawingSettingsRequested(id));
                 }
@@ -3027,16 +3127,35 @@ impl ChartEngine {
         }
     }
 
-    fn input_primary_click(&mut self, x: f64, y: f64, text_press_selected: Option<DrawingId>) {
-        if let Some(target) = self.general_legend_target_at(x, y) {
+    fn input_primary_click(
+        &mut self,
+        x: f64,
+        y: f64,
+        text_press_selected: Option<DrawingId>,
+        profile: HitProfile,
+    ) {
+        if let Some(target) =
+            self.general_legend_target_at_for_touch(x, y, profile == HitProfile::TOUCH)
+        {
+            self.set_selected_alert(None);
             self.toggle_general_legend_target(target);
             return;
         }
         let line_text_hit = self.drawing_text_hit_at(x, y);
-        let drawing_hit = line_text_hit.is_some() || self.select_drawing_at(x, y);
+        let drawing_hit =
+            line_text_hit.is_some() || self.select_drawing_at_with_profile(x, y, profile);
         if let Some(id) = line_text_hit {
             self.set_selected_drawing(Some(id));
         }
+        if !drawing_hit && let Some(hit) = self.alert_hit_at_with_profile(x, y, profile) {
+            if hit.part == AlertHitPart::RemoveButton {
+                self.remove_alert_by_user(&hit.id);
+            } else {
+                self.set_selected_alert(Some(hit.id));
+            }
+            return;
+        }
+        self.set_selected_alert(None);
         // Depth-profile bars paint in pane chrome above volume profiles and series.
         if let Some(id) = (!drawing_hit)
             .then(|| self.depth_profile_at(x, y))
@@ -3187,6 +3306,12 @@ impl ChartEngine {
     /// binding is reported through [`ChartInputEvent::IndicatorRemoved`]; any other selected
     /// series is host-owned and is requested through [`ChartInputEvent::RemoveSeries`].
     fn delete_selection(&mut self) -> bool {
+        if let Some(id) = self.selected_alert().cloned()
+            && self.remove_alert_by_user(&id)
+        {
+            self.input.last_click = None;
+            return true;
+        }
         if self.remove_selected_drawing() {
             self.input.last_click = None;
             return true;
@@ -3405,11 +3530,20 @@ impl ChartEngine {
             if self.clear_trading_hover() {
                 self.input.tooltip_deadline_ms = None;
             }
-        } else if !captured && self.set_trading_hover(x, y) {
-            let on_close = self
-                .trading_hit_at(x, y)
-                .is_some_and(|hit| hit.kind == TradingHitKind::CancelButton);
-            self.input.tooltip_deadline_ms = on_close.then_some(now_ms + TRADING_TOOLTIP_DWELL_MS);
+            self.clear_alert_hover();
+        } else if !captured {
+            if self.set_trading_hover(x, y) {
+                let on_close = self
+                    .trading_hit_at(x, y)
+                    .is_some_and(|hit| hit.kind == TradingHitKind::CancelButton);
+                self.input.tooltip_deadline_ms =
+                    on_close.then_some(now_ms + TRADING_TOOLTIP_DWELL_MS);
+            }
+            if self.trading_hit_at(x, y).is_some() {
+                self.clear_alert_hover();
+            } else {
+                self.set_alert_hover(x, y);
+            }
         }
     }
 
@@ -3437,6 +3571,7 @@ impl ChartEngine {
                 PressMode::Trading { dragging: true } => return ChartCursor::VerticalGrabbing,
                 PressMode::Trading { dragging: false }
                 | PressMode::Alert
+                | PressMode::AlertLine
                 | PressMode::GeneralLegend { .. } => {
                     return ChartCursor::Pointer;
                 }
@@ -3508,6 +3643,12 @@ impl ChartEngine {
             };
         }
         if self.alert_create_hit_at(x, y) {
+            return ChartCursor::Pointer;
+        }
+        if self
+            .alert_hit_at(x, y)
+            .is_some_and(|hit| matches!(hit.part, AlertHitPart::RemoveButton | AlertHitPart::Badge))
+        {
             return ChartCursor::Pointer;
         }
         if self.input.host_primitive_cursor {
@@ -6620,5 +6761,65 @@ mod tests {
         assert!(chart.crosshair.is_some());
         assert!(chart.set_drawing_tool(None, None, None));
         assert_eq!(chart.crosshair, None);
+    }
+
+    #[test]
+    fn touch_double_tap_uses_touch_slop_and_dormant_tracking_tolerates_jitter() {
+        let touch = |id, x, y, timestamp_ms| PointerInput {
+            id,
+            device: InputDevice::Touch,
+            x,
+            y,
+            timestamp_ms,
+            ..PointerInput::default()
+        };
+        let mut chart = chart();
+        // Manually zoom the time scale, then double-tap the time axis 18px apart (within touch slop).
+        chart.time_scale.set_bar_spacing(20.0);
+        let time_y = chart.pane_h + 10.0;
+        chart.input_pointer_down(touch(1, 200.0, time_y, 100.0), 1);
+        chart.input_pointer_up(touch(1, 200.0, time_y, 120.0));
+        chart.input_pointer_down(touch(2, 218.0, time_y, 260.0), 1);
+        chart.input_pointer_up(touch(2, 218.0, time_y, 280.0));
+        assert!(
+            (chart.time_scale.bar_spacing() - 20.0).abs() > 1e-6,
+            "touch double-tap 18px apart should reset the time scale"
+        );
+
+        // Long-press into dormant touch tracking, then tap with 3px fingertip jitter to dismiss.
+        chart.input_pointer_down(touch(3, 180.0, 140.0, 400.0), 1);
+        assert!(chart.input_tick(400.0 + TOUCH_LONG_PRESS_MS + 10.0));
+        chart.input_pointer_up(touch(3, 180.0, 140.0, 850.0));
+        assert!(chart.crosshair.is_some());
+        chart.input_pointer_down(touch(4, 240.0, 140.0, 950.0), 1);
+        chart.input_pointer_move(touch(4, 242.0, 141.0, 960.0), true);
+        chart.input_pointer_up(touch(4, 242.0, 141.0, 970.0));
+        assert_eq!(
+            chart.crosshair, None,
+            "small fingertip jitter should not block dismissing dormant touch tracking"
+        );
+    }
+
+    #[test]
+    fn lifting_primary_finger_after_pinch_does_not_leak_touch_hover_crosshair() {
+        let touch = |id, x, y, timestamp_ms| PointerInput {
+            id,
+            device: InputDevice::Touch,
+            x,
+            y,
+            timestamp_ms,
+            ..PointerInput::default()
+        };
+        let mut chart = chart();
+        chart.input_pointer_down(touch(1, 150.0, 150.0, 100.0), 1);
+        chart.input_pointer_down(touch(2, 250.0, 150.0, 110.0), 1);
+        chart.input_pointer_move(touch(2, 280.0, 150.0, 130.0), true);
+        // Lift finger 1 (primary) while finger 2 remains and moves.
+        chart.input_pointer_up(touch(1, 150.0, 150.0, 150.0));
+        chart.input_pointer_move(touch(2, 290.0, 160.0, 170.0), true);
+        assert_eq!(
+            chart.crosshair, None,
+            "remaining non-primary pinch finger must not trigger a phantom touch hover crosshair"
+        );
     }
 }
