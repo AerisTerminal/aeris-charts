@@ -895,9 +895,9 @@ impl ChartEngine {
             && pts.len() >= 3
         {
             let fill_first = points.len() as u32;
-            let origin = pts[0];
+            let anchor = pts[0];
             for i in 1..(pts.len() - 1) {
-                points.extend_from_slice(&[origin, pts[i], pts[i + 1]]);
+                points.extend_from_slice(&[anchor, pts[i], pts[i + 1]]);
             }
             prims.push(Prim::MeshFill {
                 first_point: fill_first,

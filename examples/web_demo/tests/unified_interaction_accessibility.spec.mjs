@@ -353,7 +353,7 @@ test("Touch Events pinch around the starting centroid and preserve primary-touch
     send("touchend", [], [continuedTouch]);
     return { before, pinched, rebased, atCrossing, continued, touchAction: overlay.style.touchAction };
   });
-  expect(result.touchAction).toBe("auto");
+  expect(result.touchAction).toBe("none");
   expect(result.pinched.spacing).not.toBeCloseTo(result.before.spacing, 6);
   expect(result.pinched.logical).toBeCloseTo(result.before.logical, 5);
   expect(result.atCrossing).toBeCloseTo(result.rebased, 8);
