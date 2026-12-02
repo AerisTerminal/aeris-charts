@@ -3308,9 +3308,9 @@ impl IncrementalState {
                 self.last_work_rows = n - start;
                 let mut tail = None;
                 let mut before_tail = None;
-                for row in start..n {
+                for (row, &close) in input.close.iter().enumerate().take(n).skip(start) {
                     let previous = accumulator;
-                    let value = ema_step(&mut accumulator, input.close[row], *period);
+                    let value = ema_step(&mut accumulator, close, *period);
                     state.checkpoint(row, accumulator);
                     if row >= self.output_from[0] {
                         self.outputs[0].push(value.unwrap_or(f64::NAN));
@@ -3348,11 +3348,11 @@ impl IncrementalState {
                 self.last_work_rows = n - start;
                 let mut tail = None;
                 let mut before_tail = None;
-                for row in start..n {
+                for (row, &close) in input.close.iter().enumerate().take(n).skip(start) {
                     let previous = (row + 1 == n && row > 0).then(|| accumulator.clone());
                     let value = stochastic_rsi_step(
                         &mut accumulator,
-                        input.close[row],
+                        close,
                         *rsi_period,
                         *stochastic_period,
                     );
@@ -3601,9 +3601,9 @@ impl IncrementalState {
                 self.last_work_rows = n - start;
                 let mut tail = None;
                 let mut before_tail = None;
-                for row in start..n {
+                for (row, &close) in input.close.iter().enumerate().take(n).skip(start) {
                     let previous = accumulator;
-                    let value = indexed_rsi_step(&mut accumulator, input.close[row], *period);
+                    let value = indexed_rsi_step(&mut accumulator, close, *period);
                     state.checkpoint(row, accumulator);
                     if row >= self.output_from[0] {
                         self.outputs[0].push(value.unwrap_or(f64::NAN));
@@ -3625,11 +3625,11 @@ impl IncrementalState {
                 self.last_work_rows = n - start;
                 let mut tail = None;
                 let mut before_tail = None;
-                for row in start..n {
+                for (row, &close) in input.close.iter().enumerate().take(n).skip(start) {
                     let previous = accumulator;
                     let point = macd_step(
                         &mut accumulator,
-                        input.close[row],
+                        close,
                         *fast_period,
                         *slow_period,
                         *signal_period,

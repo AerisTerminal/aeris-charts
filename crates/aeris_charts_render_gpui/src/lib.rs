@@ -74,7 +74,7 @@ use aeris_charts_render::draw_list::Prim;
 
 pub use executor::ExecutorOptions;
 pub use metrics::GpuiFrameMetrics;
-pub use scene::{DeviceRect, MeshVertex, Paint, SceneOp, ScenePlan, TextRun};
+pub use scene::{DeviceRect, Paint, PathCommand, PathStyleSpec, SceneOp, ScenePlan, TextRun};
 pub use text::{TextCache, TextKey, TextMetrics, TextPlacement};
 
 /// The immutable frame the adapter paints.
@@ -311,7 +311,6 @@ impl GpuiChartRenderer {
             &mut self.plan,
             &mut metrics,
         );
-        metrics.mesh_vertices = self.plan.vertices.len() as u32;
         metrics.plan_nanos = started.elapsed().as_nanos() as u64;
         metrics
     }
@@ -411,7 +410,6 @@ impl GpuiChartRenderer {
             &mut metrics,
         );
 
-        metrics.mesh_vertices = self.plan.vertices.len() as u32;
         metrics.plan_nanos = started.elapsed().as_nanos() as u64;
         Ok(metrics)
     }
@@ -578,7 +576,7 @@ mod tests {
                 SceneOp::PushClip(_) => "push",
                 SceneOp::PopClip => "pop",
                 SceneOp::Quad { .. } => "quad",
-                SceneOp::Mesh { .. } => "mesh",
+                SceneOp::Path { .. } => "path",
                 SceneOp::Text(_) => "text",
                 SceneOp::Image { .. } => "image",
             })

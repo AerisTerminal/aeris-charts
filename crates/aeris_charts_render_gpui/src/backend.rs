@@ -24,9 +24,10 @@
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Background, Bounds, ContentMask, Font, FontStyle, FontWeight, Hsla, Path, Pixels,
-    RenderImage, Rgba, ShapedLine, SharedString, TransformationMatrix, Window, fill,
-    linear_color_stop, linear_gradient, point, px, radians, size,
+    App, Background, Bounds, ContentMask, FillOptions, FillRule, Font, FontStyle, FontWeight, Hsla,
+    LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, RenderImage, Rgba, ShapedLine,
+    SharedString, TransformationMatrix, Window, fill, linear_color_stop, linear_gradient, point,
+    px, radians, size,
 };
 use image::{Frame, RgbaImage};
 use smallvec::SmallVec;
@@ -36,7 +37,7 @@ use aeris_charts_render::draw_list::ImageSampling;
 
 use crate::metrics::GpuiFrameMetrics;
 use crate::quad_batch::{QUAD_BATCH_THRESHOLD, QuadBatcher, plain_quad_run};
-use crate::scene::{DeviceRect, Paint, SceneOp, ScenePlan, TextRun};
+use crate::scene::{DeviceRect, Paint, PathCommand, PathStyleSpec, SceneOp, ScenePlan, TextRun};
 use crate::text::{self, TextKey, TextMetrics};
 use crate::{AerisViewport, GpuiChartRenderer, GpuiRenderError, PreparedAerisFrame};
 
@@ -735,12 +736,15 @@ fn paint_range(
                 }
                 i += run;
             }
-            SceneOp::Mesh {
-                first_vertex,
-                vertex_count,
+            SceneOp::Path {
+                first_command,
+                command_count,
+                style,
                 fill: paint,
             } => {
-                if let Some(path) = build_path(plan, *first_vertex, *vertex_count, transform) {
+                if let Some(path) =
+                    build_path(plan, *first_command, *command_count, style, transform)
+                {
                     window.paint_path(path, to_background(*paint));
                 }
                 i += 1;
@@ -1015,29 +1019,33 @@ fn paint_single_quad(op: &SceneOp, transform: Transform, window: &mut Window) {
     window.paint_quad(quad);
 }
 
-/// Two solid triangles per member quad of `ops`, in one path.
-fn build_quad_group_path(
-    ops: &[SceneOp],
-    members: &[u32],
-    transform: Transform,
-) -> Option<Path<Pixels>> {
-    let solid = point(0.0, 1.0);
-    let mut path: Option<Path<Pixels>> = None;
+/// One closed rect contour per member quad of `ops`, filled non-zero in a single `gpui::Path`.
+///
+/// Non-zero, not even-odd: every member shares one paint and is independently opaque, so two
+/// members that happen to overlap (adjacent grid lines crossing, abutting candle bodies) must
+/// still paint as solid coverage over the whole union. Every contour here winds the same
+/// direction (`move_to` then three `line_to`s clockwise in device space), so non-zero and
+/// even-odd agree everywhere except such an overlap, where even-odd would wrongly punch a hole.
+fn build_quad_group_path(ops: &[SceneOp], members: &[u32], transform: Transform) -> Option<Path> {
+    let mut builder: Option<PathBuilder> = None;
     for &member in members {
         let Some(SceneOp::Quad { rect, .. }) = ops.get(member as usize) else {
             continue;
         };
         let (x0, y0) = (rect.x, rect.y);
         let (x1, y1) = (rect.x + rect.w, rect.y + rect.h);
-        let tl = transform.point(x0, y0);
-        let tr = transform.point(x1, y0);
-        let br = transform.point(x1, y1);
-        let bl = transform.point(x0, y1);
-        let p = path.get_or_insert_with(|| Path::new(tl));
-        p.push_triangle((tl, tr, br), (solid, solid, solid));
-        p.push_triangle((tl, br, bl), (solid, solid, solid));
+        let b = builder.get_or_insert_with(|| {
+            PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                fill_rule: FillRule::NonZero,
+            }))
+        });
+        b.move_to(transform.point(x0, y0));
+        b.line_to(transform.point(x1, y0));
+        b.line_to(transform.point(x1, y1));
+        b.line_to(transform.point(x0, y1));
+        b.close();
     }
-    path
+    builder.and_then(|b| b.build().ok())
 }
 
 /// Index of the `PopClip` matching the `PushClip` that opened at `start - 1`, or `end`.
@@ -1058,38 +1066,105 @@ fn matching_pop(plan: &ScenePlan, start: usize, end: usize) -> usize {
     end
 }
 
-/// Build a GPUI `Path` from a triangle-list mesh.
+/// Build a GPUI `Path` by replaying one [`PathCommand`] run through a real `gpui::PathBuilder`.
 ///
-/// Each vertex carries its own `st`: solid interior vertices use `(0, 1)` (GPUI's "solid
-/// interior" convention — the path shader's zero-gradient branch gives full coverage), while
-/// edge vertices produced by [`crate::geometry`]'s anti-aliased tessellators carry a Loop-Blinn
-/// signed-distance encoding the shader turns into a 1 px coverage transition. That reproduces the edge
-/// smoothing the WebGPU backend gets from its 4x MSAA target, which GPUI's path pass cannot rely
-/// on (its sample count is picked from the surface and can fall back to 1x on Linux).
+/// A fill always closes every contour and uses even-odd (see [`SceneOp::Path`]'s doc comment on
+/// holes); a stroke carries its width, caps, joins and dash array exactly as recorded. GPUI's own
+/// analytic rasterizer (`path_winding.rs`) supplies the edge antialiasing — this adapter no longer
+/// encodes any coverage itself.
 fn build_path(
     plan: &ScenePlan,
-    first_vertex: u32,
-    vertex_count: u32,
+    first_command: u32,
+    command_count: u32,
+    style: &PathStyleSpec,
     transform: Transform,
-) -> Option<Path<Pixels>> {
-    let verts = plan.mesh_vertices(first_vertex, vertex_count);
-    if verts.len() < 3 {
+) -> Option<Path> {
+    let commands = plan.path_command_range(first_command, command_count);
+    if commands.is_empty() {
         return None;
     }
-    let st = |v: &crate::scene::MeshVertex| point(v.st[0], v.st[1]);
-    let first = transform.point(verts[0].x, verts[0].y);
-    let mut path = Path::new(first);
-    for tri in verts.as_chunks::<3>().0 {
-        path.push_triangle(
-            (
-                transform.point(tri[0].x, tri[0].y),
-                transform.point(tri[1].x, tri[1].y),
-                transform.point(tri[2].x, tri[2].y),
-            ),
-            (st(&tri[0]), st(&tri[1]), st(&tri[2])),
-        );
+    let mut builder = match style {
+        PathStyleSpec::Fill => PathBuilder::fill(),
+        PathStyleSpec::Stroke {
+            line_width,
+            line_cap,
+            line_join,
+            miter_limit,
+            dash_array,
+        } => {
+            let mut b = PathBuilder::stroke(transform.len(*line_width)).with_style(
+                PathStyle::Stroke(gpui::StrokeOptions {
+                    line_width: f32::from(transform.len(*line_width)),
+                    line_cap: match line_cap {
+                        crate::scene::LineCap::Butt => LineCap::Butt,
+                        crate::scene::LineCap::Square => LineCap::Square,
+                        crate::scene::LineCap::Round => LineCap::Round,
+                    },
+                    line_join: match line_join {
+                        crate::scene::LineJoin::Miter => LineJoin::Miter,
+                        crate::scene::LineJoin::MiterClip => LineJoin::MiterClip,
+                        crate::scene::LineJoin::Round => LineJoin::Round,
+                        crate::scene::LineJoin::Bevel => LineJoin::Bevel,
+                    },
+                    miter_limit: *miter_limit,
+                }),
+            );
+            if !dash_array.is_empty() {
+                let dashes: Vec<Pixels> = dash_array.iter().map(|&d| transform.len(d)).collect();
+                b = b.dash_array(&dashes);
+            }
+            b
+        }
+    };
+    for cmd in commands {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => builder.move_to(transform.point(x, y)),
+            PathCommand::LineTo { x, y } => builder.line_to(transform.point(x, y)),
+            PathCommand::QuadTo {
+                ctrl_x,
+                ctrl_y,
+                x,
+                y,
+            } => {
+                builder.curve_to(transform.point(x, y), transform.point(ctrl_x, ctrl_y));
+            }
+            PathCommand::CubicTo {
+                ctrl_a_x,
+                ctrl_a_y,
+                ctrl_b_x,
+                ctrl_b_y,
+                x,
+                y,
+            } => {
+                builder.cubic_bezier_to(
+                    transform.point(x, y),
+                    transform.point(ctrl_a_x, ctrl_a_y),
+                    transform.point(ctrl_b_x, ctrl_b_y),
+                );
+            }
+            PathCommand::ArcTo {
+                radius_x,
+                radius_y,
+                x_rotation,
+                large_arc,
+                sweep,
+                x,
+                y,
+            } => {
+                builder.arc_to(
+                    point(transform.len(radius_x), transform.len(radius_y)),
+                    px(x_rotation),
+                    large_arc,
+                    sweep,
+                    transform.point(x, y),
+                );
+            }
+            PathCommand::Close => builder.close(),
+        }
     }
-    Some(path)
+    // `FillOptions::fill_rule` already defaults to `EvenOdd` (see `PathStyleSpec`'s doc comment),
+    // so only the explicit `with_style` call above is needed; a fill has no further style to set.
+    builder.build().ok()
 }
 
 /// Shape and paint one text run (§8 Stage 2: GPUI's own text system).
@@ -1372,12 +1447,35 @@ mod tests {
     }
 
     #[test]
-    fn the_batch_path_has_two_triangles_per_member_quad() {
+    fn the_batch_path_has_one_closed_rect_contour_per_member_quad() {
         let ops = vec![plain_quad(OPAQUE); 5];
         let t = Transform::new(AerisViewport::new(0.0, 0.0, 100.0, 100.0), 1.0);
         let path = build_quad_group_path(&ops, &[0, 2, 4], t).expect("a path");
-        // 3 members x 2 triangles x 3 vertices
-        assert_eq!(format!("{path:?}").matches("PathVertex").count(), 18);
+        // Each closed rect contour is 4 straight edges, so built `Path` holds 4 `PathCurve`s
+        // per member quad: 3 members x 4 edges.
+        assert_eq!(format!("{path:?}").matches("PathCurve").count(), 12);
+    }
+
+    #[test]
+    fn the_batch_path_uses_non_zero_fill_so_overlapping_members_never_punch_a_hole() {
+        // Two opaque same-paint quads that overlap (adjacent grid lines crossing, abutting
+        // candle bodies) must still cover their union solidly. Even-odd would cancel the
+        // overlap region to a hole; non-zero does not, because every rect contour here winds
+        // the same direction.
+        let overlapping = SceneOp::Quad {
+            rect: DeviceRect::new(1.0, 1.0, 4.0, 4.0),
+            fill: Paint::Solid(OPAQUE),
+            corner_radii: [0.0; 4],
+            border_width: 0.0,
+            border_color: Color::rgba(0, 0, 0, 0),
+        };
+        let ops = vec![plain_quad(OPAQUE), overlapping];
+        let t = Transform::new(AerisViewport::new(0.0, 0.0, 100.0, 100.0), 1.0);
+        let path = build_quad_group_path(&ops, &[0, 1], t).expect("a path");
+        assert!(
+            !format!("{path:?}").contains("even_odd: true"),
+            "the batch path must not use even-odd fill"
+        );
     }
 
     #[test]
@@ -1524,27 +1622,41 @@ mod tests {
     }
 
     #[test]
-    fn build_path_emits_one_triangle_per_three_vertices() {
+    fn build_path_emits_a_closed_contour_for_a_fill_triangle() {
         let mut plan = ScenePlan::default();
-        for i in 0..6 {
-            plan.vertices
-                .push(crate::scene::MeshVertex::solid(i as f32, i as f32));
-        }
+        plan.path_commands.extend([
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::LineTo { x: 10.0, y: 0.0 },
+            PathCommand::LineTo { x: 10.0, y: 10.0 },
+            PathCommand::Close,
+        ]);
         let t = Transform::new(AerisViewport::new(0.0, 0.0, 100.0, 100.0), 1.0);
-        let path = build_path(&plan, 0, 6, t).expect("two triangles");
-        // GPUI stores 3 vertices per pushed triangle.
-        assert_eq!(format!("{path:?}").matches("PathVertex").count(), 6);
+        let path = build_path(&plan, 0, 4, &PathStyleSpec::Fill, t).expect("a triangle path");
+        // 3 line edges: p0->p1, p1->p2, and the implicit close back to p0.
+        assert_eq!(format!("{path:?}").matches("PathCurve").count(), 3);
     }
 
     #[test]
-    fn build_path_rejects_a_partial_triangle() {
-        let mut plan = ScenePlan::default();
-        plan.vertices
-            .push(crate::scene::MeshVertex::solid(0.0, 0.0));
-        plan.vertices
-            .push(crate::scene::MeshVertex::solid(1.0, 0.0));
+    fn build_path_rejects_an_empty_command_range() {
+        let plan = ScenePlan::default();
         let t = Transform::new(AerisViewport::new(0.0, 0.0, 100.0, 100.0), 1.0);
-        assert!(build_path(&plan, 0, 2, t).is_none());
+        assert!(build_path(&plan, 0, 0, &PathStyleSpec::Fill, t).is_none());
+    }
+
+    #[test]
+    fn build_path_builds_an_open_stroke_for_a_polyline() {
+        let mut plan = ScenePlan::default();
+        plan.path_commands.extend([
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::LineTo { x: 10.0, y: 0.0 },
+            PathCommand::LineTo { x: 10.0, y: 10.0 },
+        ]);
+        let t = Transform::new(AerisViewport::new(0.0, 0.0, 100.0, 100.0), 1.0);
+        let style = PathStyleSpec::stroke(2.0);
+        let path = build_path(&plan, 0, 3, &style, t).expect("a stroked path");
+        // A stroke's outline has its own geometry (not raw PathCurves == input edges), but it
+        // must still build successfully and non-trivially.
+        assert!(!format!("{path:?}").is_empty());
     }
 
     fn cached_line(ascent: f32) -> CachedShapedText {

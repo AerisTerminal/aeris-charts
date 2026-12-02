@@ -15,10 +15,10 @@ pub struct GpuiFrameMetrics {
     pub ops: u32,
     /// Axis-aligned quads (`Rect`/`RectFrame`/`HLine`/`VLine`/`Background`/`RoundRect` fast path).
     pub quads: u32,
-    /// Triangle-mesh paths (`Polyline`/`AreaFill`/`BandFill`/`Circle`/`Triangle`/`RoundRect`).
+    /// GPUI `Path` ops (`Polyline`/`AreaFill`/`BandFill`/`Circle`/`Triangle`/`RoundRect`).
     pub paths: u32,
-    /// Triangles across every mesh.
-    pub triangles: u32,
+    /// Path commands (`MoveTo`/`LineTo`/.../`Close`) across every path.
+    pub path_commands: u32,
     /// Text runs lowered into the plan.
     pub text_runs: u32,
     /// Raster-image runs lowered into the plan and successfully submitted to GPUI.
@@ -44,8 +44,6 @@ pub struct GpuiFrameMetrics {
     /// Shaped-text cache hits / misses over this frame.
     pub text_cache_hits: u32,
     pub text_cache_misses: u32,
-    /// Mesh vertices retained in the plan's shared pool (steady-state allocation signal).
-    pub mesh_vertices: u32,
 }
 
 impl GpuiFrameMetrics {

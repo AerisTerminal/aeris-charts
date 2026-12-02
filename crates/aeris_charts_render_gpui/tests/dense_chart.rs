@@ -57,11 +57,13 @@ fn dense_indicator_lines_lower_to_a_bounded_mesh() {
         "the fixture is dense: {source_points} line points"
     );
     let (_, metrics) = plan(&frame);
-    // Unsimplified, these lines tessellate to roughly 33 vertices per source point.
+    // Each source point becomes at most one `LineTo` (plus one `MoveTo` per run), so the command
+    // pool stays close to 1:1 with the source points rather than the ~33-vertices-per-point the
+    // old triangulated stroke mesh needed.
     assert!(
-        (metrics.mesh_vertices as usize) < source_points * 8,
-        "{} mesh vertices for {source_points} line points",
-        metrics.mesh_vertices
+        (metrics.path_commands as usize) < source_points * 2,
+        "{} path commands for {source_points} line points",
+        metrics.path_commands
     );
 }
 

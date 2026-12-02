@@ -17,13 +17,12 @@ use aeris_charts_render::draw_list::{LineStyle, Prim, color_mesh_runs, positive_
 use aeris_charts_render::line::{normalized_round_rect_radii, round_rect_border};
 
 use crate::geometry::{
-    Scratch, area_fill_mesh, area_fringe_gradient, area_gradient, band_fill_mesh,
-    band_fill_mesh_parts, dash_spans, dashed_polyline_meshes, disc_mesh, fill_polygon, irect,
-    line_span_start, mesh_fill_mesh, polyline_mesh, rect_frame_edges, ring_mesh,
-    round_rect_polygon, round_rect_ring_mesh,
+    Scratch, area_fill_mesh, band_fill_mesh, band_fill_mesh_parts, dash_spans, disc_mesh,
+    fill_polygon, irect, line_span_start, mesh_fill_mesh, polyline_mesh, rect_frame_edges,
+    ring_mesh, round_rect_polygon, round_rect_ring_mesh,
 };
 use crate::metrics::GpuiFrameMetrics;
-use crate::scene::{DeviceRect, Paint, SceneOp, ScenePlan, TextRun};
+use crate::scene::{DeviceRect, Paint, PathStyleSpec, SceneOp, ScenePlan, TextRun};
 
 /// Knobs that change *how* a prim is expressed in GPUI without changing what it means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,39 +158,20 @@ fn lower_prim(
             if !positive_finite_extent(*width) {
                 return;
             }
-            // A solid style tessellates the whole run; a dashed one is split into solid runs
-            // first, exactly as `aeris_charts_engine::frame::series_geometry::push_line_stroke` does for
-            // the series it owns. Doing it here too means a dashed `Polyline` arriving from a host
-            // plugin still dashes, matching the wgpu tri executor's identical split.
+            let range = polyline_mesh(
+                scratch,
+                &mut plan.path_commands,
+                points,
+                *first_point,
+                *point_count,
+                *line_type,
+            );
             let pattern = style.dash_pattern(*width);
-            if pattern.is_empty() {
-                let range = polyline_mesh(
-                    scratch,
-                    &mut plan.vertices,
-                    points,
-                    *first_point,
-                    *point_count,
-                    *width,
-                    *line_type,
-                );
-                push_mesh(plan, metrics, range, Paint::Solid(*color));
-            } else {
-                dashed_polyline_meshes(
-                    scratch,
-                    &mut plan.vertices,
-                    points,
-                    *first_point,
-                    *point_count,
-                    *width,
-                    *line_type,
-                    &pattern,
-                );
-                // Indexing rather than iterating keeps `scratch` unborrowed across `push_mesh`.
-                for i in 0..scratch.ranges.len() {
-                    let range = scratch.ranges[i];
-                    push_mesh(plan, metrics, range, Paint::Solid(*color));
-                }
+            let mut style_spec = PathStyleSpec::stroke(*width);
+            if let PathStyleSpec::Stroke { dash_array, .. } = &mut style_spec {
+                *dash_array = pattern;
             }
+            push_path(plan, metrics, range, style_spec, Paint::Solid(*color));
         }
 
         Prim::AreaFill {
@@ -203,7 +183,7 @@ fn lower_prim(
         } => {
             let (range, paint) = area_fill_mesh(
                 scratch,
-                &mut plan.vertices,
+                &mut plan.path_commands,
                 points,
                 *first_point,
                 *point_count,
@@ -212,15 +192,7 @@ fn lower_prim(
                 gradient.top,
                 gradient.bottom,
             );
-            let fringe = (
-                range.0 + range.1,
-                plan.vertices.len() as u32 - range.0 - range.1,
-            );
-            push_mesh(plan, metrics, range, paint);
-            if fringe.1 > 0 {
-                let fringe_paint = area_fringe_gradient(&plan.vertices, range, fringe, paint);
-                push_mesh(plan, metrics, fringe, fringe_paint);
-            }
+            push_path(plan, metrics, range, PathStyleSpec::Fill, paint);
         }
 
         Prim::BandFill {
@@ -232,14 +204,20 @@ fn lower_prim(
         } => {
             let range = band_fill_mesh(
                 scratch,
-                &mut plan.vertices,
+                &mut plan.path_commands,
                 points,
                 *upper_first,
                 *lower_first,
                 *point_count,
                 *line_type,
             );
-            push_mesh(plan, metrics, range, Paint::Solid(*fill));
+            push_path(
+                plan,
+                metrics,
+                range,
+                PathStyleSpec::Fill,
+                Paint::Solid(*fill),
+            );
         }
 
         Prim::BandGradientFill {
@@ -249,21 +227,18 @@ fn lower_prim(
             line_type,
             gradient,
         } => {
-            let (core, fringe) = band_fill_mesh_parts(
+            let (range, paint) = band_fill_mesh_parts(
                 scratch,
-                &mut plan.vertices,
+                &mut plan.path_commands,
                 points,
                 *upper_first,
                 *lower_first,
                 *point_count,
                 *line_type,
+                gradient.top,
+                gradient.bottom,
             );
-            let paint = area_gradient(&plan.vertices, core, gradient.top, gradient.bottom);
-            push_mesh(plan, metrics, core, paint);
-            if fringe.1 > 0 {
-                let fringe_paint = area_fringe_gradient(&plan.vertices, core, fringe, paint);
-                push_mesh(plan, metrics, fringe, fringe_paint);
-            }
+            push_path(plan, metrics, range, PathStyleSpec::Fill, paint);
         }
 
         Prim::Circle {
@@ -277,18 +252,36 @@ fn lower_prim(
             if !positive_finite_extent(*radius) {
                 return;
             }
-            let range = disc_mesh(&mut plan.vertices, *cx, *cy, *radius);
-            push_mesh(plan, metrics, range, Paint::Solid(*fill));
+            let range = disc_mesh(&mut plan.path_commands, *cx, *cy, *radius);
+            push_path(
+                plan,
+                metrics,
+                range,
+                PathStyleSpec::Fill,
+                Paint::Solid(*fill),
+            );
             // Stroke after fill, matching Canvas2D, native, and the WebGPU annulus tessellation.
             if positive_finite_extent(*stroke_width) {
-                let range = ring_mesh(&mut plan.vertices, *cx, *cy, *radius, *stroke_width);
-                push_mesh(plan, metrics, range, Paint::Solid(*stroke));
+                let range = ring_mesh(&mut plan.path_commands, *cx, *cy, *radius);
+                push_path(
+                    plan,
+                    metrics,
+                    range,
+                    PathStyleSpec::stroke(*stroke_width),
+                    Paint::Solid(*stroke),
+                );
             }
         }
 
         Prim::Triangle { a, b, c, color } => {
-            let range = fill_polygon(&mut plan.vertices, &[*a, *b, *c]);
-            push_mesh(plan, metrics, range, Paint::Solid(*color));
+            let range = fill_polygon(&mut plan.path_commands, &[*a, *b, *c]);
+            push_path(
+                plan,
+                metrics,
+                range,
+                PathStyleSpec::Fill,
+                Paint::Solid(*color),
+            );
         }
 
         Prim::MeshFill {
@@ -309,8 +302,14 @@ fn lower_prim(
             {
                 return;
             }
-            let range = mesh_fill_mesh(&mut plan.vertices, mesh);
-            push_mesh(plan, metrics, range, Paint::Solid(*color));
+            let range = mesh_fill_mesh(&mut plan.path_commands, mesh);
+            push_path(
+                plan,
+                metrics,
+                range,
+                PathStyleSpec::Fill,
+                Paint::Solid(*color),
+            );
         }
 
         Prim::ColorMesh {
@@ -320,8 +319,14 @@ fn lower_prim(
         } => {
             // A GPUI path has one paint, so each color run becomes its own path, in order.
             for (run, color) in color_mesh_runs(points, *first_point, *point_count, colors) {
-                let range = mesh_fill_mesh(&mut plan.vertices, run);
-                push_mesh(plan, metrics, range, Paint::Solid(color));
+                let range = mesh_fill_mesh(&mut plan.path_commands, run);
+                push_path(
+                    plan,
+                    metrics,
+                    range,
+                    PathStyleSpec::Fill,
+                    Paint::Solid(color),
+                );
             }
         }
 
@@ -355,15 +360,33 @@ fn lower_prim(
             if *border_width > 0.0 {
                 let geometry = round_rect_border(*x, *y, *w, *h, radii, *border_width);
                 if !geometry.inner.is_empty() {
-                    let range = fill_polygon(&mut plan.vertices, &geometry.inner);
-                    push_mesh(plan, metrics, range, Paint::Solid(*fill));
+                    let range = fill_polygon(&mut plan.path_commands, &geometry.inner);
+                    push_path(
+                        plan,
+                        metrics,
+                        range,
+                        PathStyleSpec::Fill,
+                        Paint::Solid(*fill),
+                    );
                 }
-                let range = round_rect_ring_mesh(&mut plan.vertices, &geometry);
-                push_mesh(plan, metrics, range, Paint::Solid(*border_color));
+                let range = round_rect_ring_mesh(&mut plan.path_commands, &geometry);
+                push_path(
+                    plan,
+                    metrics,
+                    range,
+                    PathStyleSpec::Fill,
+                    Paint::Solid(*border_color),
+                );
             } else {
                 let outer = round_rect_polygon(*x, *y, *w, *h, radii);
-                let range = fill_polygon(&mut plan.vertices, &outer);
-                push_mesh(plan, metrics, range, Paint::Solid(*fill));
+                let range = fill_polygon(&mut plan.path_commands, &outer);
+                push_path(
+                    plan,
+                    metrics,
+                    range,
+                    PathStyleSpec::Fill,
+                    Paint::Solid(*fill),
+                );
             }
         }
 
@@ -395,8 +418,8 @@ fn lower_prim(
                 metrics.ops += 1;
             } else {
                 let outer = round_rect_polygon(*x, *y, *w, *h, radii);
-                let range = fill_polygon(&mut plan.vertices, &outer);
-                push_mesh(plan, metrics, range, fill);
+                let range = fill_polygon(&mut plan.path_commands, &outer);
+                push_path(plan, metrics, range, PathStyleSpec::Fill, fill);
             }
         }
 
@@ -529,37 +552,76 @@ fn push_quad(plan: &mut ScenePlan, metrics: &mut GpuiFrameMetrics, rect: DeviceR
     metrics.ops += 1;
 }
 
-/// The largest mesh handed to one GPUI `Path`. GPUI's wgpu renderer copies every path vertex
-/// (position, `st`, a fat `Background`, bounds) into a fixed 2 MiB instance buffer and, on
-/// overflow, grows the buffer and re-encodes the whole frame — so one unbounded stroke can stall
-/// the window in a grow-and-redraw loop. Chunking keeps each path upload bounded; the mesh is a
-/// triangle soup, so splitting it changes neither coverage nor paint order.
-const MAX_MESH_VERTICES: u32 = 12_288;
+/// The largest command run handed to one GPUI `Path`. GPUI's wgpu renderer uploads every bound
+/// path's tile data into a fixed-size instance buffer and, on overflow, grows the buffer and
+/// re-encodes the whole frame — so one unbounded contour can stall the window in a grow-and-redraw
+/// loop. Chunking a triangle-soup fill (one closed contour per triangle; see `mesh_fill_mesh`)
+/// keeps each path upload bounded; splitting it at a contour boundary changes neither coverage nor
+/// paint order. A stroke or a single-contour fill is never split: splitting would reintroduce a
+/// seam GPUI's own rasterizer does not have.
+const MAX_PATH_COMMANDS: u32 = 12_288;
 
-fn push_mesh(
+fn push_path(
     plan: &mut ScenePlan,
     metrics: &mut GpuiFrameMetrics,
-    (first_vertex, vertex_count): (u32, u32),
+    (first_command, command_count): (u32, u32),
+    style: PathStyleSpec,
     fill: Paint,
 ) {
-    if vertex_count < 3 {
+    if command_count == 0 {
         return;
     }
-    let mut offset = first_vertex;
-    let mut remaining = vertex_count;
-    while remaining > 0 {
-        let chunk = remaining.min(MAX_MESH_VERTICES);
-        plan.ops.push(SceneOp::Mesh {
-            first_vertex: offset,
-            vertex_count: chunk,
+    if command_count <= MAX_PATH_COMMANDS {
+        plan.ops.push(SceneOp::Path {
+            first_command,
+            command_count,
+            style,
             fill,
         });
         metrics.paths += 1;
         metrics.ops += 1;
-        offset += chunk;
-        remaining -= chunk;
+        metrics.path_commands += command_count;
+        return;
     }
-    metrics.triangles += vertex_count / 3;
+    // Only a multi-contour fill (`mesh_fill_mesh`'s triangle soup) ever exceeds the bound; split
+    // it on whole `Close`-terminated contours so each chunk is still a valid independent path.
+    let commands = plan.path_command_range(first_command, command_count);
+    let mut offsets = Vec::new();
+    let mut run_start = 0usize;
+    for (i, cmd) in commands.iter().enumerate() {
+        if matches!(cmd, crate::scene::PathCommand::Close) {
+            offsets.push((run_start, i + 1 - run_start));
+            run_start = i + 1;
+        }
+    }
+    let mut chunk_start = 0usize;
+    let mut chunk_len = 0usize;
+    let mut emit = |start: usize, len: usize| {
+        if len == 0 {
+            return;
+        }
+        plan.ops.push(SceneOp::Path {
+            first_command: first_command + start as u32,
+            command_count: len as u32,
+            style: style.clone(),
+            fill,
+        });
+        metrics.paths += 1;
+        metrics.ops += 1;
+        metrics.path_commands += len as u32;
+    };
+    for (start, len) in offsets {
+        if chunk_len > 0 && chunk_len + len > MAX_PATH_COMMANDS as usize {
+            emit(chunk_start, chunk_len);
+            chunk_start = start;
+            chunk_len = 0;
+        }
+        if chunk_len == 0 {
+            chunk_start = start;
+        }
+        chunk_len += len;
+    }
+    emit(chunk_start, chunk_len);
 }
 
 /// Push a clip rect, returning `false` when it is degenerate (nothing was pushed).
@@ -590,6 +652,7 @@ pub fn dashes(style: LineStyle, width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::PathCommand;
     use aeris_charts_render::color::Color;
     use aeris_charts_render::draw_list::{
         Gradient, IRect, ImageSampling, LineType, RasterImage, TextAlign,
@@ -617,6 +680,16 @@ mod tests {
             .iter()
             .filter_map(|op| match op {
                 SceneOp::Quad { rect, fill, .. } => Some((*rect, *fill)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn paths(plan: &ScenePlan) -> Vec<Paint> {
+        plan.ops
+            .iter()
+            .filter_map(|op| match op {
+                SceneOp::Path { fill, .. } => Some(*fill),
                 _ => None,
             })
             .collect()
@@ -767,7 +840,7 @@ mod tests {
             quads(&plan),
             vec![(DeviceRect::new(2.0, 10.0, 8.0, 20.0), paint)]
         );
-        assert!(plan.ops.iter().any(|op| matches!(op, SceneOp::Mesh { fill, vertex_count, .. } if *fill == paint && *vertex_count > 0)));
+        assert!(paths(&plan).contains(&paint));
     }
 
     #[test]
@@ -796,7 +869,7 @@ mod tests {
     }
 
     #[test]
-    fn polyline_tessellates_to_a_single_mesh() {
+    fn polyline_lowers_to_a_single_stroke_path() {
         let points = [[0.0f32, 0.0], [10.0, 5.0], [20.0, 0.0]];
         let (plan, metrics) = run(
             &[Prim::Polyline {
@@ -810,53 +883,17 @@ mod tests {
             &points,
         );
         assert_eq!(metrics.paths, 1);
-        assert!(metrics.triangles >= 4, "two segments plus a round join");
-        let SceneOp::Mesh { fill, .. } = &plan.ops[0] else {
-            panic!("expected a mesh, got {:?}", plan.ops[0]);
+        let SceneOp::Path { fill, style, .. } = &plan.ops[0] else {
+            panic!("expected a path, got {:?}", plan.ops[0]);
         };
         assert_eq!(*fill, Paint::Solid(C));
+        assert!(matches!(style, PathStyleSpec::Stroke { line_width, .. } if *line_width == 2.0));
     }
 
     #[test]
-    fn an_oversized_mesh_is_chunked_into_bounded_paths() {
-        // A 1100-point zigzag: every turn is visible, so no point simplifies away and the
-        // segments plus joins exceed MAX_MESH_VERTICES.
-        let points: Vec<[f32; 2]> = (0..1100)
-            .map(|i| [i as f32 * 4.0, (i % 2) as f32 * 3.0])
-            .collect();
-        let (plan, metrics) = run(
-            &[Prim::Polyline {
-                first_point: 0,
-                point_count: points.len() as u32,
-                width: 2.0,
-                style: LineStyle::Solid,
-                line_type: LineType::Simple,
-                color: C,
-            }],
-            &points,
-        );
-        assert!(metrics.paths >= 2, "the mesh splits into bounded chunks");
-        let total: u32 = plan
-            .ops
-            .iter()
-            .map(|op| match op {
-                SceneOp::Mesh { vertex_count, .. } => *vertex_count,
-                _ => 0,
-            })
-            .sum();
-        assert_eq!(total, metrics.triangles * 3, "chunking drops no triangles");
-        assert!(
-            plan.ops.iter().all(
-                |op| matches!(op, SceneOp::Mesh { vertex_count, .. } if *vertex_count <= 12_288)
-            ),
-            "every chunk fits one bounded GPUI path upload"
-        );
-    }
-
-    #[test]
-    fn dashed_polyline_splits_into_several_meshes() {
+    fn dashed_polyline_carries_the_dash_array_on_one_path() {
         let points: Vec<[f32; 2]> = (0..2).map(|i| [i as f32 * 200.0, 0.0]).collect();
-        let (_, metrics) = run(
+        let (plan, metrics) = run(
             &[Prim::Polyline {
                 first_point: 0,
                 point_count: 2,
@@ -867,11 +904,14 @@ mod tests {
             }],
             &points,
         );
-        assert!(
-            metrics.paths > 1,
-            "a 200px dashed run must break into multiple solid runs, got {}",
-            metrics.paths
-        );
+        assert_eq!(metrics.paths, 1, "one native-dashed stroke path");
+        let SceneOp::Path { style, .. } = &plan.ops[0] else {
+            panic!("expected a path");
+        };
+        let PathStyleSpec::Stroke { dash_array, .. } = style else {
+            panic!("expected a stroke style");
+        };
+        assert!(!dash_array.is_empty());
     }
 
     #[test]
@@ -905,16 +945,8 @@ mod tests {
             &[],
         );
         assert_eq!(metrics.paths, 2, "disc then ring");
-        let fills: Vec<_> = plan
-            .ops
-            .iter()
-            .filter_map(|op| match op {
-                SceneOp::Mesh { fill, .. } => Some(*fill),
-                _ => None,
-            })
-            .collect();
         assert_eq!(
-            fills,
+            paths(&plan),
             vec![Paint::Solid(C), Paint::Solid(Color::rgb(0xff, 0xff, 0xff))]
         );
     }
@@ -984,7 +1016,7 @@ mod tests {
         let (plan, metrics) = run(&prims, &[]);
         assert_eq!(metrics.quads, 0);
         assert_eq!(metrics.paths, 2, "inset fill polygon then border ring");
-        assert!(plan.ops.iter().all(|op| matches!(op, SceneOp::Mesh { .. })));
+        assert!(plan.ops.iter().all(|op| matches!(op, SceneOp::Path { .. })));
 
         let mut native_plan = ScenePlan::default();
         let mut native_metrics = GpuiFrameMetrics::default();
@@ -1013,7 +1045,7 @@ mod tests {
     }
 
     #[test]
-    fn transparent_round_rect_fill_leaves_the_border_interior_empty() {
+    fn transparent_round_rect_fill_leaves_the_border_a_separate_ring_path() {
         let border = Color::rgb(255, 0, 0);
         let prim = Prim::RoundRect {
             x: 10.0,
@@ -1026,26 +1058,14 @@ mod tests {
             border_color: border,
         };
         let (plan, _) = run(&[prim], &[]);
-        let (first, count) = plan
+        // A fully transparent fill still gets its own path op (it just paints nothing visible);
+        // the important invariant is that the border is a distinct ring path, not merged with it.
+        let border_paths = plan
             .ops
             .iter()
-            .find_map(|op| match op {
-                SceneOp::Mesh {
-                    first_vertex,
-                    vertex_count,
-                    fill: Paint::Solid(color),
-                } if *color == border => Some((*first_vertex as usize, *vertex_count as usize)),
-                _ => None,
-            })
-            .expect("border mesh");
-        for triangle in plan.vertices[first..first + count].as_chunks::<3>().0 {
-            let x = triangle.iter().map(|vertex| vertex.x).sum::<f32>() / 3.0;
-            let y = triangle.iter().map(|vertex| vertex.y).sum::<f32>() / 3.0;
-            assert!(
-                x <= 12.0 || x >= 28.0 || y <= 12.0 || y >= 28.0,
-                "border triangle covers the transparent inner rect at ({x}, {y})"
-            );
-        }
+            .filter(|op| matches!(op, SceneOp::Path { fill: Paint::Solid(c), .. } if *c == border))
+            .count();
+        assert_eq!(border_paths, 1);
     }
 
     #[test]
@@ -1069,10 +1089,9 @@ mod tests {
         );
         assert_eq!(plan.ops.len(), 1);
         assert!(matches!(
-            plan.ops[0],
-            SceneOp::Mesh { vertex_count: 30, fill: Paint::Solid(actual), .. } if actual == color
+            &plan.ops[0],
+            SceneOp::Path { fill: Paint::Solid(actual), command_count: 8, .. } if *actual == color
         ));
-        assert_eq!(plan.vertices.len(), 30);
     }
 
     #[test]
@@ -1089,7 +1108,7 @@ mod tests {
             [20.0, 10.0],
         ];
         let (red, blue) = (Color::rgb(255, 0, 0), Color::rgb(0, 0, 255));
-        let (plan, metrics) = run(
+        let (plan, _) = run(
             &[Prim::ColorMesh {
                 first_point: 0,
                 point_count: 9,
@@ -1097,20 +1116,11 @@ mod tests {
             }],
             &points,
         );
-        let fills: Vec<Paint> = plan
-            .ops
-            .iter()
-            .filter_map(|op| match op {
-                SceneOp::Mesh { fill, .. } => Some(*fill),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(fills, [Paint::Solid(red), Paint::Solid(blue)]);
-        assert_eq!(metrics.triangles * 3, plan.vertices.len() as u32);
+        assert_eq!(paths(&plan), [Paint::Solid(red), Paint::Solid(blue)]);
     }
 
     #[test]
-    fn filled_mesh_boundaries_encode_coverage_without_msaa() {
+    fn filled_contours_are_closed_and_stroke_paths_are_open() {
         let points = [
             [10.0, 10.0],
             [30.0, 14.0],
@@ -1150,103 +1160,39 @@ mod tests {
                 border_width: 0.0,
                 border_color: C,
             },
+            Prim::Polyline {
+                first_point: 0,
+                point_count: 3,
+                width: 2.0,
+                style: LineStyle::Solid,
+                line_type: LineType::Simple,
+                color: C,
+            },
         ];
         let (plan, _) = run(&prims, &points);
-        let meshes: Vec<_> = plan
-            .ops
-            .iter()
-            .filter_map(|op| match op {
-                SceneOp::Mesh {
-                    first_vertex,
-                    vertex_count,
-                    ..
-                } => Some((*first_vertex, *vertex_count)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            meshes.len(),
-            prims.len() + 1,
-            "area gradient core and fringe are separate paths"
-        );
-        // Signed distance to a closed polygon: negative inside, positive outside.
-        let signed_distance = |polygon: &[[f32; 2]], p: [f32; 2]| {
-            let mut inside = false;
-            let mut distance = f32::INFINITY;
-            for index in 0..polygon.len() {
-                let a = polygon[index];
-                let b = polygon[(index + 1) % polygon.len()];
-                if (a[1] > p[1]) != (b[1] > p[1])
-                    && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
-                {
-                    inside = !inside;
-                }
-                let d = [b[0] - a[0], b[1] - a[1]];
-                let length2 = d[0] * d[0] + d[1] * d[1];
-                let t = if length2 > 0.0 {
-                    (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / length2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                distance = distance.min((p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t));
-            }
-            if inside { -distance } else { distance }
-        };
-        // GPUI's path shader: `alpha = saturate(0.5 - (s² - t))` for a unit distance gradient.
-        let coverage = |st: [f32; 2]| (0.5 - (st[0] * st[0] - st[1])).clamp(0.0, 1.0);
-        let area = [
-            [10.0, 10.0],
-            [30.0, 14.0],
-            [50.0, 8.0],
-            [50.0, 40.0],
-            [10.0, 40.0],
-        ];
-        let band = [
-            [10.0, 10.0],
-            [30.0, 14.0],
-            [50.0, 8.0],
-            [50.0, 36.0],
-            [30.0, 32.0],
-            [10.0, 35.0],
-        ];
-        let triangle = [[70.0, 10.0], [90.0, 15.0], [80.0, 40.0]];
-        let round_rect = round_rect_polygon(100.0, 10.0, 30.0, 25.0, [5.0; 4]);
-        let core = meshes[0];
-        for v in &plan.vertices[core.0 as usize..(core.0 + core.1) as usize] {
-            assert_eq!(v.st, crate::scene::SOLID_ST, "area core vertex {v:?}");
-            assert!(signed_distance(&area, [v.x, v.y]) <= 1e-3);
-        }
-        for (name, nominal, (first, count)) in [
-            ("AreaFill", &area[..], meshes[1]),
-            ("BandFill", &band[..], meshes[2]),
-            ("Triangle", &triangle[..], meshes[3]),
-            ("RoundRect", &round_rect[..], meshes[4]),
-        ] {
-            let vertices = &plan.vertices[first as usize..(first + count) as usize];
-            let mut outer = 0;
-            for v in vertices {
-                let distance = signed_distance(nominal, [v.x, v.y]);
-                let c = coverage(v.st);
-                if c == 1.0 {
-                    // Interior: full coverage, never outside the nominal shape.
-                    assert!(distance <= 1e-3, "{name}: solid {v:?} outside");
-                } else if c == 0.5 {
-                    // Nominal edge: the fringe starts at half coverage on the boundary.
-                    assert!(distance.abs() <= 1e-3, "{name}: edge {v:?} off");
-                } else if c == 0.0 {
-                    // Fringe rim: zero coverage, one device pixel outside the boundary.
-                    outer += 1;
-                    assert!(distance >= 0.99, "{name}: rim {v:?} at {distance}");
-                } else {
-                    panic!("{name}: unexpected vertex coverage {c} at {v:?}");
+        for op in &plan.ops {
+            let SceneOp::Path {
+                style,
+                first_command,
+                command_count,
+                ..
+            } = op
+            else {
+                continue;
+            };
+            let commands = plan.path_command_range(*first_command, *command_count);
+            let closed = matches!(commands.last(), Some(PathCommand::Close));
+            match style {
+                PathStyleSpec::Fill => assert!(closed, "a fill contour must close"),
+                PathStyleSpec::Stroke { .. } => {
+                    assert!(!closed, "an open polyline stroke must not close")
                 }
             }
-            assert!(outer > 0, "{name} has no zero-coverage fringe rim");
         }
     }
 
     #[test]
-    fn band_gradient_keeps_core_stops_and_remaps_fringe() {
+    fn band_gradient_keeps_its_own_bounds_relative_stops() {
         let top = Color::rgba(255, 0, 0, 128);
         let bottom = Color::rgba(0, 0, 255, 64);
         let points = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0]];
@@ -1260,26 +1206,15 @@ mod tests {
             }],
             &points,
         );
-        let meshes: Vec<_> = plan
-            .ops
-            .iter()
-            .filter_map(|op| match op {
-                SceneOp::Mesh {
-                    first_vertex,
-                    vertex_count,
-                    fill,
-                } => Some((*first_vertex, *vertex_count, *fill)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(meshes.len(), 2);
-        assert_eq!(meshes[0].2, Paint::VGradient { top, bottom });
-        assert!(meshes[0].1 > 0 && meshes[1].1 > 0);
-        assert_ne!(meshes[1].2, meshes[0].2);
+        assert_eq!(plan.ops.len(), 1);
+        let SceneOp::Path { fill, .. } = &plan.ops[0] else {
+            panic!("expected a path");
+        };
+        assert_eq!(*fill, Paint::VGradient { top, bottom });
     }
 
     #[test]
-    fn bordered_round_rect_edges_encode_coverage_without_msaa() {
+    fn bordered_round_rect_emits_fill_then_separate_border_ring() {
         let border = Color::rgb(255, 0, 0);
         let prim = Prim::RoundRect {
             x: 10.0,
@@ -1291,37 +1226,9 @@ mod tests {
             border_width: 2.0,
             border_color: border,
         };
-        let (plan, _) = run(&[prim], &[]);
-        let (first, count) = plan
-            .ops
-            .iter()
-            .find_map(|op| match op {
-                SceneOp::Mesh {
-                    first_vertex,
-                    vertex_count,
-                    fill: Paint::Solid(color),
-                } if *color == border => Some((*first_vertex as usize, *vertex_count as usize)),
-                _ => None,
-            })
-            .expect("border mesh");
-        let vertices = &plan.vertices[first..first + count];
-        assert!(
-            vertices.iter().any(|v| {
-                v.st != crate::scene::SOLID_ST
-                    && (v.x < 10.0 || v.x > 40.0 || v.y < 10.0 || v.y > 35.0)
-            }),
-            "outer edge needs a coverage fringe"
-        );
-        assert!(
-            vertices.iter().any(|v| {
-                v.st != crate::scene::SOLID_ST
-                    && v.x > 12.0
-                    && v.x < 38.0
-                    && v.y > 12.0
-                    && v.y < 33.0
-            }),
-            "inner edge needs a coverage fringe"
-        );
+        let (plan, metrics) = run(&[prim], &[]);
+        assert_eq!(metrics.paths, 2);
+        assert_eq!(paths(&plan), vec![Paint::Solid(C), Paint::Solid(border)]);
     }
 
     #[test]
@@ -1541,14 +1448,14 @@ mod tests {
             .iter()
             .map(|op| match op {
                 SceneOp::Quad { .. } => "quad",
-                SceneOp::Mesh { .. } => "mesh",
+                SceneOp::Path { .. } => "path",
                 SceneOp::Text(_) => "text",
                 SceneOp::Image { .. } => "image",
                 SceneOp::PushClip(_) => "push",
                 SceneOp::PopClip => "pop",
             })
             .collect();
-        assert_eq!(kinds, vec!["quad", "quad", "mesh", "text"]);
+        assert_eq!(kinds, vec!["quad", "quad", "path", "text"]);
     }
 
     #[test]
@@ -1711,5 +1618,46 @@ mod tests {
         assert!(!dashes(LineStyle::Solid, 1.0));
         assert!(dashes(LineStyle::Dotted, 1.0));
         assert!(dashes(LineStyle::Dashed, 1.0));
+    }
+
+    #[test]
+    fn an_oversized_triangle_soup_fill_splits_on_contour_boundaries() {
+        // Enough triangles (each a 4-command closed contour) to exceed MAX_PATH_COMMANDS.
+        let mut points = Vec::new();
+        for i in 0..5000u32 {
+            let base = i as f32;
+            points.extend([[base, 0.0], [base + 1.0, 0.0], [base, 1.0]]);
+        }
+        let (plan, metrics) = run(
+            &[Prim::MeshFill {
+                first_point: 0,
+                point_count: points.len() as u32,
+                color: C,
+            }],
+            &points,
+        );
+        assert!(metrics.paths >= 2, "the mesh splits into bounded chunks");
+        for op in &plan.ops {
+            let SceneOp::Path {
+                command_count,
+                first_command,
+                ..
+            } = op
+            else {
+                panic!("expected a path op");
+            };
+            assert!(*command_count <= MAX_PATH_COMMANDS);
+            let commands = plan.path_command_range(*first_command, *command_count);
+            assert!(matches!(commands.last(), Some(PathCommand::Close)));
+        }
+        let total: u32 = plan
+            .ops
+            .iter()
+            .map(|op| match op {
+                SceneOp::Path { command_count, .. } => *command_count,
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(total, metrics.path_commands, "chunking drops no commands");
     }
 }

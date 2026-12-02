@@ -221,9 +221,9 @@ impl LodPyramid {
         let mut start = affected.start / LOD_FANOUT;
         let mut end = affected.end.min(len).div_ceil(LOD_FANOUT);
         let mut nodes_updated = 0;
-        for node in start..end {
+        for (node, slot) in self.levels[0].iter_mut().enumerate().take(end).skip(start) {
             let rows = node * LOD_FANOUT..((node + 1) * LOD_FANOUT).min(len);
-            self.levels[0][node] = rows.fold(LodSummary::EMPTY, |summary, row| {
+            *slot = rows.fold(LodSummary::EMPTY, |summary, row| {
                 summary.merge(LodSummary::row(row, values), values)
             });
             nodes_updated += 1;

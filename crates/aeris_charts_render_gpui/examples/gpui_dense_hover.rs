@@ -184,7 +184,7 @@ impl DenseHover {
             .last_paint
             .map_or(0, |last| now.duration_since(last).as_nanos() as u64);
         self.last_paint = Some(now);
-        self.vertices = metrics.mesh_vertices;
+        self.vertices = metrics.path_commands;
         self.ops = metrics.ops;
         if self.tick as usize > WARM_UP_FRAMES {
             self.samples.push(Sample {

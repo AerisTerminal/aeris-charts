@@ -317,7 +317,7 @@ fn main() {
             let started = Instant::now();
             let m = renderer.plan_frame(&prepared, DPR as f32).unwrap();
             samples.push(started.elapsed().as_nanos() as u64);
-            steady_verts = m.mesh_vertices;
+            steady_verts = m.path_commands;
             // The plan must not grow frame over frame: it is cleared and refilled.
             assert_eq!(
                 m.prims, first.prims,
@@ -451,12 +451,12 @@ fn main() {
     }
     samples.sort_unstable();
     let p99 = percentile(&samples, 0.99);
-    let pass = p99 <= P99_BUDGET_MS && first.mesh_vertices <= DENSE_VERTEX_BUDGET;
+    let pass = p99 <= P99_BUDGET_MS && first.path_commands <= DENSE_VERTEX_BUDGET;
     all_pass &= pass;
     println!(
         "dense indicators {:>7} prims  {:>6} verts (budget {DENSE_VERTEX_BUDGET})  p50 {:>7.3} ms  p95 {:>7.3} ms  p99 {:>7.3} ms  {:>6}",
         first.prims,
-        first.mesh_vertices,
+        first.path_commands,
         percentile(&samples, 0.50),
         percentile(&samples, 0.95),
         p99,

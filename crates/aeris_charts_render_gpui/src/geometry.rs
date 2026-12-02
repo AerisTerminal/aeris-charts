@@ -1,37 +1,21 @@
-//! Quad and triangle/path conversion for the GPUI executor.
+//! Quad and contour conversion for the GPUI executor.
 //!
 //! Every helper here reuses Aeris's own pixel math rather than recomputing it:
 //! - the integer-rect subset copies the exact expansion the wgpu quad executor and the Canvas2D
 //!   executor already agree on (`fillRectInnerBorder`, half-width line centering, dash phase);
-//! - the anti-aliased subset reuses `aeris_charts_render::line`'s shared curve expansion and area
-//!   tessellation, and adds per-vertex signed-distance coverage to strokes and fill boundaries:
-//!   GPUI's path pass can fall back to 1x MSAA on Linux. Polyline, ring, and disc transitions
-//!   straddle their nominal edges; filled meshes fade outside their nominal boundary.
+//! - the contour subset reuses `aeris_charts_render::line`'s shared curve expansion and emits the
+//!   resulting points as [`crate::scene::PathCommand`] runs for `gpui::PathBuilder` to build and
+//!   stroke/fill natively. GPUI's own analytic path rasterizer (`path_winding.rs`) supplies
+//!   anti-aliasing; this module no longer hand-rolls coverage geometry.
 //!
 //! Uses Aeris's coordinate, bar-width, and snapping calculations.
-
-use std::collections::BTreeMap;
 
 use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{IRect, LineStyle, LineType};
 pub(crate) use aeris_charts_render::line::round_rect_polygon;
-use aeris_charts_render::line::{
-    AreaMesh, LineParams, LinePoint, RoundRectBorder, STROKE_AA_SOLID, build_area_fill,
-    expand_line_into, stroke_aa,
-};
+use aeris_charts_render::line::{LinePoint, RoundRectBorder, expand_line_into};
 
-use crate::scene::{DeviceRect, MeshVertex, Paint, SOLID_ST};
-
-/// The identity `LineParams` the tessellators must run with: the shared point pool already carries
-/// the DPR (see `aeris_charts_render_wgpu::tri_executor`), so re-scaling here would double-apply it.
-pub(crate) fn identity_params(line_width: f64, line_type: LineType) -> LineParams {
-    LineParams {
-        horizontal_pixel_ratio: 1.0,
-        vertical_pixel_ratio: 1.0,
-        line_width,
-        line_type,
-    }
-}
+use crate::scene::{DeviceRect, Paint, PathCommand};
 
 /// An integer rect as a device rect, or `None` when degenerate.
 ///
@@ -119,212 +103,72 @@ pub(crate) fn line_span_start(center: i32, width: i32) -> i32 {
     center - width / 2
 }
 
-/// Append `verts` as a solid-interior triangle list, returning `(first_vertex, vertex_count)`.
-pub(crate) fn push_vertices(
-    pool: &mut Vec<MeshVertex>,
-    verts: impl IntoIterator<Item = [f32; 2]>,
+/// Append an open contour (`MoveTo` then `LineTo` per remaining point, no `Close`) — the shape a
+/// stroked polyline is built from. Returns a zero-length range for fewer than two points.
+fn push_open_contour(
+    pool: &mut Vec<PathCommand>,
+    points: impl IntoIterator<Item = [f32; 2]>,
 ) -> (u32, u32) {
     let first = pool.len() as u32;
-    pool.extend(verts.into_iter().map(|[x, y]| MeshVertex::solid(x, y)));
-    let count = pool.len() as u32 - first;
-    // A partial triangle would make GPUI's `push_triangle` loop drop a vertex silently.
-    let count = count - count % 3;
-    pool.truncate(first as usize + count as usize);
-    (first, count)
-}
-
-/// Append one coverage-encoded triangle.
-fn push_tri_st(
-    pool: &mut Vec<MeshVertex>,
-    a: [f32; 2],
-    st_a: [f32; 2],
-    b: [f32; 2],
-    st_b: [f32; 2],
-    c: [f32; 2],
-    st_c: [f32; 2],
-) {
-    pool.extend([
-        MeshVertex {
-            x: a[0],
-            y: a[1],
-            st: st_a,
-        },
-        MeshVertex {
-            x: b[0],
-            y: b[1],
-            st: st_b,
-        },
-        MeshVertex {
-            x: c[0],
-            y: c[1],
-            st: st_c,
-        },
-    ]);
-}
-
-/// Add a one-device-pixel coverage fringe outside a filled polygon. The solid triangles remain
-/// unchanged; only boundary edges get extra geometry, so interior seams cannot darken a fill.
-fn push_polygon_fringe(pool: &mut Vec<MeshVertex>, polygon: &[[f32; 2]]) {
-    let count = if polygon.len() > 1 && polygon.first() == polygon.last() {
-        polygon.len() - 1
-    } else {
-        polygon.len()
+    let mut iter = points.into_iter();
+    let Some([x, y]) = iter.next() else {
+        return (first, 0);
     };
-    if count < 3 {
-        return;
+    pool.push(PathCommand::MoveTo { x, y });
+    let mut n = 1u32;
+    for [x, y] in iter {
+        pool.push(PathCommand::LineTo { x, y });
+        n += 1;
     }
-    let polygon = &polygon[..count];
-    let signed_area = polygon.iter().enumerate().fold(0.0, |sum, (index, p)| {
-        let next = polygon[(index + 1) % count];
-        sum + p[0] * next[1] - next[0] * p[1]
-    });
-    if signed_area.abs() < 1e-6 {
-        return;
-    }
-    push_polygon_fringe_with_side(pool, polygon, signed_area.signum());
-}
-
-fn push_polygon_fringe_with_side(pool: &mut Vec<MeshVertex>, polygon: &[[f32; 2]], side: f32) {
-    let count = polygon.len();
-    if count < 3 || side == 0.0 {
-        return;
-    }
-    let normal = |a: [f32; 2], b: [f32; 2]| {
-        let dx = b[0] - a[0];
-        let dy = b[1] - a[1];
-        let length = dx.hypot(dy);
-        if length <= 1e-6 {
-            [0.0, 0.0]
-        } else {
-            [side * dy / length, -side * dx / length]
-        }
-    };
-    let offset = |index: usize| {
-        let previous = polygon[(index + count - 1) % count];
-        let current = polygon[index];
-        let next = polygon[(index + 1) % count];
-        let a = normal(previous, current);
-        let b = normal(current, next);
-        let sum = [a[0] + b[0], a[1] + b[1]];
-        let denominator = sum[0] * b[0] + sum[1] * b[1];
-        if denominator <= 1e-4 {
-            b
-        } else {
-            let scale = (FADE_PX / denominator).min(2.0);
-            [sum[0] * scale, sum[1] * scale]
-        }
-    };
-    for index in 0..count {
-        let p0 = polygon[index];
-        let p1 = polygon[(index + 1) % count];
-        if (p1[0] - p0[0]).hypot(p1[1] - p0[1]) <= 1e-6 {
-            continue;
-        }
-        let o0 = offset(index);
-        let o1 = offset((index + 1) % count);
-        let q0 = [p0[0] + o0[0], p0[1] + o0[1]];
-        let q1 = [p1[0] + o1[0], p1[1] + o1[1]];
-        let inner_st = stroke_distance_st(0.0);
-        let outer_st = stroke_distance_st(FADE_PX);
-        push_tri_st(pool, p0, inner_st, q0, outer_st, q1, outer_st);
-        push_tri_st(pool, p0, inner_st, q1, outer_st, p1, inner_st);
-    }
-}
-
-/// One solid mesh plus coverage only on its exposed edges. Shared triangle edges cancel
-/// exactly in the frame's `f32` point pool, so translucent fills never gain an internal fringe.
-pub(crate) fn mesh_fill_mesh(pool: &mut Vec<MeshVertex>, mesh: &[[f32; 2]]) -> (u32, u32) {
-    let core = push_vertices(pool, mesh.iter().copied());
-    if core.1 == 0 {
-        return core;
-    }
-    type Key = (u32, u32);
-    let key = |point: [f32; 2]| -> Key {
-        let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
-        (bits(point[0]), bits(point[1]))
-    };
-    let point = |(x, y): Key| [f32::from_bits(x), f32::from_bits(y)];
-    let mut edges = BTreeMap::<(Key, Key), (Key, Key)>::new();
-    let mut side = 0.0_f32;
-    for triangle in mesh.as_chunks::<3>().0 {
-        let [a, b, c] = *triangle;
-        let orientation = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        if orientation == 0.0 {
-            continue;
-        }
-        if side == 0.0 {
-            side = orientation.signum();
-        } else if orientation.signum() != side {
-            return core;
-        }
-        for (from, to) in [(a, b), (b, c), (c, a)] {
-            let from = key(from);
-            let to = key(to);
-            let undirected = if from < to { (from, to) } else { (to, from) };
-            if edges.remove(&undirected).is_none() {
-                edges.insert(undirected, (from, to));
-            }
-        }
-    }
-    let mut successors = BTreeMap::<Key, Key>::new();
-    for (_, (from, to)) in edges {
-        if successors.insert(from, to).is_some() {
-            return core;
-        }
-    }
-    let mut loops = Vec::new();
-    while let Some((&start, _)) = successors.first_key_value() {
-        let mut polygon = Vec::new();
-        let mut current = start;
-        loop {
-            polygon.push(point(current));
-            let Some(next) = successors.remove(&current) else {
-                return core;
-            };
-            current = next;
-            if current == start {
-                break;
-            }
-            if polygon.len() > mesh.len() {
-                return core;
-            }
-        }
-        loops.push(polygon);
-    }
-    for polygon in loops {
-        push_polygon_fringe_with_side(pool, &polygon, side);
-    }
-    (core.0, pool.len() as u32 - core.0)
-}
-
-/// Keep the shared inside-ring triangles intact and fade both exposed boundaries. The fringes
-/// follow the shared outer and inner contours, which are the ring's own edge vertices.
-pub(crate) fn round_rect_ring_mesh(
-    pool: &mut Vec<MeshVertex>,
-    geometry: &RoundRectBorder,
-) -> (u32, u32) {
-    let first = pool.len() as u32;
-    push_vertices(pool, geometry.ring.iter().copied());
-    push_polygon_fringe(pool, &geometry.outer);
-    if !geometry.inner.is_empty() {
-        push_polygon_fringe(pool, &geometry.inner);
+    if n < 2 {
+        pool.truncate(first as usize);
+        return (first, 0);
     }
     (first, pool.len() as u32 - first)
 }
 
-/// Coverage fade width in device px: the band outside every nominal edge whose alpha ramps
-/// linearly to zero, matching the 1 px ramp GPUI's path shader applies (`alpha = saturate(0.5 -
-/// distance)`).
-const FADE_PX: f32 = 1.0;
+/// Append a closed contour (`MoveTo`, `LineTo` per remaining point, `Close`). Returns a
+/// zero-length range for fewer than two points — callers that need a minimum vertex count (a
+/// triangle, a polygon) check their own threshold first.
+fn push_closed_contour(
+    pool: &mut Vec<PathCommand>,
+    points: impl IntoIterator<Item = [f32; 2]>,
+) -> (u32, u32) {
+    let (first, count) = push_open_contour(pool, points);
+    if count == 0 {
+        return (first, 0);
+    }
+    pool.push(PathCommand::Close);
+    (first, pool.len() as u32 - first)
+}
 
-/// Polyline coverage is centered on the nominal stroke edge. Keeping `s` constant is required by
-/// GPUI's Windows path shader: that backend takes any triangle with a varying `s` derivative down
-/// its solid branch. With `s = 0` and `t = -distance`, `s² - t` is the signed device-pixel
-/// distance directly on every platform.
-const STROKE_AA_HALF_PX: f32 = 0.5;
-
-const fn stroke_distance_st(distance: f32) -> [f32; 2] {
-    [0.0, -distance]
+/// Append a full circle as two semicircular arcs sharing one `sweep` direction, which traces a
+/// continuous loop rather than retracing the first half. `gpui::PathBuilder` has no single-call
+/// "circle" primitive; this is the standard two-arc construction.
+fn push_circle_contour(pool: &mut Vec<PathCommand>, cx: f32, cy: f32, radius: f32) {
+    pool.push(PathCommand::MoveTo {
+        x: cx + radius,
+        y: cy,
+    });
+    pool.push(PathCommand::ArcTo {
+        radius_x: radius,
+        radius_y: radius,
+        x_rotation: 0.0,
+        large_arc: false,
+        sweep: true,
+        x: cx - radius,
+        y: cy,
+    });
+    pool.push(PathCommand::ArcTo {
+        radius_x: radius,
+        radius_y: radius,
+        x_rotation: 0.0,
+        large_arc: false,
+        sweep: true,
+        x: cx + radius,
+        y: cy,
+    });
+    pool.push(PathCommand::Close);
 }
 
 /// Reusable tessellation buffers, owned by the renderer and cleared (never freed) per prim.
@@ -333,9 +177,6 @@ const fn stroke_distance_st(distance: f32) -> [f32; 2] {
 /// construction allocation-bound: a single dense polyline grows a large expansion buffer from
 /// empty every frame, and doubling reallocations copy its contents. Retaining these buffers avoids
 /// that repeated allocation while keeping the produced geometry unchanged.
-///
-/// Buffers are separate fields rather than one arena so the tessellators can borrow the input and
-/// output halves disjointly.
 #[derive(Default)]
 pub struct Scratch {
     /// The point window sliced out of the frame's shared pool.
@@ -345,14 +186,6 @@ pub struct Scratch {
     /// Coupled curve expansions for band boundaries.
     band_upper: Vec<LinePoint>,
     band_lower: Vec<LinePoint>,
-    /// Area tessellation output.
-    area: AreaMesh,
-    /// `[f32; 2]` staging for polygons, discs, rings and band fills.
-    verts: Vec<[f32; 2]>,
-    /// Exterior contour of a fill, reused for its coverage fringe.
-    contour: Vec<[f32; 2]>,
-    /// Mesh ranges produced by a dashed polyline, read back by the executor.
-    pub(crate) ranges: Vec<(u32, u32)>,
 }
 
 impl Scratch {
@@ -362,12 +195,6 @@ impl Scratch {
             + self.expanded.capacity() * std::mem::size_of::<LinePoint>()
             + self.band_upper.capacity() * std::mem::size_of::<LinePoint>()
             + self.band_lower.capacity() * std::mem::size_of::<LinePoint>()
-            + self.area.vertices.capacity()
-                * std::mem::size_of::<aeris_charts_render::line::LineVertex>()
-            + self.area.crossings.capacity() * std::mem::size_of::<usize>()
-            + self.verts.capacity() * std::mem::size_of::<[f32; 2]>()
-            + self.contour.capacity() * std::mem::size_of::<[f32; 2]>()
-            + self.ranges.capacity() * std::mem::size_of::<(u32, u32)>()
     }
 }
 
@@ -382,16 +209,16 @@ fn slice_into(out: &mut Vec<LinePoint>, points: &[[f32; 2]], first: u32, count: 
     }));
 }
 
-/// Tessellate a solid polyline stroke into `pool` with a 1 px coverage transition centered on every
-/// nominal edge. Returns a zero-length range for a run with fewer than two points, which the caller
-/// reports as a dropped prim.
+/// Tessellate a polyline's centerline into an open contour in `pool`. The caller supplies the
+/// stroke style (width, caps, joins, dashing); this only produces the point sequence GPUI strokes.
+/// Returns a zero-length range for a run with fewer than two points, which the caller reports as a
+/// dropped prim.
 pub(crate) fn polyline_mesh(
     scratch: &mut Scratch,
-    pool: &mut Vec<MeshVertex>,
+    pool: &mut Vec<PathCommand>,
     points: &[[f32; 2]],
     first: u32,
     count: u32,
-    width: f32,
     line_type: LineType,
 ) -> (u32, u32) {
     let Scratch {
@@ -405,71 +232,40 @@ pub(crate) fn polyline_mesh(
     }
     // The pool already carries the DPR, so expansion adapts to device px directly.
     expand_line_into(window, line_type, 1.0, 1.0, expanded);
-    stroke_aa_into(pool, expanded, width)
+    push_open_contour(pool, expanded.iter().map(|p| [p.x as f32, p.y as f32]))
 }
 
-/// Anti-aliased polyline stroke through the shared [`stroke_aa`] tessellator. GPUI encodes each
-/// vertex's signed edge distance in the path shader's `st` channel; the solid core maps to
-/// [`SOLID_ST`] (`stroke_distance_st(-1)`), so geometry and coverage match the WebGPU executor.
-fn stroke_aa_into(pool: &mut Vec<MeshVertex>, pts: &[LinePoint], width: f32) -> (u32, u32) {
-    let first = pool.len() as u32;
-    stroke_aa(pts, width, |tri| {
-        pool.extend(tri.map(|vertex| MeshVertex {
-            x: vertex.position[0],
-            y: vertex.position[1],
-            st: if vertex.distance == STROKE_AA_SOLID {
-                SOLID_ST
-            } else {
-                stroke_distance_st(vertex.distance)
-            },
-        }));
-    });
-    (first, pool.len() as u32 - first)
-}
-
-/// Tessellate a dashed polyline into one mesh per solid dash run, recording the ranges in
-/// [`Scratch::ranges`] for the caller to emit in order.
-#[allow(clippy::too_many_arguments)] // the parameters are the prim's fields plus the dash pattern
-pub(crate) fn dashed_polyline_meshes(
-    scratch: &mut Scratch,
-    pool: &mut Vec<MeshVertex>,
-    points: &[[f32; 2]],
-    first: u32,
-    count: u32,
-    width: f32,
-    line_type: LineType,
-    pattern: &[f32],
-) {
-    scratch.ranges.clear();
-    slice_into(&mut scratch.points, points, first, count);
-    if scratch.points.len() < 2 {
-        return;
-    }
-    expand_line_into(&scratch.points, line_type, 1.0, 1.0, &mut scratch.expanded);
-    // `dash_split` returns owned Vecs. Dashed polylines are the rare route (the engine pre-splits
-    // the series it owns into solid runs), so they keep the simple form.
-    let pattern: Vec<f64> = pattern.iter().map(|&len| len as f64).collect();
-    for run in aeris_charts_render::line::dash_split(&scratch.expanded, &pattern) {
-        let range = stroke_aa_into(pool, &run, width);
-        if range.1 >= 3 {
-            scratch.ranges.push(range);
-        }
-    }
-}
-
-/// Tessellate an area fill into `pool`, returning the mesh range and the bounds-relative gradient
-/// that reproduces `build_area_fill`'s per-vertex shading exactly.
+/// A vertical gradient rescaled onto `[y0, y1]`'s own bounds — the bounds-relative ramp GPUI's
+/// single-`Background` `Path` needs in place of Aeris's per-vertex shading.
 ///
-/// Aeris shades each vertex with `t = clamp((y - top) / span, 0, 1)` where
-/// `span = max(bottom - top, 1.0)`. When the geometry is at least 1 px tall, `span` equals the
-/// mesh's own height and the shading is precisely a bounds-relative 0→1 ramp. When it is shorter,
-/// Aeris's ramp is *wider* than the geometry, so the bottom stop is never reached; we compress it
-/// by substituting the color Aeris would actually have produced at the mesh's bottom edge. Both
-/// cases are exact, so no fidelity is traded for the single-`Background` GPUI `Path`.
+/// Aeris shades each point with `t = clamp((y - top) / span, 0, 1)` where
+/// `span = max(bottom - top, 1.0)`. When the geometry is at least 1 px tall, `span` equals
+/// `y1 - y0` and the shading is precisely a bounds-relative 0→1 ramp. When it is shorter, Aeris's
+/// ramp is *wider* than the geometry, so the bottom stop is never reached; this compresses it by
+/// substituting the color Aeris would actually have produced at `y1`. Both cases are exact, so no
+/// fidelity is traded for the single-`Background` GPUI `Path`.
+fn vertical_gradient(y0: f32, y1: f32, top: Color, bottom: Color) -> Paint {
+    let height = (y1 - y0).max(0.0) as f64;
+    let span = height.max(1.0);
+    let end_t = (height / span).clamp(0.0, 1.0) as f32;
+    Paint::VGradient {
+        top,
+        bottom: lerp_color(top, bottom, end_t),
+    }
+}
+
+/// Tessellate an area fill into a closed contour in `pool` — the polyline's expanded points
+/// followed by the base edge — and the bounds-relative gradient that reproduces
+/// `build_area_fill`'s per-vertex shading exactly.
+///
+/// The contour is left to self-intersect wherever the polyline crosses `base_y`: GPUI always
+/// fills a [`crate::scene::PathStyleSpec::Fill`] path with the even-odd rule, which turns a
+/// self-crossing contour into exactly the Aeris's "N simple lobes" area fill without this module
+/// tracing the lobes itself.
 #[allow(clippy::too_many_arguments)] // the parameters are the prim's own fields
 pub(crate) fn area_fill_mesh(
     scratch: &mut Scratch,
-    pool: &mut Vec<MeshVertex>,
+    pool: &mut Vec<PathCommand>,
     points: &[[f32; 2]],
     first: u32,
     count: u32,
@@ -480,141 +276,46 @@ pub(crate) fn area_fill_mesh(
 ) -> ((u32, u32), Paint) {
     let Scratch {
         points: window,
-        area,
-        contour,
+        expanded,
         ..
     } = scratch;
     slice_into(window, points, first, count);
     if window.len() < 2 {
         return ((pool.len() as u32, 0), Paint::VGradient { top, bottom });
     }
-    area.vertices.clear();
-    area.crossings.clear();
-    build_area_fill(
-        window,
-        base_y as f64,
-        top,
-        bottom,
-        &identity_params(0.0, line_type),
-        area,
-    );
-    let core = push_vertices(pool, area.vertices.iter().map(|v| [v.x, v.y]));
-    let paint = area_gradient(pool, core, top, bottom);
-    // Each base crossing splits the fill into two simple lobes. Trace their exteriors
-    // independently: a fringe around a self-intersecting bow-tie would paint the empty wedge.
-    // The shared tessellator reports which segments cross, so lobe splits never depend on
-    // comparing vertex coordinates.
-    let segments = area.vertices.as_chunks::<6>().0;
-    let mut crossings = area.crossings.iter().map(|&offset| offset / 6).peekable();
-    if let Some(first_segment) = segments.first() {
-        contour.clear();
-        contour.push([first_segment[0].x, first_segment[0].y]);
-        let mut start_x = first_segment[0].x;
-        let finish_lobe =
-            |contour: &mut Vec<[f32; 2]>, start_x: f32, pool: &mut Vec<MeshVertex>| {
-                if let Some(&end) = contour.last() {
-                    if end[1] != base_y {
-                        contour.push([end[0], base_y]);
-                    }
-                    if contour.first().is_some_and(|first| first[1] != base_y) {
-                        contour.push([start_x, base_y]);
-                    }
-                    push_polygon_fringe(pool, contour);
-                }
-            };
-        for (index, segment) in segments.iter().enumerate() {
-            let next = [segment[1].x, segment[1].y];
-            contour.push(next);
-            if crossings.next_if_eq(&index).is_some() {
-                finish_lobe(contour, start_x, pool);
-                contour.clear();
-                contour.push(next);
-                contour.push([segment[4].x, segment[4].y]);
-                start_x = next[0];
-            }
-        }
-        finish_lobe(contour, start_x, pool);
-    }
-    (core, paint)
-}
-
-/// Rescale an area fill's gradient stops onto the mesh's own bounds (see [`area_fill_mesh`]).
-pub(crate) fn area_gradient(
-    pool: &[MeshVertex],
-    (first, count): (u32, u32),
-    top: Color,
-    bottom: Color,
-) -> Paint {
-    let verts = pool
-        .get(first as usize..(first as usize).saturating_add(count as usize))
-        .unwrap_or(&[]);
-    if verts.is_empty() {
-        return Paint::VGradient { top, bottom };
-    }
+    expand_line_into(window, line_type, 1.0, 1.0, expanded);
+    let first_cmd = pool.len() as u32;
     let mut y0 = f32::INFINITY;
     let mut y1 = f32::NEG_INFINITY;
-    for v in verts {
-        y0 = y0.min(v.y);
-        y1 = y1.max(v.y);
+    for p in expanded.iter() {
+        y0 = y0.min(p.y as f32);
+        y1 = y1.max(p.y as f32);
     }
-    let height = (y1 - y0) as f64;
-    let span = height.max(1.0);
-    // How far along Aeris's ramp the mesh's bottom edge actually sits.
-    let end_t = (height / span).clamp(0.0, 1.0) as f32;
-    Paint::VGradient {
-        top,
-        bottom: lerp_color(top, bottom, end_t),
+    y0 = y0.min(base_y);
+    y1 = y1.max(base_y);
+    let start = expanded[0];
+    let end = expanded[expanded.len() - 1];
+    pool.push(PathCommand::MoveTo {
+        x: start.x as f32,
+        y: start.y as f32,
+    });
+    for p in &expanded[1..] {
+        pool.push(PathCommand::LineTo {
+            x: p.x as f32,
+            y: p.y as f32,
+        });
     }
-}
-
-/// A fringe is painted as a separate GPUI path so its expanded bounds cannot restretch the
-/// core area's exact gradient. Adjust its stops to sample the same vertical ramp in device space.
-pub(crate) fn area_fringe_gradient(
-    pool: &[MeshVertex],
-    core: (u32, u32),
-    fringe: (u32, u32),
-    paint: Paint,
-) -> Paint {
-    let Paint::VGradient { top, bottom } = paint else {
-        return paint;
-    };
-    let bounds = |(first, count): (u32, u32)| {
-        pool.get(first as usize..(first + count) as usize)
-            .map(|vertices| {
-                vertices
-                    .iter()
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
-                        (lo.min(v.y), hi.max(v.y))
-                    })
-            })
-    };
-    let (Some((core_top, core_bottom)), Some((fringe_top, fringe_bottom))) =
-        (bounds(core), bounds(fringe))
-    else {
-        return paint;
-    };
-    let span = core_bottom - core_top;
-    if span <= 0.0 {
-        return paint;
-    }
-    let sample = |y: f32| {
-        let t = (y - core_top) / span;
-        let channel = |a: u8, b: u8| {
-            (a as f32 + (b as f32 - a as f32) * t)
-                .round()
-                .clamp(0.0, 255.0) as u8
-        };
-        Color::rgba(
-            channel(top.r(), bottom.r()),
-            channel(top.g(), bottom.g()),
-            channel(top.b(), bottom.b()),
-            channel(top.a(), bottom.a()),
-        )
-    };
-    Paint::VGradient {
-        top: sample(fringe_top),
-        bottom: sample(fringe_bottom),
-    }
+    pool.push(PathCommand::LineTo {
+        x: end.x as f32,
+        y: base_y,
+    });
+    pool.push(PathCommand::LineTo {
+        x: start.x as f32,
+        y: base_y,
+    });
+    pool.push(PathCommand::Close);
+    let range = (first_cmd, pool.len() as u32 - first_cmd);
+    (range, vertical_gradient(y0, y1, top, bottom))
 }
 
 /// Channel-wise linear interpolation, rounding the way `build_area_fill`'s f32 shading does once
@@ -639,164 +340,84 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     )
 }
 
-/// Tessellate a filled disc into `pool` with the shared `circle_segments` density for its outer
-/// rim. The one-pixel coverage transition straddles the nominal radius and keeps `s` constant for
-/// GPUI on Windows.
-pub(crate) fn disc_mesh(pool: &mut Vec<MeshVertex>, cx: f32, cy: f32, radius: f32) -> (u32, u32) {
+/// A filled disc as one circular contour, exact at the nominal radius: GPUI's own path
+/// rasterizer supplies the edge antialiasing.
+pub(crate) fn disc_mesh(pool: &mut Vec<PathCommand>, cx: f32, cy: f32, radius: f32) -> (u32, u32) {
     let first = pool.len() as u32;
-    let core = (radius - STROKE_AA_HALF_PX).max(0.0);
-    let rim = radius + STROKE_AA_HALF_PX;
-    let segments = aeris_charts_render::line::circle_segments(rim);
-    let core_st = stroke_distance_st(core - radius);
-    let rim_st = stroke_distance_st(STROKE_AA_HALF_PX);
-    for i in 0..segments {
-        let a0 = i as f32 / segments as f32 * std::f32::consts::TAU;
-        let a1 = (i + 1) as f32 / segments as f32 * std::f32::consts::TAU;
-        let (c0, s0) = (a0.cos(), a0.sin());
-        let (c1, s1) = (a1.cos(), a1.sin());
-        let p0 = [cx + core * c0, cy + core * s0];
-        let p1 = [cx + core * c1, cy + core * s1];
-        push_tri_st(pool, [cx, cy], SOLID_ST, p0, SOLID_ST, p1, SOLID_ST);
-        let o0 = [cx + rim * c0, cy + rim * s0];
-        let o1 = [cx + rim * c1, cy + rim * s1];
-        push_tri_st(pool, p0, core_st, o0, rim_st, o1, rim_st);
-        push_tri_st(pool, p0, core_st, o1, rim_st, p1, core_st);
-    }
+    push_circle_contour(pool, cx, cy, radius);
     (first, pool.len() as u32 - first)
 }
 
-/// One annulus between radii `r0` (inner row, `st0`) and `r1` (outer row, `st1`). Equal `st` on
-/// both rows gives a constant `s` gradient of zero, so the shader's solid branch fills the band
-/// at full coverage.
-fn annulus_st(
-    pool: &mut Vec<MeshVertex>,
-    center: [f32; 2],
-    r0: f32,
-    st0: [f32; 2],
-    r1: f32,
-    st1: [f32; 2],
-    segments: usize,
-) {
-    let [cx, cy] = center;
-    if r1 - r0 <= 0.0 {
-        return;
+/// A circle's centerline contour, stroked by the caller at `stroke_width` through
+/// [`crate::scene::PathStyleSpec::Stroke`] — GPUI strokes the exact nominal radius itself rather
+/// than this module tessellating an annulus.
+pub(crate) fn ring_mesh(pool: &mut Vec<PathCommand>, cx: f32, cy: f32, radius: f32) -> (u32, u32) {
+    if radius <= 0.0 {
+        return (pool.len() as u32, 0);
     }
-    for i in 0..segments {
-        let a0 = i as f32 / segments as f32 * std::f32::consts::TAU;
-        let a1 = (i + 1) as f32 / segments as f32 * std::f32::consts::TAU;
-        let (c0, s0) = (a0.cos(), a0.sin());
-        let (c1, s1) = (a1.cos(), a1.sin());
-        let o0 = [cx + r1 * c0, cy + r1 * s0];
-        let o1 = [cx + r1 * c1, cy + r1 * s1];
-        let i0 = [cx + r0 * c0, cy + r0 * s0];
-        let i1 = [cx + r0 * c1, cy + r0 * s1];
-        push_tri_st(pool, o0, st1, o1, st1, i1, st0);
-        push_tri_st(pool, o0, st1, i1, st0, i0, st0);
-    }
-}
-
-/// A centered circle stroke with the same signed-distance coverage as polylines.
-/// Keep `s` constant: varying it selects solid triangles in GPUI's Windows shader.
-pub(crate) fn ring_mesh(
-    pool: &mut Vec<MeshVertex>,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    stroke_width: f32,
-) -> (u32, u32) {
     let first = pool.len() as u32;
-    let outer = radius + stroke_width / 2.0;
-    let inner = (radius - stroke_width / 2.0).max(0.0);
-    if outer <= 0.0 || stroke_width <= 0.0 {
-        return (first, 0);
-    }
-    let segments = aeris_charts_render::line::circle_segments(outer + STROKE_AA_HALF_PX);
-    let middle = (inner + outer) / 2.0;
-    let core_outer = (outer - STROKE_AA_HALF_PX).max(middle);
-    let core_inner = (inner + STROKE_AA_HALF_PX).min(middle);
-    annulus_st(
-        pool,
-        [cx, cy],
-        core_outer,
-        stroke_distance_st(core_outer - outer),
-        outer + STROKE_AA_HALF_PX,
-        stroke_distance_st(STROKE_AA_HALF_PX),
-        segments,
-    );
-    if inner == 0.0 {
-        annulus_st(
-            pool,
-            [cx, cy],
-            0.0,
-            SOLID_ST,
-            core_outer,
-            SOLID_ST,
-            segments,
-        );
-    } else {
-        annulus_st(
-            pool,
-            [cx, cy],
-            core_inner,
-            SOLID_ST,
-            core_outer,
-            SOLID_ST,
-            segments,
-        );
-        let hole = (inner - STROKE_AA_HALF_PX).max(0.0);
-        annulus_st(
-            pool,
-            [cx, cy],
-            hole,
-            stroke_distance_st(inner - hole),
-            core_inner,
-            stroke_distance_st(inner - core_inner),
-            segments,
-        );
-    }
+    push_circle_contour(pool, cx, cy, radius);
     (first, pool.len() as u32 - first)
 }
 
-/// Fan-triangulate a closed convex-ish polygon around its centroid, as the wgpu executor's
-/// `fill_polygon` does, so rounded corners land on the same triangles.
-pub(crate) fn fill_polygon(pool: &mut Vec<MeshVertex>, poly: &[[f32; 2]]) -> (u32, u32) {
+/// A closed polygon contour. Matches `fill_polygon`'s old fan-triangulated shape pixel-for-pixel
+/// (both fill the identical polygon area), without needing the fan at all: GPUI fills the
+/// boundary directly.
+pub(crate) fn fill_polygon(pool: &mut Vec<PathCommand>, poly: &[[f32; 2]]) -> (u32, u32) {
     if poly.len() < 3 {
         return (pool.len() as u32, 0);
     }
-    let n = poly.len() as f32;
-    let center = [
-        poly.iter().map(|p| p[0]).sum::<f32>() / n,
-        poly.iter().map(|p| p[1]).sum::<f32>() / n,
-    ];
-    let mut verts = Vec::with_capacity(poly.len() * 3);
-    for pair in poly.windows(2) {
-        verts.extend([center, pair[0], pair[1]]);
+    push_closed_contour(pool, poly.iter().copied())
+}
+
+/// One closed contour per triangle of an arbitrary triangle-soup mesh (`MeshFill`/`ColorMesh`/a
+/// polar sector's fan). Adjoining triangles share an edge of zero area, so filling each
+/// independently under the even-odd rule reproduces their union exactly — no boundary tracing or
+/// coverage fringe is needed the way the old triangle-mesh executor needed one.
+pub(crate) fn mesh_fill_mesh(pool: &mut Vec<PathCommand>, mesh: &[[f32; 2]]) -> (u32, u32) {
+    let first = pool.len() as u32;
+    for triangle in mesh.as_chunks::<3>().0 {
+        push_closed_contour(pool, triangle.iter().copied());
     }
-    verts.extend([center, poly[poly.len() - 1], poly[0]]);
-    let (first, _) = push_vertices(pool, verts);
-    push_polygon_fringe(pool, poly);
     (first, pool.len() as u32 - first)
 }
 
-/// A band fill between two polylines over the same x sequence: two triangles per segment, in the
-/// same vertex order as the wgpu executor.
-///
-/// Reads both edges straight out of the frame's shared pool — a band over a dense visible range is
-/// as large as a polyline, so it uses the reusable staging buffer rather than allocating.
+/// A round rect's border ring as its outer contour plus its inner contour in the same path: an
+/// even-odd fill of the two punches the hole directly, replacing the old ring triangle mesh.
+pub(crate) fn round_rect_ring_mesh(
+    pool: &mut Vec<PathCommand>,
+    geometry: &RoundRectBorder,
+) -> (u32, u32) {
+    let first = pool.len() as u32;
+    push_closed_contour(pool, geometry.outer.iter().copied());
+    if !geometry.inner.is_empty() {
+        push_closed_contour(pool, geometry.inner.iter().copied());
+    }
+    (first, pool.len() as u32 - first)
+}
+
+/// A band fill between two polylines over the same x sequence as one closed contour: the upper
+/// edge forward, then the lower edge in reverse, closed. Left to self-intersect at crossings —
+/// the same even-odd lobe handling [`area_fill_mesh`] relies on — and the bounds-relative gradient
+/// for [`crate::executor`]'s `BandGradientFill` arm.
+#[allow(clippy::too_many_arguments)] // the parameters are the prim's own fields
 pub(crate) fn band_fill_mesh_parts(
     scratch: &mut Scratch,
-    pool: &mut Vec<MeshVertex>,
+    pool: &mut Vec<PathCommand>,
     points: &[[f32; 2]],
     upper_first: u32,
     lower_first: u32,
     count: u32,
     line_type: LineType,
-) -> ((u32, u32), (u32, u32)) {
+    top: Color,
+    bottom: Color,
+) -> ((u32, u32), Paint) {
     let at = |first: u32, i: u32| -> Option<[f32; 2]> {
         points.get(first as usize + i as usize).copied()
     };
+    let fallback = Paint::VGradient { top, bottom };
     if count < 2 || at(upper_first, count - 1).is_none() || at(lower_first, count - 1).is_none() {
-        return ((pool.len() as u32, 0), (pool.len() as u32, 0));
+        return ((pool.len() as u32, 0), fallback);
     }
     scratch.points.clear();
     scratch.expanded.clear();
@@ -822,79 +443,55 @@ pub(crate) fn band_fill_mesh_parts(
         &mut scratch.band_upper,
         &mut scratch.band_lower,
     );
-    let expanded_count = scratch.band_upper.len().min(scratch.band_lower.len());
-    if expanded_count < 2 {
-        return ((pool.len() as u32, 0), (pool.len() as u32, 0));
+    let n = scratch.band_upper.len().min(scratch.band_lower.len());
+    if n < 2 {
+        return ((pool.len() as u32, 0), fallback);
     }
-    scratch.verts.clear();
-    for i in 0..expanded_count - 1 {
-        let upper = scratch.band_upper[i];
-        let next_upper = scratch.band_upper[i + 1];
-        let lower = scratch.band_lower[i];
-        let next_lower = scratch.band_lower[i + 1];
-        let u0 = [upper.x as f32, upper.y as f32];
-        let u1 = [next_upper.x as f32, next_upper.y as f32];
-        let l0 = [lower.x as f32, lower.y as f32];
-        let l1 = [next_lower.x as f32, next_lower.y as f32];
-        scratch
-            .verts
-            .extend(aeris_charts_render::line::band_segment_triangles(
-                u0, u1, l0, l1,
-            ));
+    let mut y0 = f32::INFINITY;
+    let mut y1 = f32::NEG_INFINITY;
+    for p in scratch.band_upper[..n]
+        .iter()
+        .chain(&scratch.band_lower[..n])
+    {
+        y0 = y0.min(p.y as f32);
+        y1 = y1.max(p.y as f32);
     }
-    let core = push_vertices(pool, scratch.verts.iter().copied());
-    scratch.verts.clear();
-    scratch.contour.clear();
-    let point = |p: &LinePoint| [p.x as f32, p.y as f32];
-    scratch.verts.push(point(&scratch.band_upper[0]));
-    scratch.contour.push(point(&scratch.band_lower[0]));
-    let finish_lobe =
-        |upper: &mut Vec<[f32; 2]>, lower: &[[f32; 2]], pool: &mut Vec<MeshVertex>| {
-            let skip_end = usize::from(upper.last() == lower.last());
-            for p in lower.iter().rev().skip(skip_end) {
-                if Some(p) != upper.first() {
-                    upper.push(*p);
-                }
-            }
-            push_polygon_fringe(pool, upper);
-        };
-    for i in 0..expanded_count - 1 {
-        let (u0, u1) = (
-            point(&scratch.band_upper[i]),
-            point(&scratch.band_upper[i + 1]),
-        );
-        let (l0, l1) = (
-            point(&scratch.band_lower[i]),
-            point(&scratch.band_lower[i + 1]),
-        );
-        if (u0[1] - l0[1]) * (u1[1] - l1[1]) < 0.0 {
-            let crossing = aeris_charts_render::line::band_segment_triangles(u0, u1, l0, l1)[2];
-            scratch.verts.push(crossing);
-            scratch.contour.push(crossing);
-            finish_lobe(&mut scratch.verts, &scratch.contour, pool);
-            scratch.verts.clear();
-            scratch.contour.clear();
-            scratch.verts.push(crossing);
-            scratch.contour.push(crossing);
-        }
-        scratch.verts.push(u1);
-        scratch.contour.push(l1);
+    let first_cmd = pool.len() as u32;
+    pool.push(PathCommand::MoveTo {
+        x: scratch.band_upper[0].x as f32,
+        y: scratch.band_upper[0].y as f32,
+    });
+    for p in &scratch.band_upper[1..n] {
+        pool.push(PathCommand::LineTo {
+            x: p.x as f32,
+            y: p.y as f32,
+        });
     }
-    finish_lobe(&mut scratch.verts, &scratch.contour, pool);
-    let fringe = (core.0 + core.1, pool.len() as u32 - core.0 - core.1);
-    (core, fringe)
+    for p in scratch.band_lower[..n].iter().rev() {
+        pool.push(PathCommand::LineTo {
+            x: p.x as f32,
+            y: p.y as f32,
+        });
+    }
+    pool.push(PathCommand::Close);
+    let range = (first_cmd, pool.len() as u32 - first_cmd);
+    (range, vertical_gradient(y0, y1, top, bottom))
 }
 
+#[allow(clippy::too_many_arguments)] // the parameters are the prim's own fields
 pub(crate) fn band_fill_mesh(
     scratch: &mut Scratch,
-    pool: &mut Vec<MeshVertex>,
+    pool: &mut Vec<PathCommand>,
     points: &[[f32; 2]],
     upper_first: u32,
     lower_first: u32,
     count: u32,
     line_type: LineType,
 ) -> (u32, u32) {
-    let (core, fringe) = band_fill_mesh_parts(
+    // The solid-fill caller has no gradient of its own; feed a degenerate one through so the
+    // shared contour builder runs unchanged and discard the paint it computes.
+    let transparent = Color::rgba(0, 0, 0, 0);
+    let (range, _) = band_fill_mesh_parts(
         scratch,
         pool,
         points,
@@ -902,21 +499,151 @@ pub(crate) fn band_fill_mesh(
         lower_first,
         count,
         line_type,
+        transparent,
+        transparent,
     );
-    (core.0, core.1 + fringe.1)
+    range
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::SOLID_ST;
+
+    fn points_of(pool: &[PathCommand], first: u32, count: u32) -> Vec<(f32, f32)> {
+        pool[first as usize..(first + count) as usize]
+            .iter()
+            .filter_map(|cmd| match *cmd {
+                PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => Some((x, y)),
+                _ => None,
+            })
+            .collect()
+    }
 
     #[test]
-    fn crossed_area_and_band_keep_their_solid_cores_in_the_exact_lobes() {
-        let mut area = Vec::new();
-        let (core, _) = area_fill_mesh(
+    fn fill_polygon_emits_a_closed_contour_in_vertex_order() {
+        let mut pool = Vec::new();
+        let (first, count) = fill_polygon(
+            &mut pool,
+            &[[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]],
+        );
+        assert_eq!(
+            points_of(&pool, first, count),
+            vec![(10.0, 10.0), (30.0, 10.0), (30.0, 30.0), (10.0, 30.0)]
+        );
+        assert_eq!(pool[(first + count - 1) as usize], PathCommand::Close);
+    }
+
+    #[test]
+    fn fill_polygon_rejects_fewer_than_three_points() {
+        let mut pool = Vec::new();
+        assert_eq!(fill_polygon(&mut pool, &[[0.0, 0.0], [1.0, 1.0]]), (0, 0));
+        assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn mesh_fill_mesh_emits_one_closed_triangle_per_input_triangle() {
+        let mesh = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [0.0, 10.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let mut pool = Vec::new();
+        let (first, count) = mesh_fill_mesh(&mut pool, &mesh);
+        assert_eq!(first, 0);
+        // Each triangle: MoveTo + 2 LineTo + Close = 4 commands.
+        assert_eq!(count, 8);
+        let closes = pool[..count as usize]
+            .iter()
+            .filter(|c| matches!(c, PathCommand::Close))
+            .count();
+        assert_eq!(closes, 2, "one Close per triangle");
+    }
+
+    #[test]
+    fn disc_mesh_traces_a_two_arc_circle_at_the_exact_radius() {
+        let mut pool = Vec::new();
+        let (first, count) = disc_mesh(&mut pool, 5.0, 5.0, 3.0);
+        let cmds = &pool[first as usize..(first + count) as usize];
+        assert_eq!(cmds.len(), 4);
+        assert_eq!(cmds[0], PathCommand::MoveTo { x: 8.0, y: 5.0 });
+        assert!(matches!(cmds[1], PathCommand::ArcTo { x: 2.0, y: 5.0, .. }));
+        assert!(matches!(cmds[2], PathCommand::ArcTo { x: 8.0, y: 5.0, .. }));
+        assert_eq!(cmds[3], PathCommand::Close);
+    }
+
+    #[test]
+    fn ring_mesh_is_the_same_circle_contour_for_the_caller_to_stroke() {
+        let mut fill_pool = Vec::new();
+        disc_mesh(&mut fill_pool, 0.0, 0.0, 10.0);
+        let mut ring_pool = Vec::new();
+        ring_mesh(&mut ring_pool, 0.0, 0.0, 10.0);
+        assert_eq!(fill_pool, ring_pool);
+    }
+
+    #[test]
+    fn degenerate_ring_radius_emits_nothing() {
+        let mut pool = Vec::new();
+        assert_eq!(ring_mesh(&mut pool, 0.0, 0.0, 0.0), (0, 0));
+        assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn round_rect_ring_mesh_emits_outer_then_inner_contour() {
+        let geometry =
+            aeris_charts_render::line::round_rect_border(0.0, 0.0, 20.0, 20.0, [0.0; 4], 2.0);
+        let mut pool = Vec::new();
+        let (first, count) = round_rect_ring_mesh(&mut pool, &geometry);
+        let cmds = &pool[first as usize..(first + count) as usize];
+        let closes = cmds
+            .iter()
+            .filter(|c| matches!(c, PathCommand::Close))
+            .count();
+        assert_eq!(closes, 2, "outer contour and inner contour each close once");
+    }
+
+    #[test]
+    fn polyline_mesh_emits_an_open_contour_without_a_close() {
+        let mut pool = Vec::new();
+        let (first, count) = polyline_mesh(
             &mut Scratch::default(),
-            &mut area,
+            &mut pool,
+            &[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+            0,
+            3,
+            LineType::Simple,
+        );
+        let cmds = &pool[first as usize..(first + count) as usize];
+        assert!(matches!(cmds[0], PathCommand::MoveTo { .. }));
+        assert!(!cmds.iter().any(|c| matches!(c, PathCommand::Close)));
+        assert_eq!(
+            points_of(&pool, first, count),
+            vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+        );
+    }
+
+    #[test]
+    fn a_polyline_window_out_of_range_yields_an_empty_contour() {
+        let mut pool = Vec::new();
+        let (_, count) = polyline_mesh(
+            &mut Scratch::default(),
+            &mut pool,
+            &[[0.0f32, 0.0], [1.0, 1.0]],
+            9,
+            5,
+            LineType::Simple,
+        );
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn area_fill_closes_the_polyline_down_to_the_base() {
+        let mut pool = Vec::new();
+        let (_, paint) = area_fill_mesh(
+            &mut Scratch::default(),
+            &mut pool,
             &[[0.0, 0.0], [10.0, 10.0]],
             0,
             2,
@@ -925,235 +652,124 @@ mod tests {
             Color::rgb(1, 2, 3),
             Color::rgb(1, 2, 3),
         );
-        let mut band = Vec::new();
-        let (first, band_count) = band_fill_mesh(
+        assert_eq!(
+            pool,
+            vec![
+                PathCommand::MoveTo { x: 0.0, y: 0.0 },
+                PathCommand::LineTo { x: 10.0, y: 10.0 },
+                PathCommand::LineTo { x: 10.0, y: 5.0 },
+                PathCommand::LineTo { x: 0.0, y: 5.0 },
+                PathCommand::Close,
+            ]
+        );
+        assert_eq!(
+            paint,
+            Paint::VGradient {
+                top: Color::rgb(1, 2, 3),
+                bottom: Color::rgb(1, 2, 3)
+            }
+        );
+    }
+
+    #[test]
+    fn area_gradient_is_a_plain_ramp_when_the_mesh_is_tall_enough() {
+        let top = Color::rgba(0x2e, 0xdc, 0x87, 102);
+        let bottom = Color::rgba(0x28, 0xdd, 0x64, 0);
+        let mut pool = Vec::new();
+        let (_, paint) = area_fill_mesh(
             &mut Scratch::default(),
-            &mut band,
-            &[[0.0, 0.0], [10.0, 10.0], [0.0, 5.0], [10.0, 5.0]],
+            &mut pool,
+            &[[0.0f32, 10.0], [20.0, 4.0]],
+            0,
+            2,
+            40.0,
+            LineType::Simple,
+            top,
+            bottom,
+        );
+        assert_eq!(paint, Paint::VGradient { top, bottom });
+    }
+
+    #[test]
+    fn area_gradient_compresses_when_base_floors_its_span() {
+        // A fill only 0.5 px tall: Aeris's `span` floors at 1.0, so its bottom stop is only half
+        // reached. The equivalent bounds-relative ramp ends at the midpoint color.
+        let top = Color::rgba(0, 0, 0, 0xff);
+        let bottom = Color::rgba(0xff, 0xff, 0xff, 0xff);
+        let mut pool = Vec::new();
+        let (_, paint) = area_fill_mesh(
+            &mut Scratch::default(),
+            &mut pool,
+            &[[0.0f32, 10.0], [20.0, 10.0]],
+            0,
+            2,
+            10.5,
+            LineType::Simple,
+            top,
+            bottom,
+        );
+        let Paint::VGradient { top: t, bottom: b } = paint else {
+            panic!("expected a gradient, got {paint:?}");
+        };
+        assert_eq!(t, top);
+        assert_eq!(b, Color::rgba(0x80, 0x80, 0x80, 0xff));
+    }
+
+    #[test]
+    fn lerp_color_hits_both_endpoints_exactly() {
+        let a = Color::rgba(0, 10, 20, 30);
+        let b = Color::rgba(200, 210, 220, 230);
+        assert_eq!(lerp_color(a, b, 0.0), a);
+        assert_eq!(lerp_color(a, b, 1.0), b);
+        assert_eq!(lerp_color(a, b, -5.0), a);
+        assert_eq!(lerp_color(a, b, 5.0), b);
+    }
+
+    #[test]
+    fn band_fill_closes_upper_forward_then_lower_in_reverse() {
+        let mut pool = Vec::new();
+        let pts = [[0.0f32, 0.0], [10.0, 0.0], [0.0, 5.0], [10.0, 5.0]];
+        let (first, count) = band_fill_mesh(
+            &mut Scratch::default(),
+            &mut pool,
+            &pts,
             0,
             2,
             2,
             LineType::Simple,
         );
-        for (name, vertices, first, count) in
-            [("area", &area, core.0, core.1), ("band", &band, first, 6)]
-        {
-            assert!(
-                covered(vertices, first, count, 3.0, 4.0),
-                "{name} left lobe"
-            );
-            assert!(
-                covered(vertices, first, count, 7.0, 6.0),
-                "{name} right lobe"
-            );
-            assert!(
-                !covered(vertices, first, count, 3.0, 6.0),
-                "{name} left void"
-            );
-            assert!(
-                !covered(vertices, first, count, 7.0, 4.0),
-                "{name} right void"
-            );
-        }
-        assert!(!covered(&area, core.0, area.len() as u32, 7.0, 3.5));
-        assert!(!covered(&band, first, band_count, 7.0, 3.5));
+        assert_eq!(
+            points_of(&pool, first, count),
+            vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)]
+        );
+        assert_eq!(pool[(first + count - 1) as usize], PathCommand::Close);
     }
 
     #[test]
-    fn crossed_area_fringes_each_lobe_separately() {
+    fn band_fill_needs_two_points_per_edge() {
         let mut pool = Vec::new();
-        // A base that is not exactly representable, crossed twice.
-        let base = 0.1f32 + 0.2;
-        let (core, _) = area_fill_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &[[0.0, -9.7], [10.0, 10.3], [20.0, -9.7]],
-            0,
-            3,
-            base,
-            LineType::Simple,
-            Color::rgb(1, 2, 3),
-            Color::rgb(1, 2, 3),
-        );
-        let fringe = (core.0 + core.1, pool.len() as u32 - core.0 - core.1);
-        // Three triangular lobes, each traced alone: three edges of two triangles each.
-        assert_eq!(fringe.1, 3 * 3 * 6, "one fringe per lobe");
-        let probes = [
-            // Just outside an exposed edge of each lobe.
-            ([-0.3, -4.0], true),
-            ([2.5, base + 0.3], true),
-            ([7.5, 5.6], true),
-            ([10.0, base - 0.3], true),
-            ([12.5, 5.6], true),
-            ([17.5, base + 0.3], true),
-            ([20.3, -4.0], true),
-            // The fringe fades outward, never across a lobe's own interior.
-            ([10.0, 5.0], false),
-            // The empty wedges between the lobes stay empty.
-            ([5.0, 4.0], false),
-            ([15.0, 4.0], false),
-        ];
-        for (point, expected) in probes {
-            assert_eq!(
-                covered(&pool, fringe.0, fringe.1, point[0], point[1]),
-                expected,
-                "fringe at {point:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn polygon_fringe_fades_one_pixel_outside_each_edge() {
-        let mut pool = Vec::new();
-        let (first, count) = fill_polygon(
-            &mut pool,
-            &[[10.0, 10.0], [30.0, 10.0], [30.0, 30.0], [10.0, 30.0]],
-        );
-        let vertices = &pool[first as usize..(first + count) as usize];
-        assert!(
-            vertices
-                .iter()
-                .any(|v| v.y == 10.0 && v.st == stroke_distance_st(0.0))
-        );
-        assert!(
-            vertices
-                .iter()
-                .any(|v| v.y == 9.0 && v.st == stroke_distance_st(1.0))
-        );
-        assert!(
-            vertices
-                .iter()
-                .any(|v| v.x == 31.0 && v.st == stroke_distance_st(1.0))
-        );
-        assert!(
-            vertices
-                .iter()
-                .any(|v| v.y == 31.0 && v.st == stroke_distance_st(1.0))
-        );
-        assert!(
-            vertices
-                .iter()
-                .any(|v| v.x == 9.0 && v.st == stroke_distance_st(1.0))
+        let one = [[0.0f32, 0.0]];
+        assert_eq!(
+            band_fill_mesh(
+                &mut Scratch::default(),
+                &mut pool,
+                &one,
+                0,
+                0,
+                1,
+                LineType::Simple,
+            )
+            .1,
+            0
         );
     }
 
     #[test]
-    fn disc_mesh_integrated_coverage_matches_nominal_area() {
-        for radius in [5.0_f32, 10.0, 20.0] {
-            let mut pool = Vec::new();
-            let (first, count) = disc_mesh(&mut pool, 0.0, 0.0, radius);
-            let mut covered_area = 0.0;
-            for triangle in pool[first as usize..(first + count) as usize]
-                .as_chunks::<3>()
-                .0
-            {
-                let [a, b, c] = triangle;
-                let area = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() * 0.5;
-                // The pinned GPUI Windows path shader takes a varying `s` down its solid branch.
-                // For constant `s`, its one-pixel signed-distance ramp is linear over this strip.
-                let coverage = if a.st[0] != b.st[0]
-                    || b.st[0] != c.st[0]
-                    || (a.st == SOLID_ST && b.st == SOLID_ST && c.st == SOLID_ST)
-                {
-                    1.0
-                } else {
-                    [a, b, c]
-                        .iter()
-                        .map(|v| (0.5 + v.st[1]).clamp(0.0, 1.0))
-                        .sum::<f32>()
-                        / 3.0
-                };
-                covered_area += area * coverage;
-            }
-            let target = std::f32::consts::PI * radius * radius;
-            assert!(
-                (covered_area - target).abs() / target < 0.02,
-                "radius {radius}: coverage area {covered_area} vs {target}"
-            );
-        }
-    }
-
-    /// Point-in-mesh test over the triangle coverage (ignoring `st`), for coverage-gap checks.
-    fn covered(pool: &[MeshVertex], first: u32, count: u32, qx: f32, qy: f32) -> bool {
-        pool[first as usize..(first + count) as usize]
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .any(|tri| {
-                let (a, b, c) = (&tri[0], &tri[1], &tri[2]);
-                let d1 = (qx - b.x) * (a.y - b.y) - (a.x - b.x) * (qy - b.y);
-                let d2 = (qx - c.x) * (b.y - c.y) - (b.x - c.x) * (qy - c.y);
-                let d3 = (qx - a.x) * (c.y - a.y) - (c.x - a.x) * (qy - a.y);
-                let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-                let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-                !(neg && pos)
-            })
-    }
-
-    /// The mesh must cover the full nominal stroke (no gaps or notches, e.g. at joins) and stay
-    /// within the fade band (no overreach). Regresses the brush's staircase texture.
-    #[test]
-    fn curved_stroke_mesh_covers_the_nominal_band_without_gaps() {
-        let knots = [
-            [20.0f32, 42.0],
-            [92.0, 18.0],
-            [176.0, 62.0],
-            [270.0, 24.0],
-            [360.0, 66.0],
-            [460.0, 36.0],
-        ];
-        let mut pool = Vec::new();
-        let (first, count) = polyline_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &knots,
-            0,
-            knots.len() as u32,
-            6.0,
-            LineType::Curved,
-        );
-        // Walk the expanded centerline and probe perpendicular to it.
-        let window: Vec<LinePoint> = knots
-            .iter()
-            .map(|p| LinePoint {
-                x: p[0] as f64,
-                y: p[1] as f64,
-            })
-            .collect();
-        let mut expanded = Vec::new();
-        expand_line_into(&window, LineType::Curved, 1.0, 1.0, &mut expanded);
-        let half = 3.0f32;
-        for (index, pair) in expanded.windows(2).enumerate() {
-            let (a, b) = (pair[0], pair[1]);
-            let (dx, dy) = ((b.x - a.x) as f32, (b.y - a.y) as f32);
-            let len = (dx * dx + dy * dy).sqrt();
-            if len < 1e-6 {
-                continue;
-            }
-            let (nx, ny) = (-dy / len, dx / len);
-            for t in [0.25f32, 0.5, 0.75] {
-                let (px, py) = (a.x as f32 + dx * t, a.y as f32 + dy * t);
-                for side in [1.0f32, -1.0] {
-                    // Just inside the nominal edge: always covered.
-                    let (ix, iy) = (
-                        px + nx * (half - 0.25) * side,
-                        py + ny * (half - 0.25) * side,
-                    );
-                    assert!(
-                        covered(&pool, first, count, ix, iy),
-                        "gap inside the nominal band at ({ix}, {iy}), segment {index}, t={t}, side={side}, a={a:?}, b={b:?}"
-                    );
-                    // Past the fade band: never covered.
-                    let (ox, oy) = (
-                        px + nx * (half + STROKE_AA_HALF_PX + 0.25) * side,
-                        py + ny * (half + STROKE_AA_HALF_PX + 0.25) * side,
-                    );
-                    assert!(
-                        !covered(&pool, first, count, ox, oy),
-                        "overreach past the fade band at ({ox}, {oy})"
-                    );
-                }
-            }
+    fn round_rect_radii_clamp_to_half_the_shorter_side() {
+        let poly = round_rect_polygon(0.0, 0.0, 10.0, 4.0, [99.0, 99.0, 99.0, 99.0]);
+        for p in &poly {
+            assert!(p[0] >= -0.01 && p[0] <= 10.01, "x out of bounds: {p:?}");
+            assert!(p[1] >= -0.01 && p[1] <= 4.01, "y out of bounds: {p:?}");
         }
     }
 
@@ -1259,282 +875,6 @@ mod tests {
     }
 
     #[test]
-    fn push_vertices_never_leaves_a_partial_triangle() {
-        let mut pool = Vec::new();
-        let (first, count) = push_vertices(&mut pool, [[0.0, 0.0], [1.0, 1.0]]);
-        assert_eq!((first, count), (0, 0));
-        assert!(pool.is_empty(), "the partial triangle was rolled back");
-
-        let (first, count) =
-            push_vertices(&mut pool, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [2.0, 2.0]]);
-        assert_eq!((first, count), (0, 3));
-        assert_eq!(pool.len(), 3);
-    }
-
-    #[test]
-    fn annular_mesh_fringe_tracks_only_exposed_edges_in_both_directions() {
-        use aeris_charts_core::scale::general_scale::{PolarPlot, PolarSector};
-
-        let plot = PolarPlot::from_rect(0.0, 0.0, 100.0, 100.0).unwrap();
-        for sweep in [std::f64::consts::TAU, -std::f64::consts::TAU] {
-            let sector = PolarSector::new(plot, 0.0, sweep, 0.25, 0.9).unwrap();
-            let mut points = Vec::new();
-            sector.visit_triangles(|triangle| {
-                points.extend(triangle.map(|(x, y)| [x as f32, y as f32]));
-            });
-            let mut vertices = Vec::new();
-            let (first, count) = mesh_fill_mesh(&mut vertices, &points);
-            assert_eq!(first, 0);
-            assert!(
-                count as usize > points.len(),
-                "missing outer or inner fringe"
-            );
-            assert!(
-                (count as usize) < points.len() * 4,
-                "interior triangle edges gained an antialiasing fringe"
-            );
-        }
-    }
-
-    #[test]
-    fn tiny_valid_mesh_triangle_keeps_its_exposed_edge_fringe() {
-        let points = [[0.0, 0.0], [0.001, 0.0], [0.0, 0.001]];
-        let mut vertices = Vec::new();
-        let (_, count) = mesh_fill_mesh(&mut vertices, &points);
-        assert!(count > 3);
-    }
-
-    #[test]
-    fn area_gradient_is_a_plain_ramp_when_the_mesh_is_tall_enough() {
-        let top = Color::rgba(0x2e, 0xdc, 0x87, 102);
-        let bottom = Color::rgba(0x28, 0xdd, 0x64, 0);
-        let mut pool = Vec::new();
-        let pts = [[0.0f32, 10.0], [20.0, 4.0]];
-        let (_, paint) = area_fill_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &pts,
-            0,
-            2,
-            40.0,
-            LineType::Simple,
-            top,
-            bottom,
-        );
-        assert_eq!(paint, Paint::VGradient { top, bottom });
-    }
-
-    #[test]
-    fn area_gradient_compresses_when_base_floors_its_span() {
-        // A fill only 0.5 px tall: Aeris's `span` floors at 1.0, so its bottom stop is only half
-        // reached. The equivalent bounds-relative ramp ends at the midpoint color.
-        let top = Color::rgba(0, 0, 0, 0xff);
-        let bottom = Color::rgba(0xff, 0xff, 0xff, 0xff);
-        let mut pool = Vec::new();
-        let pts = [[0.0f32, 10.0], [20.0, 10.0]];
-        let (_, paint) = area_fill_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &pts,
-            0,
-            2,
-            10.5,
-            LineType::Simple,
-            top,
-            bottom,
-        );
-        let Paint::VGradient { top: t, bottom: b } = paint else {
-            panic!("expected a gradient, got {paint:?}");
-        };
-        assert_eq!(t, top);
-        assert_eq!(b, Color::rgba(0x80, 0x80, 0x80, 0xff));
-    }
-
-    #[test]
-    fn area_mesh_bounds_match_the_canvas2d_gradient_extent() {
-        // `canvas2d::area_extent` spans [min point y, base_y]; the mesh must have the same extent
-        // or a bounds-relative gradient would shift.
-        let mut pool = Vec::new();
-        let pts = [[0.0f32, 10.0], [20.0, 4.0]];
-        let ((first, count), _) = area_fill_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &pts,
-            0,
-            2,
-            40.0,
-            LineType::Simple,
-            Color::rgb(0, 0, 0xff),
-            Color::rgba(0, 0, 0xff, 0),
-        );
-        let verts = &pool[first as usize..(first + count) as usize];
-        let solid = verts.iter().filter(|v| v.st == SOLID_ST);
-        let (y0, y1) = solid.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
-            (lo.min(v.y), hi.max(v.y))
-        });
-        assert_eq!((y0, y1), (4.0, 40.0));
-        assert!(
-            pool[(first + count) as usize..]
-                .iter()
-                .any(|v| v.st != SOLID_ST)
-        );
-    }
-
-    #[test]
-    fn lerp_color_hits_both_endpoints_exactly() {
-        let a = Color::rgba(0, 10, 20, 30);
-        let b = Color::rgba(200, 210, 220, 230);
-        assert_eq!(lerp_color(a, b, 0.0), a);
-        assert_eq!(lerp_color(a, b, 1.0), b);
-        assert_eq!(lerp_color(a, b, -5.0), a);
-        assert_eq!(lerp_color(a, b, 5.0), b);
-    }
-
-    #[test]
-    fn band_fill_emits_two_triangles_per_segment() {
-        let mut pool = Vec::new();
-        // Upper edge at rows 0..4, lower edge at rows 4..8 of one shared pool.
-        let mut pts: Vec<[f32; 2]> = (0..4).map(|i| [i as f32, 0.0]).collect();
-        pts.extend((0..4).map(|i| [i as f32, 5.0]));
-        let (_, count) = band_fill_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &pts,
-            0,
-            4,
-            4,
-            LineType::Simple,
-        );
-        assert_eq!(
-            pool[..count as usize]
-                .iter()
-                .filter(|v| v.st == SOLID_ST)
-                .count(),
-            3 * 6,
-            "3 segments x 2 solid triangles x 3 vertices"
-        );
-        assert!(count > 3 * 6, "outer edges carry coverage triangles");
-    }
-
-    #[test]
-    fn band_fill_needs_two_points_per_edge() {
-        let mut pool = Vec::new();
-        let one = [[0.0f32, 0.0]];
-        assert_eq!(
-            band_fill_mesh(
-                &mut Scratch::default(),
-                &mut pool,
-                &one,
-                0,
-                0,
-                1,
-                LineType::Simple,
-            )
-            .1,
-            0
-        );
-    }
-
-    #[test]
-    fn round_rect_radii_clamp_to_half_the_shorter_side() {
-        let poly = round_rect_polygon(0.0, 0.0, 10.0, 4.0, [99.0, 99.0, 99.0, 99.0]);
-        for p in &poly {
-            assert!(p[0] >= -0.01 && p[0] <= 10.01, "x out of bounds: {p:?}");
-            assert!(p[1] >= -0.01 && p[1] <= 4.01, "y out of bounds: {p:?}");
-        }
-    }
-
-    #[test]
-    fn ring_coverage_uses_windows_compatible_centered_distance() {
-        let mut pool = Vec::new();
-        ring_mesh(&mut pool, 0.0, 0.0, 10.0, 1.5);
-        for vertex in &pool {
-            assert_eq!(
-                vertex.st[0], 0.0,
-                "varying s becomes solid coverage on Windows"
-            );
-            let radius = vertex.x.hypot(vertex.y);
-            assert!(
-                (8.749..=11.251).contains(&radius),
-                "AA must extend only half a pixel: {radius}"
-            );
-        }
-    }
-
-    #[test]
-    fn ring_mesh_covers_the_stroke_band_with_a_coverage_fringe() {
-        let mut pool = Vec::new();
-        let (first, count) = ring_mesh(&mut pool, 0.0, 0.0, 10.0, 2.0);
-        // Outer fade + solid middle + inner fade, 24 segments of 2 triangles each.
-        assert_eq!(count, 3 * 24 * 6);
-        // A Canvas2D `arc` + `stroke` of width 2 at radius 10 covers [9, 11]; the fade reaches
-        // half a pixel past it on both sides, and nothing approaches the disc's interior.
-        for v in &pool[first as usize..(first + count) as usize] {
-            let r = (v.x * v.x + v.y * v.y).sqrt();
-            assert!((8.49..=11.51).contains(&r), "radius {r} outside the band");
-            assert!(r > 1.0, "the ring must not cover the disc's interior");
-        }
-        // The extreme rows sit half a pixel past the nominal edges, where coverage reaches zero.
-        assert!(
-            pool[first as usize..(first + count) as usize]
-                .iter()
-                .any(|v| v.st == stroke_distance_st(STROKE_AA_HALF_PX)),
-            "the fringe rows carry the Loop-Blinn edge encoding"
-        );
-    }
-
-    #[test]
-    fn stroke_mesh_centers_coverage_on_nominal_edges() {
-        let mut pool = Vec::new();
-        // One horizontal 4 px segment at y = 10: nominal band [8, 12], with a one-pixel
-        // coverage transition centered on each nominal edge.
-        let pts = [[0.0f32, 10.0], [20.0, 10.0]];
-        let (first, count) = polyline_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &pts,
-            0,
-            2,
-            4.0,
-            LineType::Simple,
-        );
-        let verts = &pool[first as usize..(first + count) as usize];
-        assert!(
-            verts.iter().any(|v| v.st != SOLID_ST),
-            "edge vertices carry the coverage encoding, not the solid convention"
-        );
-        let y0 = verts.iter().map(|v| v.y).fold(f32::INFINITY, f32::min);
-        let y1 = verts.iter().map(|v| v.y).fold(f32::NEG_INFINITY, f32::max);
-        assert_eq!(
-            (y0, y1),
-            (7.5, 12.5),
-            "coverage extends half a pixel past each edge"
-        );
-        // Keeping `s` constant avoids GPUI Windows' solid-triangle branch. The transition runs
-        // from -0.5 to +0.5 signed pixels around the nominal edge and the inner core stays solid.
-        assert!(verts
-            .iter()
-            .any(|v| (v.y - 12.5).abs() < 1e-4 && v.st == stroke_distance_st(STROKE_AA_HALF_PX)));
-        assert!(
-            verts.iter().any(
-                |v| (v.y - 11.5).abs() < 1e-4 && v.st == stroke_distance_st(-STROKE_AA_HALF_PX)
-            )
-        );
-        assert!(
-            verts
-                .iter()
-                .any(|v| (v.y - 8.5).abs() < 1e-4 && v.st == SOLID_ST)
-        );
-        assert!(
-            verts
-                .iter()
-                .filter(|v| v.st != SOLID_ST)
-                .all(|v| v.st[0] == 0.0),
-            "coverage triangles keep s constant so Windows does not force them opaque"
-        );
-    }
-
-    #[test]
     fn out_of_range_windows_are_clamped_not_panics() {
         let pts = [[0.0f32, 1.0], [2.0, 3.0]];
         let mut out = Vec::new();
@@ -1547,33 +887,17 @@ mod tests {
     }
 
     #[test]
-    fn a_polyline_window_out_of_range_yields_an_empty_mesh() {
-        let mut pool = Vec::new();
-        let pts = [[0.0f32, 0.0], [1.0, 1.0]];
-        let (_, count) = polyline_mesh(
-            &mut Scratch::default(),
-            &mut pool,
-            &pts,
-            9,
-            5,
-            2.0,
-            LineType::Simple,
-        );
-        assert_eq!(count, 0);
-    }
-
-    #[test]
     fn scratch_buffers_are_reused_across_calls_not_regrown() {
         // The point of `Scratch`: after the first frame the capacity is already there.
         let mut scratch = Scratch::default();
         let mut pool = Vec::new();
         let pts: Vec<[f32; 2]> = (0..512).map(|i| [i as f32, (i % 7) as f32]).collect();
-        polyline_mesh(&mut scratch, &mut pool, &pts, 0, 512, 2.0, LineType::Simple);
+        polyline_mesh(&mut scratch, &mut pool, &pts, 0, 512, LineType::Simple);
         let after_first = scratch.capacity_bytes();
         assert!(after_first > 0);
         for _ in 0..20 {
             pool.clear();
-            polyline_mesh(&mut scratch, &mut pool, &pts, 0, 512, 2.0, LineType::Simple);
+            polyline_mesh(&mut scratch, &mut pool, &pts, 0, 512, LineType::Simple);
         }
         assert_eq!(
             scratch.capacity_bytes(),

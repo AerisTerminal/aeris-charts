@@ -102,12 +102,14 @@ fn custom_marker_plot_uses_exact_visible_prices_without_line_or_whitespace_marks
             input: CustomStudyInput<'_>,
             out: &mut [Vec<f64>],
         ) -> Result<(), CustomStudyFault> {
-            for row in input.from..input.times.len() {
-                out[0].push(if row == 1 {
-                    f64::NAN
-                } else {
-                    input.close[row] + 5.0
-                });
+            for (row, &close) in input
+                .close
+                .iter()
+                .enumerate()
+                .take(input.times.len())
+                .skip(input.from)
+            {
+                out[0].push(if row == 1 { f64::NAN } else { close + 5.0 });
             }
             Ok(())
         }

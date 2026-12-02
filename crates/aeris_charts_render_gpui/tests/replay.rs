@@ -63,7 +63,8 @@ fn engine_with(bars: usize) -> ChartEngine {
 fn footprint(r: &GpuiChartRenderer) -> usize {
     r.scratch_bytes()
         + r.plan().ops.capacity() * std::mem::size_of::<aeris_charts_render_gpui::SceneOp>()
-        + r.plan().vertices.capacity() * std::mem::size_of::<aeris_charts_render_gpui::MeshVertex>()
+        + r.plan().path_commands.capacity()
+            * std::mem::size_of::<aeris_charts_render_gpui::PathCommand>()
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn replanning_the_same_frame_never_grows_anything() {
         let m = renderer.plan_frame(&prepared, DPR as f32).unwrap();
         assert_eq!(m.ops, first.ops);
         assert_eq!(m.prims, first.prims);
-        assert_eq!(m.mesh_vertices, first.mesh_vertices);
+        assert_eq!(m.path_commands, first.path_commands);
     }
     assert_eq!(
         footprint(&renderer),

@@ -132,13 +132,16 @@ pub enum SceneOp {
         border_width: f32,
         border_color: Color,
     },
-    /// A triangle list over [`ScenePlan::vertices`] → one `gpui::Path` built with
-    /// `Path::push_triangle`, painted via `gpui::Window::paint_path`.
+    /// A run of [`PathCommand`]s over [`ScenePlan::path_commands`] → one `gpui::Path` built
+    /// through `gpui::PathBuilder`, painted via `gpui::Window::paint_path`.
     ///
-    /// `vertex_count` is always a multiple of 3.
-    Mesh {
-        first_vertex: u32,
-        vertex_count: u32,
+    /// May hold several closed subpaths (each its own `MoveTo`..`Close` run): [`PathStyleSpec`]
+    /// always uses `FillRule::EvenOdd` for a fill, so a hole (an annulus, a lobe-split area/band
+    /// fill) is just its outer and inner subpaths in one run, independent of winding direction.
+    Path {
+        first_command: u32,
+        command_count: u32,
+        style: PathStyleSpec,
         fill: Paint,
     },
     /// A shaped-and-painted text run → see [`crate::text`].
@@ -154,75 +157,169 @@ pub enum SceneOp {
     },
 }
 
-/// A mesh vertex in device px. Colors live on the owning [`SceneOp::Mesh`]'s [`Paint`], because a
-/// GPUI `Path` carries a single `Background` rather than per-vertex colors.
-///
-/// `st` feeds the coverage term of GPUI's path shader (`f = s² - t`, `alpha = saturate(0.5 -
-/// f / |∇f|)`). [`SOLID_ST`] marks a fully covered interior vertex (constant `s` → the shader's
-/// zero-gradient solid branch). Edge vertices produced by `geometry`'s anti-aliased tessellators
-/// instead carry a Loop-Blinn signed-distance encoding, which the shader turns into a 1 px edge
-/// transition — the coverage WebGPU gets from its 4x MSAA target, which GPUI's path pass does not
-/// guarantee (its sample count can fall back to 1x on Linux).
+/// Shape of the ends of an open subpath or a dash. Mirrors `gpui::LineCap`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineCap {
+    #[default]
+    Butt,
+    Square,
+    Round,
+}
+
+/// Shape of a stroke's corners. Mirrors `gpui::LineJoin`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineJoin {
+    #[default]
+    Miter,
+    MiterClip,
+    Round,
+    Bevel,
+}
+
+/// How a [`SceneOp::Path`]'s contours become pixels. Mirrors `gpui::PathStyle`: a fill always
+/// uses `FillRule::EvenOdd` (see [`SceneOp::Path`]'s doc comment on holes), so `Fill` carries no
+/// fields; a stroke mirrors `gpui::StrokeOptions` plus the dash array.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PathStyleSpec {
+    Fill,
+    Stroke {
+        line_width: f32,
+        line_cap: LineCap,
+        line_join: LineJoin,
+        miter_limit: f32,
+        /// Device-px dash/gap run lengths (`gpui::PathBuilder::dash_array`). Empty paints a
+        /// solid stroke.
+        dash_array: Vec<f32>,
+    },
+}
+
+impl PathStyleSpec {
+    /// A solid (undashed), round-joined, butt-capped stroke of the given device-px width —
+    /// the brush shape `geometry`'s stroke contours are traced for.
+    pub fn stroke(line_width: f32) -> Self {
+        Self::Stroke {
+            line_width,
+            line_cap: LineCap::Butt,
+            line_join: LineJoin::Round,
+            miter_limit: 4.0,
+            dash_array: Vec::new(),
+        }
+    }
+}
+
+/// One step of a [`SceneOp::Path`] contour, in device px — this crate's own GPUI-free mirror of
+/// `gpui::PathBuilder`'s op set. [`crate::backend::build_path`] replays a run of these through a
+/// real `PathBuilder`; `add_polygon` and the builder's own transforms have no command here because
+/// callers already emit the transformed `line_to` points directly.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MeshVertex {
-    pub x: f32,
-    pub y: f32,
-    pub st: [f32; 2],
+pub enum PathCommand {
+    MoveTo {
+        x: f32,
+        y: f32,
+    },
+    LineTo {
+        x: f32,
+        y: f32,
+    },
+    /// Quadratic bezier (`PathBuilder::curve_to`).
+    QuadTo {
+        ctrl_x: f32,
+        ctrl_y: f32,
+        x: f32,
+        y: f32,
+    },
+    /// Cubic bezier (`PathBuilder::cubic_bezier_to`).
+    CubicTo {
+        ctrl_a_x: f32,
+        ctrl_a_y: f32,
+        ctrl_b_x: f32,
+        ctrl_b_y: f32,
+        x: f32,
+        y: f32,
+    },
+    /// Elliptical arc (`PathBuilder::arc_to`); `x_rotation` is in degrees.
+    ArcTo {
+        radius_x: f32,
+        radius_y: f32,
+        x_rotation: f32,
+        large_arc: bool,
+        sweep: bool,
+        x: f32,
+        y: f32,
+    },
+    /// Close the current subpath with a straight line back to its last `MoveTo`.
+    Close,
 }
 
-/// The `st` of a fully covered interior vertex (GPUI's "solid interior" convention).
-pub const SOLID_ST: [f32; 2] = [0.0, 1.0];
-
-impl MeshVertex {
-    /// A fully covered interior vertex.
-    pub const fn solid(x: f32, y: f32) -> Self {
-        Self { x, y, st: SOLID_ST }
-    }
-}
-
-impl Default for MeshVertex {
-    fn default() -> Self {
-        Self::solid(0.0, 0.0)
-    }
-}
-
-/// One lowered frame: the ordered ops plus the shared vertex pool their meshes index.
+/// One lowered frame: the ordered ops plus the shared path-command pool their paths index.
 ///
 /// Reused across frames via [`ScenePlan::clear`] so steady-state painting does not reallocate
 /// for stable steady-state memory.
 #[derive(Clone, Debug, Default)]
 pub struct ScenePlan {
     pub ops: Vec<SceneOp>,
-    pub vertices: Vec<MeshVertex>,
+    pub path_commands: Vec<PathCommand>,
 }
 
 impl ScenePlan {
     /// Drop the contents but keep the allocations.
     pub fn clear(&mut self) {
         self.ops.clear();
-        self.vertices.clear();
+        self.path_commands.clear();
     }
 
-    /// The vertices of one mesh op.
-    pub fn mesh_vertices(&self, first_vertex: u32, vertex_count: u32) -> &[MeshVertex] {
-        let a = first_vertex as usize;
-        let b = a.saturating_add(vertex_count as usize);
-        self.vertices.get(a..b).unwrap_or(&[])
+    /// The commands of one path op.
+    pub fn path_command_range(&self, first_command: u32, command_count: u32) -> &[PathCommand] {
+        let a = first_command as usize;
+        let b = a.saturating_add(command_count as usize);
+        self.path_commands.get(a..b).unwrap_or(&[])
     }
 
-    /// Axis-aligned bounds of one mesh, or `None` when it has no vertices. Used to derive
-    /// bounds-relative gradient stops and to assert clipping in tests.
-    pub fn mesh_bounds(&self, first_vertex: u32, vertex_count: u32) -> Option<DeviceRect> {
-        let verts = self.mesh_vertices(first_vertex, vertex_count);
-        let first = verts.first()?;
-        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
-        for v in &verts[1..] {
-            x0 = x0.min(v.x);
-            y0 = y0.min(v.y);
-            x1 = x1.max(v.x);
-            y1 = y1.max(v.y);
+    /// Axis-aligned bounds of one path's on-curve and control points, or `None` when it has no
+    /// commands. Used to derive bounds-relative gradient stops and to assert clipping in tests.
+    /// Including control/arc-endpoint points makes this a conservative (never too small) bound,
+    /// which is all the gradient-stop and clip-assertion callers need.
+    pub fn path_bounds(&self, first_command: u32, command_count: u32) -> Option<DeviceRect> {
+        let cmds = self.path_command_range(first_command, command_count);
+        let mut bounds: Option<(f32, f32, f32, f32)> = None;
+        let mut extend = |x: f32, y: f32| match &mut bounds {
+            None => bounds = Some((x, y, x, y)),
+            Some((x0, y0, x1, y1)) => {
+                *x0 = x0.min(x);
+                *y0 = y0.min(y);
+                *x1 = x1.max(x);
+                *y1 = y1.max(y);
+            }
+        };
+        for cmd in cmds {
+            match *cmd {
+                PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => extend(x, y),
+                PathCommand::QuadTo {
+                    ctrl_x,
+                    ctrl_y,
+                    x,
+                    y,
+                } => {
+                    extend(ctrl_x, ctrl_y);
+                    extend(x, y);
+                }
+                PathCommand::CubicTo {
+                    ctrl_a_x,
+                    ctrl_a_y,
+                    ctrl_b_x,
+                    ctrl_b_y,
+                    x,
+                    y,
+                } => {
+                    extend(ctrl_a_x, ctrl_a_y);
+                    extend(ctrl_b_x, ctrl_b_y);
+                    extend(x, y);
+                }
+                PathCommand::ArcTo { x, y, .. } => extend(x, y),
+                PathCommand::Close => {}
+            }
         }
-        Some(DeviceRect::new(x0, y0, x1 - x0, y1 - y0))
+        bounds.map(|(x0, y0, x1, y1)| DeviceRect::new(x0, y0, x1 - x0, y1 - y0))
     }
 }
 
@@ -248,36 +345,42 @@ mod tests {
     }
 
     #[test]
-    fn mesh_bounds_covers_every_vertex() {
+    fn path_bounds_covers_every_point_including_controls() {
         let mut plan = ScenePlan::default();
-        plan.vertices.extend([
-            MeshVertex::solid(3.0, 4.0),
-            MeshVertex::solid(-1.0, 9.0),
-            MeshVertex::solid(5.0, 2.0),
+        plan.path_commands.extend([
+            PathCommand::MoveTo { x: 3.0, y: 4.0 },
+            PathCommand::LineTo { x: -1.0, y: 9.0 },
+            PathCommand::QuadTo {
+                ctrl_x: 20.0,
+                ctrl_y: 0.0,
+                x: 5.0,
+                y: 2.0,
+            },
         ]);
         assert_eq!(
-            plan.mesh_bounds(0, 3),
-            Some(DeviceRect::new(-1.0, 2.0, 6.0, 7.0))
+            plan.path_bounds(0, 3),
+            Some(DeviceRect::new(-1.0, 0.0, 21.0, 9.0))
         );
-        assert_eq!(plan.mesh_bounds(0, 0), None);
+        assert_eq!(plan.path_bounds(0, 0), None);
     }
 
     #[test]
-    fn out_of_range_mesh_slices_are_empty_not_panics() {
+    fn out_of_range_path_slices_are_empty_not_panics() {
         let plan = ScenePlan::default();
-        assert!(plan.mesh_vertices(10, 3).is_empty());
-        assert_eq!(plan.mesh_bounds(u32::MAX, u32::MAX), None);
+        assert!(plan.path_command_range(10, 3).is_empty());
+        assert_eq!(plan.path_bounds(u32::MAX, u32::MAX), None);
     }
 
     #[test]
     fn clear_keeps_capacity() {
         let mut plan = ScenePlan::default();
-        plan.vertices.extend([MeshVertex::solid(1.0, 2.0); 8]);
+        plan.path_commands
+            .extend([PathCommand::MoveTo { x: 1.0, y: 2.0 }; 8]);
         plan.ops.push(SceneOp::PopClip);
-        let cap = plan.vertices.capacity();
+        let cap = plan.path_commands.capacity();
         plan.clear();
-        assert!(plan.ops.is_empty() && plan.vertices.is_empty());
-        assert_eq!(plan.vertices.capacity(), cap);
+        assert!(plan.ops.is_empty() && plan.path_commands.is_empty());
+        assert_eq!(plan.path_commands.capacity(), cap);
     }
 
     #[test]

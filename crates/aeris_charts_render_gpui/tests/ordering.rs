@@ -49,7 +49,7 @@ fn kinds(plan: &ScenePlan) -> Vec<&'static str> {
             SceneOp::PushClip(_) => "push",
             SceneOp::PopClip => "pop",
             SceneOp::Quad { .. } => "quad",
-            SceneOp::Mesh { .. } => "mesh",
+            SceneOp::Path { .. } => "mesh",
             SceneOp::Text(_) => "text",
             SceneOp::Image { .. } => "image",
         })
@@ -183,19 +183,10 @@ fn the_op_stream_shape_matches_the_canvas2d_call_stream() {
             height: 200.0,
         },
     );
-    let mut expected = rec.ops;
-    // AreaFill paints its solid core and coverage fringe as adjacent paths. Keeping the fringe
-    // separate preserves GPUI's bounds-relative gradient while retaining one logical frame prim.
-    let area_index = expected
-        .iter()
-        .position(|kind| *kind == "mesh")
-        .expect("area mesh");
-    expected.insert(area_index + 1, "mesh");
-    assert_eq!(
-        kinds(&plan),
-        expected,
-        "GPUI keeps the area fringe beside its core"
-    );
+    // Both backends now emit exactly one fill call per AreaFill: Canvas2D's one `fill()` and
+    // GPUI's one closed-contour `SceneOp::Path`, so the op-kind streams match 1:1 without the
+    // old coverage-fringe insertion this test used to need.
+    assert_eq!(kinds(&plan), rec.ops);
 }
 
 #[test]
@@ -348,11 +339,11 @@ fn an_empty_layer_does_not_disturb_the_order_of_the_others() {
 fn op_bounds(plan: &ScenePlan, op: &SceneOp) -> Option<DeviceRect> {
     match op {
         SceneOp::Quad { rect, .. } => Some(*rect),
-        SceneOp::Mesh {
-            first_vertex,
-            vertex_count,
+        SceneOp::Path {
+            first_command,
+            command_count,
             ..
-        } => plan.mesh_bounds(*first_vertex, *vertex_count),
+        } => plan.path_bounds(*first_command, *command_count),
         _ => None,
     }
 }

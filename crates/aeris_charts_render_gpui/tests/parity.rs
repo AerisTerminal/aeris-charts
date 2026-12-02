@@ -31,8 +31,8 @@ use aeris_charts_render::canvas2d::{Canvas2d, Viewport, execute as canvas_execut
 use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{Gradient, IRect, LineStyle, LineType, Prim, TextAlign};
 use aeris_charts_render_gpui::{
-    ExecutorOptions, GpuiChartRenderer, GpuiFrameMetrics, Paint, PreparedAerisFrame, SceneOp,
-    ScenePlan, fixtures,
+    ExecutorOptions, GpuiChartRenderer, GpuiFrameMetrics, Paint, PathCommand, PathStyleSpec,
+    PreparedAerisFrame, SceneOp, ScenePlan, fixtures,
 };
 
 /// A Canvas2D target that records only what the crisp-rect subset does: the current fill style and
@@ -137,6 +137,17 @@ fn canvas_rects(prims: &[Prim], points: &[[f32; 2]]) -> RectRecorder {
     r
 }
 
+/// The GPUI plan's path fills/strokes, in emission order.
+fn gpui_paths(plan: &ScenePlan) -> Vec<Paint> {
+    plan.ops
+        .iter()
+        .filter_map(|op| match op {
+            SceneOp::Path { fill, .. } => Some(*fill),
+            _ => None,
+        })
+        .collect()
+}
+
 fn gpui_plan(prims: &[Prim], points: &[[f32; 2]]) -> (ScenePlan, GpuiFrameMetrics) {
     let mut plan = ScenePlan::default();
     let mut metrics = GpuiFrameMetrics::default();
@@ -171,9 +182,10 @@ fn translucent_polar_mesh_is_one_fill_on_canvas_and_one_gpui_mesh() {
     let (plan, metrics) = gpui_plan(&prims, &points);
     assert_eq!(canvas.path_fills, 1);
     assert_eq!(metrics.dropped_prims, 0);
+    // Two triangles, one closed contour each (MoveTo + 2 LineTo + Close = 4 commands).
     assert!(matches!(
         plan.ops.as_slice(),
-        [SceneOp::Mesh { vertex_count: 30, fill: Paint::Solid(actual), .. }] if *actual == color
+        [SceneOp::Path { command_count: 8, fill: Paint::Solid(actual), .. }] if *actual == color
     ));
 }
 
@@ -203,16 +215,8 @@ fn color_mesh_runs_are_the_same_ordered_fills_on_canvas_and_gpui() {
     let (plan, metrics) = gpui_plan(&prims, &points);
     assert_eq!(canvas.path_fills, 3);
     assert_eq!(metrics.dropped_prims, 0);
-    let fills: Vec<Paint> = plan
-        .ops
-        .iter()
-        .filter_map(|op| match op {
-            SceneOp::Mesh { fill, .. } => Some(*fill),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        fills,
+        gpui_paths(&plan),
         [Paint::Solid(red), Paint::Solid(blue), Paint::Solid(red)]
     );
 }
@@ -228,7 +232,7 @@ fn polar_window_fixture_retains_all_ordered_fills_at_fractional_dpr() {
         assert_eq!(
             gpui.ops
                 .iter()
-                .filter(|op| matches!(op, SceneOp::Mesh { .. }))
+                .filter(|op| matches!(op, SceneOp::Path { .. }))
                 .count(),
             canvas.path_fills,
             "DPR {dpr}",
@@ -300,7 +304,7 @@ fn polar_families_keep_the_same_ordered_fills_in_canvas_and_gpui() {
         assert_eq!(
             gpui.ops
                 .iter()
-                .filter(|op| matches!(op, SceneOp::Mesh { .. }))
+                .filter(|op| matches!(op, SceneOp::Path { .. }))
                 .count(),
             canvas.path_fills + canvas.path_strokes,
             "{family}",
@@ -384,22 +388,30 @@ fn animated_radar_frame_keeps_the_same_mesh_in_canvas_and_gpui() {
     let (gpui, metrics) = gpui_plan(&pane.main, &pane.points);
     assert_eq!(canvas.path_fills, 1);
     assert_eq!(metrics.dropped_prims, 0);
-    let (first_vertex, vertex_count) = gpui
+    let (first_command, command_count) = gpui
         .ops
         .iter()
         .find_map(|op| match op {
-            SceneOp::Mesh {
-                first_vertex,
-                vertex_count,
+            SceneOp::Path {
+                first_command,
+                command_count,
                 ..
-            } => Some((*first_vertex, *vertex_count)),
+            } => Some((*first_command, *command_count)),
             _ => None,
         })
         .expect("GPUI radar mesh");
-    let encoded = gpui.mesh_vertices(first_vertex, vertex_count);
+    let commands = gpui.path_command_range(first_command, command_count);
+    let encoded: Vec<[f32; 2]> = commands
+        .iter()
+        .filter_map(|cmd| match *cmd {
+            aeris_charts_render_gpui::PathCommand::MoveTo { x, y }
+            | aeris_charts_render_gpui::PathCommand::LineTo { x, y } => Some([x, y]),
+            _ => None,
+        })
+        .collect();
     assert!(encoded.len() >= mesh.len());
     for (actual, expected) in encoded.iter().zip(mesh.iter()) {
-        assert_eq!((actual.x, actual.y), (expected[0], expected[1]));
+        assert_eq!((actual[0], actual[1]), (expected[0], expected[1]));
     }
     let area: f32 = mesh
         .as_chunks::<3>()
@@ -968,18 +980,70 @@ fn tessellated_prims_take_the_path_route_on_both_backends() {
             canvas.rects.is_empty() && metrics.quads == 0,
             "{name}: neither backend should emit an axis-aligned quad"
         );
-        // Every mesh must be a whole number of triangles, or GPUI's `push_triangle` loop would
-        // silently drop vertices.
+        // A fill path's command run must always end in a `Close`, or GPUI's builder would leave
+        // an unclosed subpath implicitly closed in a way `aeris_charts_render_gpui` never intends.
         for op in &plan.ops {
-            if let SceneOp::Mesh { vertex_count, .. } = op {
-                assert_eq!(vertex_count % 3, 0, "{name}: partial triangle in the mesh");
+            if let SceneOp::Path {
+                style: PathStyleSpec::Fill,
+                first_command,
+                command_count,
+                ..
+            } = op
+            {
+                let commands = plan.path_command_range(*first_command, *command_count);
+                assert!(
+                    matches!(commands.last(), Some(PathCommand::Close)),
+                    "{name}: a fill contour must close"
+                );
             }
         }
     }
 }
 
+/// Every `MoveTo`/`LineTo` endpoint GPUI's path ops for this prim visit, across every op the
+/// prim lowered to (a bordered `RoundRect` lowers to two).
+fn gpui_contour_points(plan: &ScenePlan) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    for op in &plan.ops {
+        if let SceneOp::Path {
+            first_command,
+            command_count,
+            ..
+        } = op
+        {
+            for cmd in plan.path_command_range(*first_command, *command_count) {
+                match *cmd {
+                    aeris_charts_render_gpui::PathCommand::MoveTo { x, y }
+                    | aeris_charts_render_gpui::PathCommand::LineTo { x, y } => out.push([x, y]),
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
 #[test]
-fn gpui_meshes_contain_the_webgpu_contract_vertices_for_each_shape() {
+fn gpui_contour_points_are_a_subset_of_webgpus_tessellated_vertices() {
+    // WebGPU tessellates each fill into explicit triangles (a centroid fan for a simple
+    // polygon, per-segment quads with a boundary-projected point at every original point for a
+    // band/area fill), while GPUI now hands a single closed contour to `gpui::PathBuilder` and
+    // lets its own even-odd rasterizer fill it. The two no longer enumerate the same vertex set
+    // (WebGPU's fan adds a centroid GPUI never visits; WebGPU's per-point base projection adds
+    // points GPUI's boundary-only contour never visits), so the meaningful invariant left is
+    // containment: every point GPUI's contour actually bends at is a point WebGPU also drew a
+    // vertex at — GPUI never traces new geometry WebGPU's reference tessellation does not know
+    // about.
+    //
+    // `Polyline` and `Circle` are deliberately not cases here. A polyline's GPUI contour is the
+    // bare centerline handed to `PathBuilder::stroke`, which rasterizes the AA stroke boundary
+    // itself, so it shares no vertex positions with WebGPU's offset-and-AA stroke mesh; that
+    // path is covered by `polyline_lowers_to_a_single_stroke_path` and
+    // `curved_brush_fixture_lowers_sparse_dense_and_scaled_widths_without_drops` instead. A
+    // circle's GPUI contour is two true `ArcTo` commands, not a sampled polygon, so it has no
+    // per-segment boundary points to compare against WebGPU's sampled fan at all; that path is
+    // covered by `disc_mesh_traces_a_two_arc_circle_at_the_exact_radius` and the pixel-parity
+    // harness instead.
     let points = [
         [2.0, 8.0],
         [18.0, 4.0],
@@ -990,17 +1054,6 @@ fn gpui_meshes_contain_the_webgpu_contract_vertices_for_each_shape() {
     ];
     let c = Color::rgb(30, 90, 150);
     let cases = [
-        (
-            "Polyline",
-            Prim::Polyline {
-                first_point: 0,
-                point_count: 3,
-                width: 2.0,
-                style: LineStyle::Solid,
-                line_type: LineType::WithSteps,
-                color: c,
-            },
-        ),
         (
             "AreaFill",
             Prim::AreaFill {
@@ -1048,17 +1101,6 @@ fn gpui_meshes_contain_the_webgpu_contract_vertices_for_each_shape() {
             },
         ),
         (
-            "Circle",
-            Prim::Circle {
-                cx: 20.0,
-                cy: 20.0,
-                radius: 8.0,
-                fill: c,
-                stroke_width: 2.0,
-                stroke: Color::rgb(80, 20, 20),
-            },
-        ),
-        (
             "Triangle",
             Prim::Triangle {
                 a: [3.0, 4.0],
@@ -1073,37 +1115,19 @@ fn gpui_meshes_contain_the_webgpu_contract_vertices_for_each_shape() {
         let mut gpu = Vec::new();
         aeris_charts_render_wgpu::geom_prim_to_tris(&prim, &points, &mut gpu);
         assert!(!gpu.is_empty(), "{name}: WebGPU emitted no vertices");
-        if name == "Circle" {
-            // GPUI's explicit one-pixel coverage fringe straddles the WebGPU/MSAA nominal
-            // radius, so those AA vertices intentionally differ by half a pixel.
-            let has_x = |x: f32| {
-                plan.vertices
-                    .iter()
-                    .any(|v| (v.x - x).abs() <= 1e-3 && (v.y - 20.0).abs() <= 1e-3)
-            };
-            assert!(gpu.iter().any(|v| (v.pos[0] - 28.0).abs() <= 1e-3));
+        let contour_points = gpui_contour_points(&plan);
+        assert!(
+            !contour_points.is_empty(),
+            "{name}: GPUI emitted no contour points"
+        );
+        for point in &contour_points {
+            let found = gpu.iter().any(|v| {
+                (v.pos[0] - point[0]).abs() <= 1e-3 && (v.pos[1] - point[1]).abs() <= 1e-3
+            });
             assert!(
-                has_x(27.5) && has_x(28.5),
-                "GPUI coverage must straddle the 8 px nominal radius"
+                found,
+                "{name}: GPUI contour point {point:?} has no WebGPU counterpart"
             );
-            continue;
-        }
-        let mut available: Vec<_> = plan
-            .vertices
-            .iter()
-            .map(|vertex| [vertex.x, vertex.y])
-            .collect();
-        for expected in &gpu {
-            let Some(index) = available.iter().position(|actual| {
-                (actual[0] - expected.pos[0]).abs() <= 1e-3
-                    && (actual[1] - expected.pos[1]).abs() <= 1e-3
-            }) else {
-                panic!(
-                    "{name}: WebGPU vertex {:?} has no GPUI counterpart",
-                    expected.pos
-                );
-            };
-            available.swap_remove(index);
         }
     }
 }
@@ -1126,21 +1150,25 @@ fn curved_brush_fixture_lowers_sparse_dense_and_scaled_widths_without_drops() {
             })
             .count();
         let (plan, metrics) = gpui_plan(&fixture.prims, &fixture.points);
-        let meshes: Vec<_> = plan
+        let strokes: Vec<_> = plan
             .ops
             .iter()
             .filter_map(|op| match op {
-                SceneOp::Mesh { vertex_count, .. } => Some(*vertex_count),
+                SceneOp::Path {
+                    style: PathStyleSpec::Stroke { .. },
+                    command_count,
+                    ..
+                } => Some(*command_count),
                 _ => None,
             })
             .collect();
 
         assert_eq!(stroke_count, 4, "DPR {dpr}: fixture lost curved strokes");
         assert_eq!(metrics.dropped_prims, 0, "DPR {dpr}: a stroke was dropped");
-        assert_eq!(meshes.len(), stroke_count, "DPR {dpr}: wrong mesh count");
+        assert_eq!(strokes.len(), stroke_count, "DPR {dpr}: wrong stroke count");
         assert!(
-            meshes.iter().all(|count| *count >= 3 && *count % 3 == 0),
-            "DPR {dpr}: every curved brush must produce complete triangles"
+            strokes.iter().all(|count| *count >= 2),
+            "DPR {dpr}: every curved brush must produce an open contour with at least one segment"
         );
     }
 }
@@ -1161,17 +1189,18 @@ fn area_fill_gradient_extent_matches_the_canvas2d_ramp() {
         },
     }];
     let (plan, _) = gpui_plan(&prims, &points);
-    let SceneOp::Mesh {
-        first_vertex,
-        vertex_count,
+    let SceneOp::Path {
+        first_command,
+        command_count,
         fill,
+        ..
     } = plan.ops[0]
     else {
-        panic!("expected one mesh, got {:?}", plan.ops);
+        panic!("expected one path, got {:?}", plan.ops);
     };
     let bounds = plan
-        .mesh_bounds(first_vertex, vertex_count)
-        .expect("the mesh has vertices");
+        .path_bounds(first_command, command_count)
+        .expect("the path has commands");
     assert_eq!(
         (bounds.y, bounds.y + bounds.h),
         (4.0, 40.0),
@@ -1287,7 +1316,7 @@ fn bar_gradient_extents_and_order_match_canvas_and_gpui() {
     );
     assert!(matches!(
         plan.ops.get(1),
-        Some(SceneOp::Mesh {
+        Some(SceneOp::Path {
             fill: Paint::VGradient { .. },
             ..
         })
@@ -1311,7 +1340,7 @@ fn native_golden_scene_reaches_canvas_and_gpui_with_no_dropped_primitives() {
             .any(|op| matches!(op, SceneOp::Image { .. }))
     );
     assert!(plan.ops.iter().any(|op| matches!(op, SceneOp::Text(_))));
-    assert!(plan.ops.iter().any(|op| matches!(op, SceneOp::Mesh { .. })));
+    assert!(plan.ops.iter().any(|op| matches!(op, SceneOp::Path { .. })));
 }
 
 #[test]
@@ -3093,16 +3122,16 @@ fn planning_is_deterministic_for_an_unchanged_frame() {
     let mut a = GpuiChartRenderer::new();
     let ma = a.plan_frame(&prepared, 2.0).unwrap();
     let ops_a = a.plan().ops.clone();
-    let verts_a = a.plan().vertices.clone();
+    let commands_a = a.plan().path_commands.clone();
 
     let mut b = GpuiChartRenderer::new();
     let mb = b.plan_frame(&prepared, 2.0).unwrap();
 
     assert_eq!(ops_a, b.plan().ops, "the op stream must be reproducible");
     assert_eq!(
-        verts_a,
-        b.plan().vertices,
-        "the vertex pool must be reproducible"
+        commands_a,
+        b.plan().path_commands,
+        "the path-command pool must be reproducible"
     );
     assert_eq!(
         (ma.prims, ma.quads, ma.paths),
