@@ -8,7 +8,8 @@
 //! pane's `DrawList` in deterministic study/object order.
 
 use crate::external_studies::{
-    ExternalStudyFill, ExternalStudyLabelPlacement, ExternalStudyLabelShape, ExternalStudyLevel,
+    EXTERNAL_STUDY_EDGE_PX_SCALE, ExternalStudyFill, ExternalStudyHorizontalAnchor,
+    ExternalStudyLabelPlacement, ExternalStudyLabelShape, ExternalStudyLevel,
     ExternalStudyLineStyle, ExternalStudySceneBox, ExternalStudySceneLabel, ExternalStudySceneLine,
     ExternalStudySceneLineFill, ExternalStudySceneObject, ExternalStudyScenePolyline,
     ExternalStudySceneTable, ExternalStudyTablePosition, ExternalStudyTextAlign,
@@ -170,12 +171,15 @@ impl ChartEngine {
                         );
                     }
                     ExternalStudySceneObject::Polyline(poly) => {
-                        self.emit_study_scene_polyline(binding, poly, hpr, vpr, prims, points);
+                        self.emit_study_scene_polyline(
+                            binding, poly, pane_width, hpr, vpr, prims, points,
+                        );
                     }
                     ExternalStudySceneObject::Label(label) => {
                         self.emit_study_scene_label(
                             binding,
                             label,
+                            pane_width,
                             &font_family,
                             font_size,
                             hpr,
@@ -299,15 +303,37 @@ impl ChartEngine {
         x.is_finite().then_some(x)
     }
 
+    fn study_x_to_logical(
+        &self,
+        raw_x: i64,
+        x_anchor: ExternalStudyHorizontalAnchor,
+        pane_width: f64,
+    ) -> Option<f64> {
+        match x_anchor {
+            ExternalStudyHorizontalAnchor::Time => self.study_time_to_x(raw_x),
+            ExternalStudyHorizontalAnchor::LeftEdgePx => {
+                let x = (raw_x as f64) / EXTERNAL_STUDY_EDGE_PX_SCALE;
+                x.is_finite().then_some(x)
+            }
+            ExternalStudyHorizontalAnchor::RightEdgePx => {
+                let x = pane_width - (raw_x as f64) / EXTERNAL_STUDY_EDGE_PX_SCALE;
+                x.is_finite().then_some(x)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn study_anchor_to_px(
         &self,
         binding: StudyPaneBinding,
-        unix_nanos: i64,
+        raw_x: i64,
+        x_anchor: ExternalStudyHorizontalAnchor,
         price: f64,
+        pane_width: f64,
         hpr: f64,
         vpr: f64,
     ) -> Option<[f32; 2]> {
-        let x = self.study_time_to_x(unix_nanos)?;
+        let x = self.study_x_to_logical(raw_x, x_anchor, pane_width)?;
         let y = self.study_price_to_y(binding, price)?;
         if !x.is_finite() || !y.is_finite() {
             return None;
@@ -579,8 +605,24 @@ impl ChartEngine {
         vpr: f64,
     ) -> Option<([f32; 2], [f32; 2])> {
         let (mut p1, mut p2) = (
-            self.study_anchor_to_px(binding, line.x1_unix_nanos, line.y1, hpr, vpr)?,
-            self.study_anchor_to_px(binding, line.x2_unix_nanos, line.y2, hpr, vpr)?,
+            self.study_anchor_to_px(
+                binding,
+                line.x1_unix_nanos,
+                line.x_anchor,
+                line.y1,
+                pane_width,
+                hpr,
+                vpr,
+            )?,
+            self.study_anchor_to_px(
+                binding,
+                line.x2_unix_nanos,
+                line.x_anchor,
+                line.y2,
+                pane_width,
+                hpr,
+                vpr,
+            )?,
         );
         let dx = p2[0] - p1[0];
         let dy = p2[1] - p1[1];
@@ -611,6 +653,13 @@ impl ChartEngine {
                 } else {
                     p1 = [target_x, target_y];
                 }
+            }
+        } else if dy.abs() <= 1e-4 && (line.extend_left || line.extend_right) {
+            if line.extend_left {
+                p1[0] = 0.0;
+            }
+            if line.extend_right {
+                p2[0] = max_x;
             }
         }
         Some((p1, p2))
@@ -744,8 +793,24 @@ impl ChartEngine {
         prims: &mut Vec<Prim>,
     ) {
         let (Some(p1), Some(p2)) = (
-            self.study_anchor_to_px(binding, rect.left_unix_nanos, rect.top, hpr, vpr),
-            self.study_anchor_to_px(binding, rect.right_unix_nanos, rect.bottom, hpr, vpr),
+            self.study_anchor_to_px(
+                binding,
+                rect.left_unix_nanos,
+                rect.x_anchor,
+                rect.top,
+                pane_width,
+                hpr,
+                vpr,
+            ),
+            self.study_anchor_to_px(
+                binding,
+                rect.right_unix_nanos,
+                rect.x_anchor,
+                rect.bottom,
+                pane_width,
+                hpr,
+                vpr,
+            ),
         ) else {
             return;
         };
@@ -868,10 +933,12 @@ impl ChartEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_study_scene_polyline(
         &self,
         binding: StudyPaneBinding,
         poly: &ExternalStudyScenePolyline,
+        pane_width: f64,
         hpr: f64,
         vpr: f64,
         prims: &mut Vec<Prim>,
@@ -881,8 +948,10 @@ impl ChartEngine {
             return;
         }
         let mut pts = Vec::with_capacity(poly.points.len() + 1);
-        for &(ts, price) in &poly.points {
-            if let Some(pt) = self.study_anchor_to_px(binding, ts, price, hpr, vpr) {
+        for &(raw_x, price) in &poly.points {
+            if let Some(pt) =
+                self.study_anchor_to_px(binding, raw_x, poly.x_anchor, price, pane_width, hpr, vpr)
+            {
                 pts.push(pt);
             }
         }
@@ -926,6 +995,7 @@ impl ChartEngine {
         &self,
         binding: StudyPaneBinding,
         label: &ExternalStudySceneLabel,
+        pane_width: f64,
         font_family: &str,
         font_size: f64,
         hpr: f64,
@@ -933,8 +1003,15 @@ impl ChartEngine {
         prims: &mut Vec<Prim>,
         points: &mut Vec<[f32; 2]>,
     ) {
-        let Some(anchor) = self.study_anchor_to_px(binding, label.x_unix_nanos, label.y, hpr, vpr)
-        else {
+        let Some(anchor) = self.study_anchor_to_px(
+            binding,
+            label.x_unix_nanos,
+            label.x_anchor,
+            label.y,
+            pane_width,
+            hpr,
+            vpr,
+        ) else {
             return;
         };
         let scale = label.size.scale_factor();
@@ -1135,19 +1212,25 @@ impl ChartEngine {
             if label.text.is_empty() {
                 return;
             }
-            let ty = match label.placement {
-                ExternalStudyLabelPlacement::Above => ay - wick_gap - text_size * 0.5,
-                ExternalStudyLabelPlacement::Below => ay + wick_gap + text_size * 0.5,
-                _ => ay,
+            let (tx, ty, align) = match label.placement {
+                ExternalStudyLabelPlacement::Above => {
+                    (ax, ay - wick_gap - text_size * 0.5, TextAlign::Center)
+                }
+                ExternalStudyLabelPlacement::Below => {
+                    (ax, ay + wick_gap + text_size * 0.5, TextAlign::Center)
+                }
+                ExternalStudyLabelPlacement::Left => (ax - wick_gap, ay, TextAlign::Right),
+                ExternalStudyLabelPlacement::Right => (ax + wick_gap, ay, TextAlign::Left),
+                ExternalStudyLabelPlacement::Center => (ax, ay, TextAlign::Center),
             };
             prims.push(Prim::Text {
-                x: ax,
+                x: tx.round(),
                 y: ty.round(),
                 text: label.text.clone(),
                 color: unpack_rgba(label.text_color_rgba),
                 size: text_size,
                 family: font_family.to_owned(),
-                align: TextAlign::Center,
+                align,
                 weight: 600,
                 italic: false,
             });

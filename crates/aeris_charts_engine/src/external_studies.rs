@@ -30,6 +30,10 @@ pub const MAX_EXTERNAL_STUDY_TABLE_CELLS: usize = 256;
 pub const MAX_EXTERNAL_STUDY_LEVELS: usize = 64;
 /// Hard chart-local bound for fill-between-series regions per study.
 pub const MAX_EXTERNAL_STUDY_FILLS: usize = 32;
+/// Fixed-point sub-pixel scale for viewport-edge study scene coordinates
+/// (`1_000` units = `1.0` logical CSS pixel).
+pub const EXTERNAL_STUDY_EDGE_PX_SCALE: f64 = 1_000.0;
+const MAX_EXTERNAL_STUDY_EDGE_MILLIPX: i64 = 100_000_000;
 
 const OPTIONS_VOLUME_OUTPUTS: [(crate::text::Phrase, MarketTone); 2] = [
     (crate::text::legend::CALLS, MarketTone::Up),
@@ -282,8 +286,24 @@ pub enum ExternalStudyTablePosition {
     BottomRight,
 }
 
-/// Study-owned line segment between two `(timestamp_unix_nanos, price)` anchors.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Horizontal coordinate space for study-owned scene objects (lines, boxes, polylines, labels).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExternalStudyHorizontalAnchor {
+    /// Horizontal values are bar timestamps in Unix nanoseconds (default).
+    #[default]
+    Time,
+    /// Horizontal values are logical CSS pixel offsets inward from the pane's left edge
+    /// (`0` = flush on left edge, positive extends right into the plot), scaled by
+    /// [`EXTERNAL_STUDY_EDGE_PX_SCALE`].
+    LeftEdgePx,
+    /// Horizontal values are logical CSS pixel offsets inward from the pane's right edge
+    /// (`0` = flush against the right price axis, positive extends left into the plot), scaled by
+    /// [`EXTERNAL_STUDY_EDGE_PX_SCALE`].
+    RightEdgePx,
+}
+
+/// Study-owned line segment between two `(x, price)` anchors.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ExternalStudySceneLine {
     pub x1_unix_nanos: i64,
     pub y1: f64,
@@ -294,6 +314,7 @@ pub struct ExternalStudySceneLine {
     pub style: ExternalStudyLineStyle,
     pub extend_left: bool,
     pub extend_right: bool,
+    pub x_anchor: ExternalStudyHorizontalAnchor,
 }
 
 /// Study-owned shaded fill connecting two [`ExternalStudySceneLine`] objects in the same study.
@@ -304,7 +325,7 @@ pub struct ExternalStudySceneLineFill {
     pub color_rgba: u32,
 }
 
-/// Study-owned shaded rectangle between two `(timestamp_unix_nanos, price)` corners.
+/// Study-owned shaded rectangle between two `(x, price)` corners.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalStudySceneBox {
     pub left_unix_nanos: i64,
@@ -322,9 +343,10 @@ pub struct ExternalStudySceneBox {
     pub text_halign: ExternalStudyTextAlign,
     pub text_valign: ExternalStudyTextVAlign,
     pub text_size: ExternalStudyTextSize,
+    pub x_anchor: ExternalStudyHorizontalAnchor,
 }
 
-/// Study-owned polyline connecting `(timestamp_unix_nanos, price)` vertices.
+/// Study-owned polyline connecting `(x, price)` vertices.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalStudyScenePolyline {
     pub points: Vec<(i64, f64)>,
@@ -333,6 +355,7 @@ pub struct ExternalStudyScenePolyline {
     pub fill_color_rgba: Option<u32>,
     pub width: u8,
     pub style: ExternalStudyLineStyle,
+    pub x_anchor: ExternalStudyHorizontalAnchor,
 }
 
 /// Label anchor placement relative to `(x_unix_nanos, y)`.
@@ -346,7 +369,7 @@ pub enum ExternalStudyLabelPlacement {
     Left,
 }
 
-/// Study-owned text annotation or vector marker anchored at `(timestamp_unix_nanos, price)`.
+/// Study-owned text annotation or vector marker anchored at `(x, price)`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExternalStudySceneLabel {
     pub x_unix_nanos: i64,
@@ -357,6 +380,7 @@ pub struct ExternalStudySceneLabel {
     pub placement: ExternalStudyLabelPlacement,
     pub shape: ExternalStudyLabelShape,
     pub size: ExternalStudyTextSize,
+    pub x_anchor: ExternalStudyHorizontalAnchor,
 }
 
 /// One cell inside an [`ExternalStudySceneTable`].
@@ -2725,15 +2749,29 @@ fn apply_output_presentation_refinements(
 
 fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), ExternalStudyError> {
     let finite_price = |value: f64| value.is_finite() && value.abs() <= MAX_SAFE_VALUE;
+    let valid_x = |raw_x: i64, anchor: ExternalStudyHorizontalAnchor| match anchor {
+        ExternalStudyHorizontalAnchor::Time => true,
+        ExternalStudyHorizontalAnchor::LeftEdgePx | ExternalStudyHorizontalAnchor::RightEdgePx => {
+            raw_x.saturating_abs() <= MAX_EXTERNAL_STUDY_EDGE_MILLIPX
+        }
+    };
     match object {
         ExternalStudySceneObject::Line(line) => {
-            if !finite_price(line.y1) || !finite_price(line.y2) {
+            if !finite_price(line.y1)
+                || !finite_price(line.y2)
+                || !valid_x(line.x1_unix_nanos, line.x_anchor)
+                || !valid_x(line.x2_unix_nanos, line.x_anchor)
+            {
                 return Err(ExternalStudyError::InvalidValue);
             }
         }
         ExternalStudySceneObject::LineFill(_) => {}
         ExternalStudySceneObject::Box(rect) => {
-            if !finite_price(rect.top) || !finite_price(rect.bottom) {
+            if !finite_price(rect.top)
+                || !finite_price(rect.bottom)
+                || !valid_x(rect.left_unix_nanos, rect.x_anchor)
+                || !valid_x(rect.right_unix_nanos, rect.x_anchor)
+            {
                 return Err(ExternalStudyError::InvalidValue);
             }
             if rect
@@ -2748,12 +2786,16 @@ fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), Extern
             if poly.points.len() > MAX_EXTERNAL_STUDY_POLYLINE_POINTS {
                 return Err(ExternalStudyError::CapacityExceeded);
             }
-            if poly.points.iter().any(|&(_, y)| !finite_price(y)) {
+            if poly
+                .points
+                .iter()
+                .any(|&(x, y)| !finite_price(y) || !valid_x(x, poly.x_anchor))
+            {
                 return Err(ExternalStudyError::InvalidValue);
             }
         }
         ExternalStudySceneObject::Label(label) => {
-            if !finite_price(label.y) {
+            if !finite_price(label.y) || !valid_x(label.x_unix_nanos, label.x_anchor) {
                 return Err(ExternalStudyError::InvalidValue);
             }
             if label.text.len() > MAX_EXTERNAL_STUDY_TITLE_BYTES {
@@ -3766,6 +3808,7 @@ mod tests {
             style: ExternalStudyLineStyle::Solid,
             extend_left: false,
             extend_right: true,
+            x_anchor: ExternalStudyHorizontalAnchor::Time,
         });
         assert_eq!(
             chart.apply_external_study_scene_deltas(
@@ -3996,6 +4039,7 @@ mod tests {
                             style: ExternalStudyLineStyle::Solid,
                             extend_left: false,
                             extend_right: false,
+                            x_anchor: ExternalStudyHorizontalAnchor::Time,
                         }),
                     },
                     ExternalStudySceneDelta::Create {
@@ -4010,6 +4054,7 @@ mod tests {
                             style: ExternalStudyLineStyle::Dashed,
                             extend_left: false,
                             extend_right: false,
+                            x_anchor: ExternalStudyHorizontalAnchor::Time,
                         }),
                     },
                     ExternalStudySceneDelta::Create {
@@ -4038,6 +4083,7 @@ mod tests {
                             text_halign: ExternalStudyTextAlign::Right,
                             text_valign: ExternalStudyTextVAlign::Middle,
                             text_size: ExternalStudyTextSize::Small,
+                            x_anchor: ExternalStudyHorizontalAnchor::Time,
                         }),
                     },
                     ExternalStudySceneDelta::Create {
@@ -4051,6 +4097,7 @@ mod tests {
                             placement: ExternalStudyLabelPlacement::Below,
                             shape: ExternalStudyLabelShape::CalloutUp,
                             size: ExternalStudyTextSize::Normal,
+                            x_anchor: ExternalStudyHorizontalAnchor::Time,
                         }),
                     },
                     ExternalStudySceneDelta::Create {
@@ -4205,5 +4252,244 @@ mod tests {
             chart.series_entry(candle_series).unwrap().kind,
             SeriesKind::Candlestick
         );
+    }
+
+    #[test]
+    fn viewport_edge_anchored_study_scene_objects_clamp_to_left_and_right_edges() {
+        use aeris_charts_render::draw_list::Prim;
+
+        let px = |v: f64| (v * EXTERNAL_STUDY_EDGE_PX_SCALE).round() as i64;
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let bars = [1.0, 2.0, 3.0, 4.0];
+        let prices = [100.0, 110.0, 120.0, 130.0];
+        chart
+            .set_series_data(0, &bars, &prices, &prices, &prices, &prices)
+            .unwrap();
+        chart.fit_content();
+        chart.set_price_scale_visible_range_for(0, crate::PriceScaleTarget::Right, 95.0, 135.0);
+
+        // Out-of-bounds edge coordinate must be rejected cleanly.
+        assert_eq!(
+            chart.apply_external_study_scene_deltas(
+                99,
+                &[ExternalStudySceneDelta::Create {
+                    object_id: 1,
+                    object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                        left_unix_nanos: 0,
+                        top: 120.0,
+                        right_unix_nanos: MAX_EXTERNAL_STUDY_EDGE_MILLIPX + 1,
+                        bottom: 110.0,
+                        x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                        ..ExternalStudySceneBox::default()
+                    }),
+                }],
+            ),
+            Err(ExternalStudyError::InvalidValue)
+        );
+
+        assert_eq!(
+            chart.apply_external_study_scene_deltas(
+                99,
+                &[
+                    // Right-edge clamped box: flush on right price axis, 60px wide.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 1,
+                        object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                            left_unix_nanos: px(0.0),
+                            top: 120.0,
+                            right_unix_nanos: px(60.0),
+                            bottom: 110.0,
+                            fill_color_rgba: Some(0x00E5_FFFF),
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneBox::default()
+                        }),
+                    },
+                    // Left-edge clamped box: flush on left edge, 45px wide.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 2,
+                        object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                            left_unix_nanos: px(0.0),
+                            top: 125.0,
+                            right_unix_nanos: px(45.0),
+                            bottom: 115.0,
+                            fill_color_rgba: Some(0xA855_F7FF),
+                            x_anchor: ExternalStudyHorizontalAnchor::LeftEdgePx,
+                            ..ExternalStudySceneBox::default()
+                        }),
+                    },
+                    // Right-edge polyline outline (like a stepped volume profile contour).
+                    ExternalStudySceneDelta::Create {
+                        object_id: 3,
+                        object: ExternalStudySceneObject::Polyline(ExternalStudyScenePolyline {
+                            points: vec![(px(120.0), 105.0), (px(120.0), 115.0), (px(40.0), 115.0)],
+                            closed: false,
+                            line_color_rgba: 0xFFFF_FFFF,
+                            fill_color_rgba: None,
+                            width: 2,
+                            style: ExternalStudyLineStyle::Solid,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                        }),
+                    },
+                    // Right-edge POC horizontal line extending left across the entire pane.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 4,
+                        object: ExternalStudySceneObject::Line(ExternalStudySceneLine {
+                            x1_unix_nanos: px(0.0),
+                            y1: 112.0,
+                            x2_unix_nanos: px(80.0),
+                            y2: 112.0,
+                            color_rgba: 0xFACC_15FF,
+                            width: 2,
+                            style: ExternalStudyLineStyle::Solid,
+                            extend_left: true,
+                            extend_right: false,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                        }),
+                    },
+                    // Right-edge text-only label aligned left of anchor (so it stays inside pane).
+                    ExternalStudySceneDelta::Create {
+                        object_id: 5,
+                        object: ExternalStudySceneObject::Label(ExternalStudySceneLabel {
+                            x_unix_nanos: px(8.0),
+                            y: 112.0,
+                            text: "POC".to_string(),
+                            text_color_rgba: 0xFACC_15FF,
+                            background_color_rgba: None,
+                            placement: ExternalStudyLabelPlacement::Left,
+                            shape: ExternalStudyLabelShape::TextOnly,
+                            size: ExternalStudyTextSize::Small,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                        }),
+                    },
+                ],
+            ),
+            Ok(true)
+        );
+
+        let pane_w = 800;
+        let frame = chart.build_frame();
+        let main = &frame.panes[0].main;
+        let cyan = Color::rgba(0x00, 0xE5, 0xFF, 0xFF);
+        let purple = Color::rgba(0xA8, 0x55, 0xF7, 0xFF);
+        let yellow = Color::rgba(0xFA, 0xCC, 0x15, 0xFF);
+
+        // Right-edge box: x = 740, w = 60 (flush at 800).
+        let right_box = main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Rect { rect, color } if *color == cyan => Some(*rect),
+                _ => None,
+            })
+            .expect("right-edge box prim");
+        assert_eq!(right_box.x, pane_w - 60);
+        assert_eq!(right_box.w, 60);
+
+        // Left-edge box: x = 0, w = 45 (flush at 0).
+        let left_box = main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Rect { rect, color } if *color == purple => Some(*rect),
+                _ => None,
+            })
+            .expect("left-edge box prim");
+        assert_eq!(left_box.x, 0);
+        assert_eq!(left_box.w, 45);
+
+        // Right-edge polyline vertices sit at 800 - 120 = 680 and 800 - 40 = 760.
+        let poly_prim = main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Polyline {
+                    first_point,
+                    point_count,
+                    color,
+                    ..
+                } if *color == Color::rgba(0xFF, 0xFF, 0xFF, 0xFF) && *point_count == 3 => {
+                    Some(*first_point as usize)
+                }
+                _ => None,
+            })
+            .expect("right-edge polyline prim");
+        assert!((frame.panes[0].points[poly_prim][0] - 680.0).abs() < 0.5);
+        assert!((frame.panes[0].points[poly_prim + 2][0] - 760.0).abs() < 0.5);
+
+        // Extended right-edge POC line runs from 0..=800.
+        let poc_line = main
+            .iter()
+            .find_map(|p| match p {
+                Prim::HLine { x0, x1, color, .. } if *color == yellow => Some((*x0, *x1)),
+                _ => None,
+            })
+            .expect("right-edge extended POC HLine");
+        assert_eq!(poc_line, (0, pane_w));
+
+        // Right-edge label is positioned inward from right edge with Right text align.
+        let label_x = main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Text { x, text, align, .. } if text == "POC" => Some((*x, *align)),
+                _ => None,
+            })
+            .expect("right-edge POC label");
+        assert!(label_x.0 < pane_w as f32 && label_x.0 > (pane_w - 20) as f32);
+        assert_eq!(label_x.1, aeris_charts_render::draw_list::TextAlign::Right);
+
+        // Scrolling horizontally must NOT move edge-anchored objects.
+        chart.scroll_to_position(-5.0);
+        let frame_scrolled = chart.build_frame();
+        let right_box_scrolled = frame_scrolled.panes[0]
+            .main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Rect { rect, color } if *color == cyan => Some(*rect),
+                _ => None,
+            })
+            .expect("right-edge box after scroll");
+        assert_eq!(right_box_scrolled.x, pane_w - 60);
+        assert_eq!(right_box_scrolled.w, 60);
+
+        // Resizing through the financial layout path keeps right-edge box flush against
+        // the right price axis (new pane width) and left-edge box flush at x = 0.
+        let mut frame_resized = crate::ChartFrame::default();
+        chart.prepare_financial_frame_with_measure(
+            crate::host_layout::FinancialFrameRequest {
+                width: 1024.0,
+                height: 500.0,
+                dpr: 1.0,
+                force_layout: true,
+                allow_axis_shrink: true,
+                force_frame: true,
+                force_axis: true,
+                layout_only: false,
+                fit_content: false,
+                frame: &mut frame_resized,
+                axis_frame: None,
+                axis_primitives: None,
+            },
+            |text, _| text.len() as f64 * 6.5,
+            |text, _| text.len() as f64 * 6.5,
+        );
+        let new_pane_w = chart.pane_w.round() as i32;
+        assert!(new_pane_w > 850 && new_pane_w < 1024);
+        let right_box_resized = frame_resized.panes[0]
+            .main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Rect { rect, color } if *color == cyan => Some(*rect),
+                _ => None,
+            })
+            .expect("right-edge box after resize");
+        assert_eq!(right_box_resized.x, new_pane_w - 60);
+        assert_eq!(right_box_resized.w, 60);
+        let left_box_resized = frame_resized.panes[0]
+            .main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Rect { rect, color } if *color == purple => Some(*rect),
+                _ => None,
+            })
+            .expect("left-edge box after resize");
+        assert_eq!(left_box_resized.x, 0);
+        assert_eq!(left_box_resized.w, 45);
     }
 }
