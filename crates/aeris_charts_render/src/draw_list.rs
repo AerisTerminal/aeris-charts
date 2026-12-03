@@ -351,6 +351,10 @@ pub enum Prim {
         opacity: f32,
         sampling: ImageSampling,
     },
+    /// Push a bitmap-space rectangular clip region balanced by [`Prim::PopClip`].
+    PushClip { rect: IRect },
+    /// Restore the clip region saved by the matching [`Prim::PushClip`].
+    PopClip,
 }
 
 /// Geometry admission rule shared by Canvas2D, WebGPU, GPUI, and native CPU execution.

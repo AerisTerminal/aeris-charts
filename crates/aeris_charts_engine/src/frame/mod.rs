@@ -1338,7 +1338,8 @@ fn translate_prims_x(prims: &mut [Prim], dx: i32) {
         match prim {
             Prim::Rect { rect, .. }
             | Prim::GradientRect { rect, .. }
-            | Prim::RectFrame { rect, .. } => rect.x += dx,
+            | Prim::RectFrame { rect, .. }
+            | Prim::PushClip { rect } => rect.x += dx,
             Prim::HLine { x0, x1, .. } => {
                 *x0 += dx;
                 *x1 += dx;
@@ -1359,7 +1360,8 @@ fn translate_prims_x(prims: &mut [Prim], dx: i32) {
             | Prim::AreaFill { .. }
             | Prim::BandFill { .. }
             | Prim::BandGradientFill { .. }
-            | Prim::Background { .. } => {}
+            | Prim::Background { .. }
+            | Prim::PopClip => {}
         }
     }
 }

@@ -195,6 +195,18 @@ pub enum ExternalStudyTextAlign {
     Right,
 }
 
+/// Overflow handling for text rendered inside an [`ExternalStudySceneBox`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExternalStudyTextOverflow {
+    /// Legacy behavior: text renders unconstrained relative to box bounds.
+    #[default]
+    Visible,
+    /// Clip text strictly to the box's pixel bounds.
+    Clip,
+    /// Skip drawing text if measured width (plus horizontal padding) or height exceeds box bounds.
+    Hide,
+}
+
 /// Vertical text alignment inside study-owned boxes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ExternalStudyTextVAlign {
@@ -344,6 +356,9 @@ pub struct ExternalStudySceneBox {
     pub text_valign: ExternalStudyTextVAlign,
     pub text_size: ExternalStudyTextSize,
     pub x_anchor: ExternalStudyHorizontalAnchor,
+    pub text_overflow: ExternalStudyTextOverflow,
+    pub text_padding: Option<f64>,
+    pub text_auto_contrast: bool,
 }
 
 /// Study-owned polyline connecting `(x, price)` vertices.
@@ -2775,6 +2790,12 @@ fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), Extern
                 return Err(ExternalStudyError::InvalidValue);
             }
             if rect
+                .text_padding
+                .is_some_and(|pad| !pad.is_finite() || pad < 0.0)
+            {
+                return Err(ExternalStudyError::InvalidValue);
+            }
+            if rect
                 .text
                 .as_ref()
                 .is_some_and(|text| text.len() > MAX_EXTERNAL_STUDY_TITLE_BYTES)
@@ -4084,6 +4105,7 @@ mod tests {
                             text_valign: ExternalStudyTextVAlign::Middle,
                             text_size: ExternalStudyTextSize::Small,
                             x_anchor: ExternalStudyHorizontalAnchor::Time,
+                            ..ExternalStudySceneBox::default()
                         }),
                     },
                     ExternalStudySceneDelta::Create {
@@ -4491,5 +4513,123 @@ mod tests {
             .expect("left-edge box after resize");
         assert_eq!(left_box_resized.x, 0);
         assert_eq!(left_box_resized.w, 45);
+    }
+
+    #[test]
+    fn box_text_overflow_clip_hide_and_auto_contrast_work() {
+        use aeris_charts_render::draw_list::Prim;
+
+        let mut chart = ChartEngine::new(800.0, 400.0, 1.0);
+        let bars: Vec<f64> = (1..=20).map(|i| (i * 60) as f64).collect();
+        let prices: Vec<f64> = (0..20).map(|i| 100.0 + i as f64).collect();
+        chart
+            .set_series_data(0, &bars, &prices, &prices, &prices, &prices)
+            .unwrap();
+        chart.fit_content();
+        chart.set_price_scale_visible_range_for(0, crate::PriceScaleTarget::Right, 95.0, 125.0);
+        chart.set_text_measure(Some(Box::new(|text: &str, size, _, _, _| {
+            text.chars().count() as f64 * size * 0.6
+        })));
+
+        let px = |v: f64| (v * EXTERNAL_STUDY_EDGE_PX_SCALE).round() as i64;
+        chart
+            .apply_external_study_scene_deltas(
+                77,
+                &[
+                    // 1. Narrow box with OVERFLOW_HIDE: text is wider than box -> hidden.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 1,
+                        object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                            left_unix_nanos: px(0.0),
+                            top: 120.0,
+                            right_unix_nanos: px(24.0),
+                            bottom: 105.0,
+                            fill_color_rgba: Some(0xFACC_15FF),
+                            text: Some("WIDE_TEXT_12345".to_string()),
+                            text_overflow: ExternalStudyTextOverflow::Hide,
+                            text_padding: Some(4.0),
+                            text_auto_contrast: true,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneBox::default()
+                        }),
+                    },
+                    // 2. Wide enough box with OVERFLOW_HIDE + bright yellow fill -> emitted with black ink.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 2,
+                        object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                            left_unix_nanos: px(0.0),
+                            top: 118.0,
+                            right_unix_nanos: px(120.0),
+                            bottom: 104.0,
+                            fill_color_rgba: Some(0xFACC_15FF),
+                            text: Some("FIT".to_string()),
+                            text_color_rgba: Some(0xFFFF_FFFF),
+                            text_overflow: ExternalStudyTextOverflow::Hide,
+                            text_padding: Some(4.0),
+                            text_auto_contrast: true,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneBox::default()
+                        }),
+                    },
+                    // 3. Narrow box with OVERFLOW_CLIP + dark fill -> PushClip, Text (white ink), PopClip.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 3,
+                        object: ExternalStudySceneObject::Box(ExternalStudySceneBox {
+                            left_unix_nanos: px(0.0),
+                            top: 103.0,
+                            right_unix_nanos: px(28.0),
+                            bottom: 96.0,
+                            fill_color_rgba: Some(0x0F17_2AFF),
+                            text: Some("CLIPPED_LABEL".to_string()),
+                            text_color_rgba: Some(0x0000_00FF),
+                            text_overflow: ExternalStudyTextOverflow::Clip,
+                            text_padding: Some(2.0),
+                            text_auto_contrast: true,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneBox::default()
+                        }),
+                    },
+                ],
+            )
+            .unwrap();
+
+        let frame = chart.build_frame();
+        let main = &frame.panes[0].main;
+        assert!(
+            !main
+                .iter()
+                .any(|p| matches!(p, Prim::Text { text, .. } if text == "WIDE_TEXT_12345")),
+            "OVERFLOW_HIDE must suppress text wider than box"
+        );
+        let fit_color = main.iter().find_map(|p| match p {
+            Prim::Text { text, color, .. } if text == "FIT" => Some(*color),
+            _ => None,
+        });
+        assert_eq!(
+            fit_color,
+            Some(Color::rgb(0, 0, 0)),
+            "auto contrast over bright yellow fill must pick black"
+        );
+
+        let clip_idx = main
+            .iter()
+            .position(|p| matches!(p, Prim::PushClip { rect } if rect.w == 28))
+            .expect("OVERFLOW_CLIP must emit PushClip matching box bounds");
+        let text_idx = main
+            .iter()
+            .position(|p| matches!(p, Prim::Text { text, .. } if text == "CLIPPED_LABEL"))
+            .expect("OVERFLOW_CLIP must emit Text inside clip");
+        let pop_idx = main
+            .iter()
+            .position(|p| matches!(p, Prim::PopClip))
+            .expect("OVERFLOW_CLIP must balance PushClip with PopClip");
+        assert!(clip_idx < text_idx && text_idx < pop_idx);
+        if let Prim::Text { color, .. } = &main[text_idx] {
+            assert_eq!(
+                *color,
+                Color::rgb(255, 255, 255),
+                "auto contrast over dark navy fill must pick white"
+            );
+        }
     }
 }

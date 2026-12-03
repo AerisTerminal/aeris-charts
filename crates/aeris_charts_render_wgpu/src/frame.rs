@@ -184,6 +184,7 @@ pub fn prims_to_group(
                     push_run(&mut group.runs, pipeline, first, 1);
                 }
             }
+            Prim::PushClip { .. } | Prim::PopClip => {}
             _ => {
                 let first = group.tris.len() as u32;
                 geom_prim_to_tris(prim, points, &mut group.tris);

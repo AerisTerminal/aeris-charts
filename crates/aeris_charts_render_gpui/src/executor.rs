@@ -49,12 +49,33 @@ pub fn execute_layer(
     plan: &mut ScenePlan,
     metrics: &mut GpuiFrameMetrics,
 ) {
+    let mut clip_stack: Vec<bool> = Vec::new();
     for prim in prims {
         metrics.prims += 1;
         let before = plan.ops.len();
-        lower_prim(prim, points, options, scratch, plan, metrics);
+        match prim {
+            Prim::PushClip { rect } => {
+                let pushed = if let Some(rect) = irect(*rect) {
+                    push_clip(plan, metrics, rect)
+                } else {
+                    false
+                };
+                clip_stack.push(pushed);
+            }
+            Prim::PopClip => {
+                if clip_stack.pop() == Some(true) {
+                    pop_clip(plan, metrics);
+                }
+            }
+            _ => lower_prim(prim, points, options, scratch, plan, metrics),
+        }
         if plan.ops.len() == before {
             metrics.dropped_prims += 1;
+        }
+    }
+    while let Some(pushed) = clip_stack.pop() {
+        if pushed {
+            pop_clip(plan, metrics);
         }
     }
 }
@@ -534,6 +555,7 @@ fn lower_prim(
             metrics.image_runs += 1;
             metrics.ops += 1;
         }
+        Prim::PushClip { .. } | Prim::PopClip => {}
     }
 }
 
@@ -1659,5 +1681,55 @@ mod tests {
             })
             .sum();
         assert_eq!(total, metrics.path_commands, "chunking drops no commands");
+    }
+
+    #[test]
+    fn prim_push_and_pop_clip_lower_balanced_to_scene_plan() {
+        let (plan, _) = run(
+            &[
+                Prim::PushClip {
+                    rect: IRect {
+                        x: 10,
+                        y: 20,
+                        w: 40,
+                        h: 18,
+                    },
+                },
+                Prim::Text {
+                    x: 12.0,
+                    y: 29.0,
+                    text: "clipped".into(),
+                    color: C,
+                    size: 10.0,
+                    family: "sans-serif".into(),
+                    align: TextAlign::Left,
+                    weight: 400,
+                    italic: false,
+                },
+                Prim::PopClip,
+            ],
+            &[],
+        );
+        assert_eq!(plan.ops.len(), 3);
+        assert!(matches!(plan.ops[0], SceneOp::PushClip(_)));
+        assert!(matches!(plan.ops[1], SceneOp::Text(_)));
+        assert!(matches!(plan.ops[2], SceneOp::PopClip));
+
+        // Degenerate zero-width clip drops both PushClip and its matching PopClip.
+        let (degenerate_plan, _) = run(
+            &[
+                Prim::PushClip {
+                    rect: IRect {
+                        x: 10,
+                        y: 20,
+                        w: 0,
+                        h: 18,
+                    },
+                },
+                Prim::PopClip,
+            ],
+            &[],
+        );
+        assert!(degenerate_plan.ops.is_empty());
     }
 }

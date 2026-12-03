@@ -13,7 +13,7 @@ use crate::external_studies::{
     ExternalStudyLineStyle, ExternalStudySceneBox, ExternalStudySceneLabel, ExternalStudySceneLine,
     ExternalStudySceneLineFill, ExternalStudySceneObject, ExternalStudyScenePolyline,
     ExternalStudySceneTable, ExternalStudyTablePosition, ExternalStudyTextAlign,
-    ExternalStudyTextVAlign,
+    ExternalStudyTextOverflow, ExternalStudyTextVAlign,
 };
 use crate::{ChartEngine, PriceScaleTarget, SeriesId};
 use aeris_charts_render::color::Color;
@@ -899,11 +899,34 @@ impl ChartEngine {
         }
         if let Some(text) = rect.text.as_deref()
             && !text.is_empty()
-            && w >= (16.0 * hpr) as i32
         {
-            let tsize = ((font_size * rect.text_size.scale_factor()).max(8.5) * vpr) as f32;
-            let pad_x = (6.0 * hpr) as f32;
+            let logical_tsize = (font_size * rect.text_size.scale_factor()).max(8.5);
+            let tsize = (logical_tsize * vpr) as f32;
+            let default_pad = match rect.text_overflow {
+                ExternalStudyTextOverflow::Visible => 6.0,
+                ExternalStudyTextOverflow::Clip | ExternalStudyTextOverflow::Hide => 4.0,
+            };
+            let pad_logical = rect
+                .text_padding
+                .filter(|p| p.is_finite() && *p >= 0.0)
+                .unwrap_or(default_pad);
+            let pad_x = (pad_logical * hpr) as f32;
             let pad_y = (4.0 * vpr) as f32;
+
+            let should_emit = match rect.text_overflow {
+                ExternalStudyTextOverflow::Visible => w >= (16.0 * hpr) as i32,
+                ExternalStudyTextOverflow::Clip => w > 0 && h > 0,
+                ExternalStudyTextOverflow::Hide => {
+                    let measured_w =
+                        self.measure_text_run(text, logical_tsize, font_family, 600, false) * hpr;
+                    let avail_w = f64::from(w) - 2.0 * f64::from(pad_x);
+                    avail_w >= measured_w && f64::from(h) >= f64::from(tsize)
+                }
+            };
+            if !should_emit {
+                return;
+            }
+
             let (tx, align) = match rect.text_halign {
                 ExternalStudyTextAlign::Left => (x0 as f32 + pad_x, TextAlign::Left),
                 ExternalStudyTextAlign::Center => (x0 as f32 + (w as f32) * 0.5, TextAlign::Center),
@@ -914,11 +937,26 @@ impl ChartEngine {
                 ExternalStudyTextVAlign::Middle => y0 as f32 + (h as f32) * 0.5,
                 ExternalStudyTextVAlign::Bottom => (y0 + h) as f32 - pad_y - tsize * 0.5,
             };
-            let tcol = unpack_rgba(
-                rect.text_color_rgba
-                    .or(rect.border_color_rgba)
-                    .unwrap_or(0xE2E8_F0FF),
-            );
+            let tcol = if rect.text_auto_contrast {
+                let surface = Color::parse_css(&self.options.get().layout.background.color)
+                    .unwrap_or(Color::rgb(0, 0, 0));
+                let fill = rect
+                    .fill_color_rgba
+                    .filter(|&c| (c & 0xFF) != 0)
+                    .map(unpack_rgba)
+                    .unwrap_or(Color::rgba(0, 0, 0, 0));
+                fill.contrast_srgb_over(surface)
+            } else {
+                unpack_rgba(
+                    rect.text_color_rgba
+                        .or(rect.border_color_rgba)
+                        .unwrap_or(0xE2E8_F0FF),
+                )
+            };
+            let clip_text = rect.text_overflow == ExternalStudyTextOverflow::Clip;
+            if clip_text {
+                prims.push(Prim::PushClip { rect: irect });
+            }
             prims.push(Prim::Text {
                 x: tx.round(),
                 y: ty.round(),
@@ -930,6 +968,9 @@ impl ChartEngine {
                 weight: 600,
                 italic: false,
             });
+            if clip_text {
+                prims.push(Prim::PopClip);
+            }
         }
     }
 

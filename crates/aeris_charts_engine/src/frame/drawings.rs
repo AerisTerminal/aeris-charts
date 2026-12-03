@@ -1104,6 +1104,7 @@ impl ChartEngine {
                 let (x0, y0) = (f64::from(rect[0]), f64::from(rect[1]));
                 overlaps(x0, y0, x0 + f64::from(rect[2]), y0 + f64::from(rect[3]))
             }
+            Prim::PushClip { .. } | Prim::PopClip => false,
         }
     }
 

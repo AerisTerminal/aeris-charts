@@ -583,6 +583,18 @@ pub fn execute(
                     target.draw_raster_image(image, *source, rect, opacity, *sampling);
                 }
             }
+            Prim::PushClip { rect } => {
+                target.save();
+                target.clip_rect(
+                    rect.x as f32,
+                    rect.y as f32,
+                    rect.w.max(0) as f32,
+                    rect.h.max(0) as f32,
+                );
+            }
+            Prim::PopClip => {
+                target.restore();
+            }
         }
     }
 }
