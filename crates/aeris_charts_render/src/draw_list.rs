@@ -274,6 +274,20 @@ pub enum Prim {
         stroke_width: f32,
         stroke: Color,
     },
+    /// Filled full circle or circular sector wedge with an optional arc/circumference stroke.
+    /// When `sweep_angle_rad >= TAU - 1e-4`, paints a closed circle + full stroke; otherwise paints
+    /// a closed pie wedge from `start_angle_rad` to `start_angle_rad + sweep_angle_rad` when filled
+    /// and an arc stroke along that span when stroked.
+    CircleSector {
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        start_angle_rad: f32,
+        sweep_angle_rad: f32,
+        fill: Color,
+        stroke_width: f32,
+        stroke: Color,
+    },
     /// Filled triangle in bitmap space (markers/arrows and other small annotations).
     Triangle {
         a: [f32; 2],

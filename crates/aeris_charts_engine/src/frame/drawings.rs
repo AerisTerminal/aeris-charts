@@ -1013,6 +1013,15 @@ impl ChartEngine {
                 fill,
                 stroke_width,
                 stroke,
+            }
+            | Prim::CircleSector {
+                cx,
+                cy,
+                radius,
+                fill,
+                stroke_width,
+                stroke,
+                ..
             } => {
                 let (cx, cy, radius) = (f64::from(*cx), f64::from(*cy), f64::from(*radius));
                 let half = if stroke.a() != 0 {

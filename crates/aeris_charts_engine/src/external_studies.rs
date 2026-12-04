@@ -373,6 +373,50 @@ pub struct ExternalStudyScenePolyline {
     pub x_anchor: ExternalStudyHorizontalAnchor,
 }
 
+/// Study-owned circle or circular sector anchored at `(x_unix_nanos, y)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternalStudySceneCircle {
+    pub x_unix_nanos: i64,
+    pub y: f64,
+    pub radius_px: f64,
+    pub dx_px: f64,
+    pub dy_px: f64,
+    pub start_angle_rad: f64,
+    pub sweep_angle_rad: f64,
+    pub fill_color_rgba: Option<u32>,
+    pub border_color_rgba: Option<u32>,
+    pub border_width: u8,
+    pub text: Option<String>,
+    pub text_color_rgba: Option<u32>,
+    pub text_size: ExternalStudyTextSize,
+    pub x_anchor: ExternalStudyHorizontalAnchor,
+    pub text_overflow: ExternalStudyTextOverflow,
+    pub text_auto_contrast: bool,
+}
+
+impl Default for ExternalStudySceneCircle {
+    fn default() -> Self {
+        Self {
+            x_unix_nanos: 0,
+            y: 0.0,
+            radius_px: 0.0,
+            dx_px: 0.0,
+            dy_px: 0.0,
+            start_angle_rad: 0.0,
+            sweep_angle_rad: core::f64::consts::TAU,
+            fill_color_rgba: None,
+            border_color_rgba: None,
+            border_width: 1,
+            text: None,
+            text_color_rgba: None,
+            text_size: ExternalStudyTextSize::Small,
+            x_anchor: ExternalStudyHorizontalAnchor::default(),
+            text_overflow: ExternalStudyTextOverflow::Visible,
+            text_auto_contrast: false,
+        }
+    }
+}
+
 /// Label anchor placement relative to `(x_unix_nanos, y)`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ExternalStudyLabelPlacement {
@@ -432,6 +476,7 @@ pub enum ExternalStudySceneObject {
     LineFill(ExternalStudySceneLineFill),
     Box(ExternalStudySceneBox),
     Polyline(ExternalStudyScenePolyline),
+    Circle(ExternalStudySceneCircle),
     Label(ExternalStudySceneLabel),
     Table(ExternalStudySceneTable),
 }
@@ -2815,6 +2860,27 @@ fn validate_scene_object(object: &ExternalStudySceneObject) -> Result<(), Extern
                 return Err(ExternalStudyError::InvalidValue);
             }
         }
+        ExternalStudySceneObject::Circle(circle) => {
+            if !finite_price(circle.y)
+                || !valid_x(circle.x_unix_nanos, circle.x_anchor)
+                || !circle.radius_px.is_finite()
+                || circle.radius_px < 0.0
+                || circle.radius_px > 256.0
+                || !circle.dx_px.is_finite()
+                || !circle.dy_px.is_finite()
+                || !circle.start_angle_rad.is_finite()
+                || !circle.sweep_angle_rad.is_finite()
+            {
+                return Err(ExternalStudyError::InvalidValue);
+            }
+            if circle
+                .text
+                .as_ref()
+                .is_some_and(|text| text.len() > MAX_EXTERNAL_STUDY_TITLE_BYTES)
+            {
+                return Err(ExternalStudyError::MetadataTooLong);
+            }
+        }
         ExternalStudySceneObject::Label(label) => {
             if !finite_price(label.y) || !valid_x(label.x_unix_nanos, label.x_anchor) {
                 return Err(ExternalStudyError::InvalidValue);
@@ -4631,5 +4697,207 @@ mod tests {
                 "auto contrast over dark navy fill must pick white"
             );
         }
+    }
+
+    #[test]
+    fn study_circle_emits_sector_overflow_controls_and_auto_contrast() {
+        use aeris_charts_render::draw_list::Prim;
+
+        let mut chart = ChartEngine::new(800.0, 400.0, 1.0);
+        let bars: Vec<f64> = (1..=20).map(|i| (i * 60) as f64).collect();
+        let prices: Vec<f64> = (0..20).map(|i| 100.0 + i as f64).collect();
+        chart
+            .set_series_data(0, &bars, &prices, &prices, &prices, &prices)
+            .unwrap();
+        chart.fit_content();
+        chart.set_price_scale_visible_range_for(0, crate::PriceScaleTarget::Right, 95.0, 125.0);
+        chart.set_text_measure(Some(Box::new(|text: &str, size, _, _, _| {
+            text.chars().count() as f64 * size * 0.6
+        })));
+
+        let px = |x: f64| (x * EXTERNAL_STUDY_EDGE_PX_SCALE).round() as i64;
+        chart
+            .apply_external_study_scene_deltas(
+                78,
+                &[
+                    // 1. Small circle with OVERFLOW_HIDE -> text suppressed.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 1,
+                        object: ExternalStudySceneObject::Circle(ExternalStudySceneCircle {
+                            x_unix_nanos: px(100.0),
+                            y: 105.0,
+                            radius_px: 8.0,
+                            fill_color_rgba: Some(0x22C5_5EFF),
+                            text: Some("WIDE_BUBBLE_LABEL".to_string()),
+                            text_overflow: ExternalStudyTextOverflow::Hide,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneCircle::default()
+                        }),
+                    },
+                    // 2. Large circle with OVERFLOW_HIDE + bright yellow fill -> emitted with black ink.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 2,
+                        object: ExternalStudySceneObject::Circle(ExternalStudySceneCircle {
+                            x_unix_nanos: px(200.0),
+                            y: 105.0,
+                            radius_px: 40.0,
+                            start_angle_rad: 0.0,
+                            sweep_angle_rad: core::f64::consts::PI,
+                            fill_color_rgba: Some(0xFACC_15FF),
+                            text: Some("42".to_string()),
+                            text_overflow: ExternalStudyTextOverflow::Hide,
+                            text_auto_contrast: true,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneCircle::default()
+                        }),
+                    },
+                    // 3. Circle with OVERFLOW_CLIP + dark fill -> PushClip, Text (white ink), PopClip.
+                    ExternalStudySceneDelta::Create {
+                        object_id: 3,
+                        object: ExternalStudySceneObject::Circle(ExternalStudySceneCircle {
+                            x_unix_nanos: px(300.0),
+                            y: 105.0,
+                            radius_px: 14.0,
+                            fill_color_rgba: Some(0x0F17_2AFF),
+                            text: Some("CLIP_ME".to_string()),
+                            text_overflow: ExternalStudyTextOverflow::Clip,
+                            text_auto_contrast: true,
+                            x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                            ..ExternalStudySceneCircle::default()
+                        }),
+                    },
+                ],
+            )
+            .unwrap();
+
+        let frame = chart.build_frame();
+        let main = &frame.panes[0].main;
+        assert_eq!(
+            main.iter()
+                .filter(|p| matches!(p, Prim::CircleSector { .. }))
+                .count(),
+            3
+        );
+        assert!(
+            !main
+                .iter()
+                .any(|p| matches!(p, Prim::Text { text, .. } if text == "WIDE_BUBBLE_LABEL"))
+        );
+        let fit_color = main.iter().find_map(|p| match p {
+            Prim::Text { text, color, .. } if text == "42" => Some(*color),
+            _ => None,
+        });
+        assert_eq!(fit_color, Some(Color::rgb(0, 0, 0)));
+
+        let clip_idx = main
+            .iter()
+            .position(|p| matches!(p, Prim::PushClip { rect } if rect.w == 28 && rect.h == 28))
+            .expect("OVERFLOW_CLIP on circle must emit PushClip matching diameter");
+        let text_idx = main
+            .iter()
+            .position(|p| matches!(p, Prim::Text { text, .. } if text == "CLIP_ME"))
+            .expect("OVERFLOW_CLIP must emit Text inside clip");
+        let pop_idx = main
+            .iter()
+            .position(|p| matches!(p, Prim::PopClip))
+            .expect("OVERFLOW_CLIP must balance PushClip with PopClip");
+        assert!(clip_idx < text_idx && text_idx < pop_idx);
+        if let Prim::Text { color, .. } = &main[text_idx] {
+            assert_eq!(*color, Color::rgb(255, 255, 255));
+        }
+    }
+
+    #[test]
+    fn study_closed_concave_polyline_triangulates_with_ear_clipping() {
+        use aeris_charts_render::draw_list::Prim;
+
+        let mut chart = ChartEngine::new(800.0, 400.0, 1.0);
+        let bars: Vec<f64> = (1..=20).map(|i| (i * 60) as f64).collect();
+        let prices: Vec<f64> = (0..20).map(|i| 100.0 + i as f64).collect();
+        chart
+            .set_series_data(0, &bars, &prices, &prices, &prices, &prices)
+            .unwrap();
+        chart.fit_content();
+        chart.set_price_scale_visible_range_for(0, crate::PriceScaleTarget::Right, 95.0, 125.0);
+
+        let px = |x: f64| (x * EXTERNAL_STUDY_EDGE_PX_SCALE).round() as i64;
+        // L-shaped concave 6-vertex polygon:
+        // (10,110) -> (50,110) -> (50,104) -> (26,104) -> (26,96) -> (10,96)
+        chart
+            .apply_external_study_scene_deltas(
+                79,
+                &[ExternalStudySceneDelta::Create {
+                    object_id: 1,
+                    object: ExternalStudySceneObject::Polyline(ExternalStudyScenePolyline {
+                        points: vec![
+                            (px(10.0), 110.0),
+                            (px(50.0), 110.0),
+                            (px(50.0), 104.0),
+                            (px(26.0), 104.0),
+                            (px(26.0), 96.0),
+                            (px(10.0), 96.0),
+                        ],
+                        closed: true,
+                        line_color_rgba: 0x38BD_F8FF,
+                        fill_color_rgba: Some(0x38BD_F844),
+                        width: 2,
+                        style: ExternalStudyLineStyle::Solid,
+                        x_anchor: ExternalStudyHorizontalAnchor::RightEdgePx,
+                    }),
+                }],
+            )
+            .unwrap();
+
+        let frame = chart.build_frame();
+        let mesh = frame.panes[0]
+            .main
+            .iter()
+            .find_map(|p| match p {
+                Prim::MeshFill {
+                    first_point,
+                    point_count,
+                    ..
+                } => Some((*first_point as usize, *point_count as usize)),
+                _ => None,
+            })
+            .expect("closed filled polyline must emit MeshFill");
+        // 6 vertices -> 4 triangles -> 12 points.
+        assert_eq!(mesh.1, 12);
+        // Verify total signed triangle area equals the true L-shape area (not an overlapping fan).
+        let pts = &frame.panes[0].points[mesh.0..mesh.0 + mesh.1];
+        let mut tri_area_sum = 0.0_f64;
+        for tri in pts.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]];
+            let area = 0.5
+                * (f64::from(b[0] - a[0]) * f64::from(c[1] - a[1])
+                    - f64::from(b[1] - a[1]) * f64::from(c[0] - a[0]))
+                .abs();
+            tri_area_sum += area;
+        }
+        // Compute polygon shoelace area from the emitted closed polyline vertices.
+        let poly_prim = frame.panes[0]
+            .main
+            .iter()
+            .find_map(|p| match p {
+                Prim::Polyline {
+                    first_point,
+                    point_count,
+                    ..
+                } => Some((*first_point as usize, *point_count as usize)),
+                _ => None,
+            })
+            .unwrap();
+        let ring = &frame.panes[0].points[poly_prim.0..poly_prim.0 + poly_prim.1 - 1];
+        let mut poly_area = 0.0_f64;
+        for i in 0..ring.len() {
+            let a = ring[i];
+            let b = ring[(i + 1) % ring.len()];
+            poly_area += f64::from(a[0]) * f64::from(b[1]) - f64::from(b[0]) * f64::from(a[1]);
+        }
+        poly_area = 0.5 * poly_area.abs();
+        assert!(
+            (tri_area_sum - poly_area).abs() < 1.0,
+            "ear-clipping triangle area ({tri_area_sum}) must match concave polygon area ({poly_area})"
+        );
     }
 }

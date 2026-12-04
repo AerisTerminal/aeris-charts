@@ -397,6 +397,58 @@ pub fn execute(
                     target.stroke();
                 }
             }
+            Prim::CircleSector {
+                cx,
+                cy,
+                radius,
+                start_angle_rad,
+                sweep_angle_rad,
+                fill,
+                stroke_width,
+                stroke,
+            } => {
+                if !positive_finite_extent(*radius)
+                    || !start_angle_rad.is_finite()
+                    || !sweep_angle_rad.is_finite()
+                    || *sweep_angle_rad <= 0.0
+                {
+                    continue;
+                }
+                let sweep = sweep_angle_rad.min(std::f32::consts::TAU);
+                let is_full = sweep >= std::f32::consts::TAU - 1e-4;
+                if is_full {
+                    if fill.a() > 0 {
+                        target.set_fill_solid(*fill);
+                        target.begin_path();
+                        target.arc(*cx, *cy, *radius, 0.0, std::f32::consts::TAU);
+                        target.fill();
+                    }
+                    if positive_finite_extent(*stroke_width) && stroke.a() > 0 {
+                        target.set_stroke(*stroke);
+                        target.set_line_width(*stroke_width);
+                        target.begin_path();
+                        target.arc(*cx, *cy, *radius, 0.0, std::f32::consts::TAU);
+                        target.stroke();
+                    }
+                } else {
+                    let end = *start_angle_rad + sweep;
+                    if fill.a() > 0 {
+                        target.set_fill_solid(*fill);
+                        target.begin_path();
+                        target.move_to(*cx, *cy);
+                        target.arc(*cx, *cy, *radius, *start_angle_rad, end);
+                        target.close_path();
+                        target.fill();
+                    }
+                    if positive_finite_extent(*stroke_width) && stroke.a() > 0 {
+                        target.set_stroke(*stroke);
+                        target.set_line_width(*stroke_width);
+                        target.begin_path();
+                        target.arc(*cx, *cy, *radius, *start_angle_rad, end);
+                        target.stroke();
+                    }
+                }
+            }
             Prim::Triangle { a, b, c, color } => {
                 target.set_fill_solid(*color);
                 target.begin_path();
@@ -1296,5 +1348,43 @@ mod tests {
             text_font_spec(11.5, "sans-serif", 600, true),
             "italic 600 11.5px sans-serif"
         );
+    }
+
+    #[test]
+    fn circle_sector_lowers_full_circle_and_wedge_paths() {
+        let full = run(
+            &[Prim::CircleSector {
+                cx: 50.0,
+                cy: 60.0,
+                radius: 12.0,
+                start_angle_rad: 0.0,
+                sweep_angle_rad: core::f32::consts::TAU,
+                fill: C,
+                stroke_width: 2.0,
+                stroke: C,
+            }],
+            &[],
+        );
+        assert!(full.iter().any(|op| op.starts_with("arc 50 60 12 0 6.28")));
+        assert!(full.contains(&"fill".to_string()));
+        assert!(full.contains(&"stroke".to_string()));
+
+        let wedge = run(
+            &[Prim::CircleSector {
+                cx: 50.0,
+                cy: 60.0,
+                radius: 12.0,
+                start_angle_rad: 0.0,
+                sweep_angle_rad: core::f32::consts::PI,
+                fill: C,
+                stroke_width: 1.5,
+                stroke: C,
+            }],
+            &[],
+        );
+        assert!(wedge.contains(&"move 50 60".to_string()));
+        assert!(wedge.contains(&"close".to_string()));
+        assert!(wedge.contains(&"fill".to_string()));
+        assert!(wedge.contains(&"stroke".to_string()));
     }
 }

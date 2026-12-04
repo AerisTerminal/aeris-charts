@@ -416,6 +416,85 @@ pub fn geom_prim_to_tris(prim: &Prim, points: &[[f32; 2]], out: &mut Vec<TriVert
                 stroke_circle([*cx, *cy], *radius, *stroke_width, *stroke, out);
             }
         }
+        Prim::CircleSector {
+            cx,
+            cy,
+            radius,
+            start_angle_rad,
+            sweep_angle_rad,
+            fill: f,
+            stroke_width,
+            stroke,
+        } => {
+            if !positive_finite_extent(*radius)
+                || !start_angle_rad.is_finite()
+                || !sweep_angle_rad.is_finite()
+                || *sweep_angle_rad <= 0.0
+            {
+                return;
+            }
+            let sweep = sweep_angle_rad.min(std::f32::consts::TAU);
+            if sweep >= std::f32::consts::TAU - 1e-4 {
+                if f.a() > 0 {
+                    let mut disc = Vec::new();
+                    build_disc([*cx, *cy], *radius, *f, &mut disc);
+                    out.extend(disc.iter().map(tri));
+                }
+                if positive_finite_extent(*stroke_width) && stroke.a() > 0 {
+                    stroke_circle([*cx, *cy], *radius, *stroke_width, *stroke, out);
+                }
+            } else {
+                let segments = circle_segments(*radius).max(12);
+                if f.a() > 0 {
+                    let col = [
+                        f.r() as f32 / 255.0,
+                        f.g() as f32 / 255.0,
+                        f.b() as f32 / 255.0,
+                        f.a() as f32 / 255.0,
+                    ];
+                    let center = TriVertex {
+                        pos: [*cx, *cy],
+                        color: col,
+                    };
+                    for i in 0..segments {
+                        let a0 = *start_angle_rad + sweep * (i as f32 / segments as f32);
+                        let a1 = *start_angle_rad + sweep * ((i + 1) as f32 / segments as f32);
+                        out.extend([
+                            center,
+                            TriVertex {
+                                pos: [cx + radius * a0.cos(), cy + radius * a0.sin()],
+                                color: col,
+                            },
+                            TriVertex {
+                                pos: [cx + radius * a1.cos(), cy + radius * a1.sin()],
+                                color: col,
+                            },
+                        ]);
+                    }
+                }
+                if positive_finite_extent(*stroke_width) && stroke.a() > 0 {
+                    let outer = *radius + *stroke_width * 0.5;
+                    let inner = (*radius - *stroke_width * 0.5).max(0.0);
+                    let col = [
+                        stroke.r() as f32 / 255.0,
+                        stroke.g() as f32 / 255.0,
+                        stroke.b() as f32 / 255.0,
+                        stroke.a() as f32 / 255.0,
+                    ];
+                    let v = |r: f32, a: f32| TriVertex {
+                        pos: [cx + r * a.cos(), cy + r * a.sin()],
+                        color: col,
+                    };
+                    for i in 0..segments {
+                        let a0 = *start_angle_rad + sweep * (i as f32 / segments as f32);
+                        let a1 = *start_angle_rad + sweep * ((i + 1) as f32 / segments as f32);
+                        let (o0, o1) = (v(outer, a0), v(outer, a1));
+                        let (i0, i1) = (v(inner, a0), v(inner, a1));
+                        out.extend([o0, i0, i1, o0, i1, o1]);
+                    }
+                }
+            }
+        }
         Prim::Triangle { a, b, c, color } => {
             let col = [
                 color.r() as f32 / 255.0,

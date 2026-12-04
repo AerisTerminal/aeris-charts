@@ -168,7 +168,7 @@ pub use external_studies::{
     ExternalStudyLineStyle, ExternalStudyOutputDescriptor, ExternalStudyOutputInfo,
     ExternalStudyOutputPresentation, ExternalStudyPaneTarget, ExternalStudyPlotKind,
     ExternalStudyPointStyle, ExternalStudyScaleTarget, ExternalStudySceneBox,
-    ExternalStudySceneDelta, ExternalStudySceneLabel, ExternalStudySceneLine,
+    ExternalStudySceneCircle, ExternalStudySceneDelta, ExternalStudySceneLabel, ExternalStudySceneLine,
     ExternalStudySceneLineFill, ExternalStudySceneObject, ExternalStudyScenePolyline,
     ExternalStudySceneTable, ExternalStudySceneTableCell, ExternalStudyTablePosition,
     ExternalStudyTextAlign, ExternalStudyTextOverflow, ExternalStudyTextSize,

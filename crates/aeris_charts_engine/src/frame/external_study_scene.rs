@@ -10,9 +10,9 @@
 use crate::external_studies::{
     EXTERNAL_STUDY_EDGE_PX_SCALE, ExternalStudyFill, ExternalStudyHorizontalAnchor,
     ExternalStudyLabelPlacement, ExternalStudyLabelShape, ExternalStudyLevel,
-    ExternalStudyLineStyle, ExternalStudySceneBox, ExternalStudySceneLabel, ExternalStudySceneLine,
-    ExternalStudySceneLineFill, ExternalStudySceneObject, ExternalStudyScenePolyline,
-    ExternalStudySceneTable, ExternalStudyTablePosition, ExternalStudyTextAlign,
+    ExternalStudyLineStyle, ExternalStudySceneBox, ExternalStudySceneCircle,
+    ExternalStudySceneLabel, ExternalStudySceneLine, ExternalStudySceneLineFill,
+    ExternalStudySceneObject, ExternalStudyScenePolyline, ExternalStudySceneTable, ExternalStudyTablePosition, ExternalStudyTextAlign,
     ExternalStudyTextOverflow, ExternalStudyTextVAlign,
 };
 use crate::{ChartEngine, PriceScaleTarget, SeriesId};
@@ -173,6 +173,18 @@ impl ChartEngine {
                     ExternalStudySceneObject::Polyline(poly) => {
                         self.emit_study_scene_polyline(
                             binding, poly, pane_width, hpr, vpr, prims, points,
+                        );
+                    }
+                    ExternalStudySceneObject::Circle(circle) => {
+                        self.emit_study_scene_circle(
+                            binding,
+                            circle,
+                            pane_width,
+                            &font_family,
+                            font_size,
+                            hpr,
+                            vpr,
+                            prims,
                         );
                     }
                     ExternalStudySceneObject::Label(label) => {
@@ -1005,15 +1017,15 @@ impl ChartEngine {
             && pts.len() >= 3
         {
             let fill_first = points.len() as u32;
-            let anchor = pts[0];
-            for i in 1..(pts.len() - 1) {
-                points.extend_from_slice(&[anchor, pts[i], pts[i + 1]]);
+            triangulate_polygon_ear_clip(&pts, points);
+            let fill_count = points.len() as u32 - fill_first;
+            if fill_count > 0 {
+                prims.push(Prim::MeshFill {
+                    first_point: fill_first,
+                    point_count: fill_count,
+                    color: unpack_rgba(fill_rgba),
+                });
             }
-            prims.push(Prim::MeshFill {
-                first_point: fill_first,
-                point_count: ((pts.len() - 2) * 3) as u32,
-                color: unpack_rgba(fill_rgba),
-            });
         }
         let first_point = points.len() as u32;
         points.extend_from_slice(&pts);
@@ -1029,6 +1041,125 @@ impl ChartEngine {
             line_type: LineType::Simple,
             color: unpack_rgba(poly.line_color_rgba),
         });
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn emit_study_scene_circle(
+        &self,
+        binding: StudyPaneBinding,
+        circle: &ExternalStudySceneCircle,
+        pane_width: f64,
+        font_family: &str,
+        font_size: f64,
+        hpr: f64,
+        vpr: f64,
+        prims: &mut Vec<Prim>,
+    ) {
+        let Some(anchor) = self.study_anchor_to_px(
+            binding,
+            circle.x_unix_nanos,
+            circle.x_anchor,
+            circle.y,
+            pane_width,
+            hpr,
+            vpr,
+        ) else {
+            return;
+        };
+        let scale = hpr.min(vpr);
+        let radius = (circle.radius_px * scale) as f32;
+        if !radius.is_finite() || radius <= 0.0 {
+            return;
+        }
+        let cx = anchor[0] + (circle.dx_px * hpr) as f32;
+        let cy = anchor[1] + (circle.dy_px * vpr) as f32;
+        if !cx.is_finite() || !cy.is_finite() {
+            return;
+        }
+        let fill = circle
+            .fill_color_rgba
+            .filter(|&c| (c & 0xFF) != 0)
+            .map(unpack_rgba)
+            .unwrap_or(Color::rgba(0, 0, 0, 0));
+        let (stroke_width, stroke) = match circle.border_color_rgba.filter(|&c| (c & 0xFF) != 0) {
+            Some(c) if circle.border_width > 0 => (
+                (f64::from(circle.border_width) * scale) as f32,
+                unpack_rgba(c),
+            ),
+            _ => (0.0, Color::rgba(0, 0, 0, 0)),
+        };
+        prims.push(Prim::CircleSector {
+            cx,
+            cy,
+            radius,
+            start_angle_rad: circle.start_angle_rad as f32,
+            sweep_angle_rad: circle.sweep_angle_rad as f32,
+            fill,
+            stroke_width,
+            stroke,
+        });
+
+        if let Some(text) = circle.text.as_deref()
+            && !text.is_empty()
+        {
+            let logical_tsize = (font_size * circle.text_size.scale_factor()).max(8.5);
+            let tsize = (logical_tsize * vpr) as f32;
+            let diameter = f64::from(radius) * 2.0;
+            let pad_x = (4.0 * hpr) as f32;
+            let should_emit = match circle.text_overflow {
+                ExternalStudyTextOverflow::Visible => true,
+                ExternalStudyTextOverflow::Clip => radius > 0.0,
+                ExternalStudyTextOverflow::Hide => {
+                    let measured_w =
+                        self.measure_text_run(text, logical_tsize, font_family, 600, false) * hpr;
+                    let avail_w = diameter - 2.0 * f64::from(pad_x);
+                    avail_w >= measured_w && diameter >= f64::from(tsize)
+                }
+            };
+            if !should_emit {
+                return;
+            }
+            let tcol = if circle.text_auto_contrast {
+                let surface = Color::parse_css(&self.options.get().layout.background.color)
+                    .unwrap_or(Color::rgb(0, 0, 0));
+                fill.contrast_srgb_over(surface)
+            } else {
+                unpack_rgba(
+                    circle
+                        .text_color_rgba
+                        .or(circle.border_color_rgba)
+                        .unwrap_or(0xE2E8_F0FF),
+                )
+            };
+            let clip_text = circle.text_overflow == ExternalStudyTextOverflow::Clip;
+            if clip_text {
+                let left = (cx - radius).floor() as i32;
+                let top = (cy - radius).floor() as i32;
+                let side = (diameter.ceil() as i32).max(1);
+                prims.push(Prim::PushClip {
+                    rect: IRect {
+                        x: left,
+                        y: top,
+                        w: side,
+                        h: side,
+                    },
+                });
+            }
+            prims.push(Prim::Text {
+                x: cx.round(),
+                y: cy.round(),
+                text: text.to_owned(),
+                color: tcol,
+                size: tsize,
+                family: font_family.to_owned(),
+                align: TextAlign::Center,
+                weight: 600,
+                italic: false,
+            });
+            if clip_text {
+                prims.push(Prim::PopClip);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -1602,5 +1733,98 @@ fn emit_study_scene_table(
                 italic: false,
             });
         }
+    }
+}
+
+/// Triangulates a simple closed polygon (convex or concave) via ear clipping,
+/// falling back to a triangle fan if the polygon is degenerate or self-intersecting.
+fn triangulate_polygon_ear_clip(pts: &[[f32; 2]], out: &mut Vec<[f32; 2]>) {
+    let mut ring: Vec<[f32; 2]> = Vec::with_capacity(pts.len());
+    for &p in pts {
+        if ring
+            .last()
+            .is_none_or(|prev| (prev[0] - p[0]).abs() > 1e-4 || (prev[1] - p[1]).abs() > 1e-4)
+        {
+            ring.push(p);
+        }
+    }
+    if ring.len() >= 2
+        && (ring[0][0] - ring[ring.len() - 1][0]).abs() <= 1e-4
+        && (ring[0][1] - ring[ring.len() - 1][1]).abs() <= 1e-4
+    {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return;
+    }
+    if ring.len() == 3 {
+        out.extend_from_slice(&ring);
+        return;
+    }
+
+    let mut area2 = 0.0_f64;
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        area2 += f64::from(a[0]) * f64::from(b[1]) - f64::from(b[0]) * f64::from(a[1]);
+    }
+    if area2.abs() <= 1e-6 {
+        return;
+    }
+    if area2 < 0.0 {
+        ring.reverse();
+    }
+
+    fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f64 {
+        f64::from(b[0] - a[0]) * f64::from(c[1] - a[1])
+            - f64::from(b[1] - a[1]) * f64::from(c[0] - a[0])
+    }
+
+    fn point_in_tri(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+        let c1 = cross(a, b, p);
+        let c2 = cross(b, c, p);
+        let c3 = cross(c, a, p);
+        c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6
+    }
+
+    let mut indices: Vec<usize> = (0..ring.len()).collect();
+    let start_out = out.len();
+    let mut guard = ring.len() * ring.len();
+    while indices.len() > 3 && guard > 0 {
+        guard -= 1;
+        let m = indices.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let prev = indices[(i + m - 1) % m];
+            let curr = indices[i];
+            let next = indices[(i + 1) % m];
+            let a = ring[prev];
+            let b = ring[curr];
+            let c = ring[next];
+            if cross(a, b, c) <= 1e-6 {
+                continue;
+            }
+            let any_inside = indices.iter().copied().any(|idx| {
+                idx != prev && idx != curr && idx != next && point_in_tri(ring[idx], a, b, c)
+            });
+            if !any_inside {
+                out.extend_from_slice(&[a, b, c]);
+                indices.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            // Self-intersecting or degenerate polygon: fall back to a clean fan.
+            out.truncate(start_out);
+            let anchor = ring[0];
+            for i in 1..(ring.len() - 1) {
+                out.extend_from_slice(&[anchor, ring[i], ring[i + 1]]);
+            }
+            return;
+        }
+    }
+    if indices.len() == 3 {
+        out.extend_from_slice(&[ring[indices[0]], ring[indices[1]], ring[indices[2]]]);
     }
 }

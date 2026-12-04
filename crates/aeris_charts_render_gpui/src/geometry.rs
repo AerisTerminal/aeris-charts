@@ -360,6 +360,66 @@ pub(crate) fn ring_mesh(pool: &mut Vec<PathCommand>, cx: f32, cy: f32, radius: f
     (first, pool.len() as u32 - first)
 }
 
+fn sector_segments(radius: f32, sweep_rad: f32) -> usize {
+    let arc_len = radius * sweep_rad.abs();
+    ((arc_len * 0.65).ceil() as usize).clamp(8, 64)
+}
+
+/// Closed circular pie-wedge contour from `center` along `start_rad .. start_rad + sweep_rad`.
+pub(crate) fn sector_wedge_mesh(
+    pool: &mut Vec<PathCommand>,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    start_rad: f32,
+    sweep_rad: f32,
+) -> (u32, u32) {
+    if radius <= 0.0 || sweep_rad <= 0.0 {
+        return (pool.len() as u32, 0);
+    }
+    let segments = sector_segments(radius, sweep_rad);
+    let first = pool.len() as u32;
+    pool.push(PathCommand::MoveTo { x: cx, y: cy });
+    for i in 0..=segments {
+        let t = i as f32 / segments as f32;
+        let angle = start_rad + sweep_rad * t;
+        pool.push(PathCommand::LineTo {
+            x: cx + radius * angle.cos(),
+            y: cy + radius * angle.sin(),
+        });
+    }
+    pool.push(PathCommand::Close);
+    (first, pool.len() as u32 - first)
+}
+
+/// Open circular arc contour along `start_rad .. start_rad + sweep_rad`.
+pub(crate) fn sector_arc_mesh(
+    pool: &mut Vec<PathCommand>,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    start_rad: f32,
+    sweep_rad: f32,
+) -> (u32, u32) {
+    if radius <= 0.0 || sweep_rad <= 0.0 {
+        return (pool.len() as u32, 0);
+    }
+    let segments = sector_segments(radius, sweep_rad);
+    let first = pool.len() as u32;
+    for i in 0..=segments {
+        let t = i as f32 / segments as f32;
+        let angle = start_rad + sweep_rad * t;
+        let x = cx + radius * angle.cos();
+        let y = cy + radius * angle.sin();
+        if i == 0 {
+            pool.push(PathCommand::MoveTo { x, y });
+        } else {
+            pool.push(PathCommand::LineTo { x, y });
+        }
+    }
+    (first, pool.len() as u32 - first)
+}
+
 /// A closed polygon contour. Matches `fill_polygon`'s old fan-triangulated shape pixel-for-pixel
 /// (both fill the identical polygon area), without needing the fan at all: GPUI fills the
 /// boundary directly.

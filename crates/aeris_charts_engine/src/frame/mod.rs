@@ -1346,7 +1346,7 @@ fn translate_prims_x(prims: &mut [Prim], dx: i32) {
             }
             Prim::VLine { x, .. } => *x += dx,
             Prim::RoundRect { x, .. } | Prim::GradientRoundRect { x, .. } => *x += dxf,
-            Prim::Circle { cx, .. } => *cx += dxf,
+            Prim::Circle { cx, .. } | Prim::CircleSector { cx, .. } => *cx += dxf,
             Prim::Triangle { a, b, c, .. } => {
                 a[0] += dxf;
                 b[0] += dxf;

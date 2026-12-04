@@ -19,7 +19,7 @@ use aeris_charts_render::line::{normalized_round_rect_radii, round_rect_border};
 use crate::geometry::{
     Scratch, area_fill_mesh, band_fill_mesh, band_fill_mesh_parts, dash_spans, disc_mesh,
     fill_polygon, irect, line_span_start, mesh_fill_mesh, polyline_mesh, rect_frame_edges,
-    ring_mesh, round_rect_polygon, round_rect_ring_mesh,
+    ring_mesh, round_rect_polygon, round_rect_ring_mesh, sector_arc_mesh, sector_wedge_mesh,
 };
 use crate::metrics::GpuiFrameMetrics;
 use crate::scene::{DeviceRect, Paint, PathStyleSpec, SceneOp, ScenePlan, TextRun};
@@ -284,6 +284,68 @@ fn lower_prim(
             // Stroke after fill, matching Canvas2D, native, and the WebGPU annulus tessellation.
             if positive_finite_extent(*stroke_width) {
                 let range = ring_mesh(&mut plan.path_commands, *cx, *cy, *radius);
+                push_path(
+                    plan,
+                    metrics,
+                    range,
+                    PathStyleSpec::stroke(*stroke_width),
+                    Paint::Solid(*stroke),
+                );
+            }
+        }
+
+        Prim::CircleSector {
+            cx,
+            cy,
+            radius,
+            start_angle_rad,
+            sweep_angle_rad,
+            fill,
+            stroke_width,
+            stroke,
+        } => {
+            if !positive_finite_extent(*radius) {
+                return;
+            }
+            let sweep = sweep_angle_rad.abs();
+            if sweep <= 1e-4 {
+                return;
+            }
+            let is_full = sweep >= core::f32::consts::TAU - 1e-4;
+            if fill.a() > 0 {
+                let range = if is_full {
+                    disc_mesh(&mut plan.path_commands, *cx, *cy, *radius)
+                } else {
+                    sector_wedge_mesh(
+                        &mut plan.path_commands,
+                        *cx,
+                        *cy,
+                        *radius,
+                        *start_angle_rad,
+                        *sweep_angle_rad,
+                    )
+                };
+                push_path(
+                    plan,
+                    metrics,
+                    range,
+                    PathStyleSpec::Fill,
+                    Paint::Solid(*fill),
+                );
+            }
+            if positive_finite_extent(*stroke_width) && stroke.a() > 0 {
+                let range = if is_full {
+                    ring_mesh(&mut plan.path_commands, *cx, *cy, *radius)
+                } else {
+                    sector_arc_mesh(
+                        &mut plan.path_commands,
+                        *cx,
+                        *cy,
+                        *radius,
+                        *start_angle_rad,
+                        *sweep_angle_rad,
+                    )
+                };
                 push_path(
                     plan,
                     metrics,
@@ -1602,6 +1664,32 @@ mod tests {
                     b: [4.0, 0.0],
                     c: [4.0, 4.0],
                     color: C,
+                },
+            ),
+            (
+                "CircleSectorFull",
+                Prim::CircleSector {
+                    cx: 10.0,
+                    cy: 10.0,
+                    radius: 8.0,
+                    start_angle_rad: 0.0,
+                    sweep_angle_rad: core::f32::consts::TAU,
+                    fill: C,
+                    stroke_width: 1.0,
+                    stroke: C,
+                },
+            ),
+            (
+                "CircleSectorWedge",
+                Prim::CircleSector {
+                    cx: 10.0,
+                    cy: 10.0,
+                    radius: 8.0,
+                    start_angle_rad: 0.0,
+                    sweep_angle_rad: core::f32::consts::FRAC_PI_2,
+                    fill: C,
+                    stroke_width: 1.0,
+                    stroke: C,
                 },
             ),
             (
