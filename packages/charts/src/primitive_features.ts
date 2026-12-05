@@ -745,10 +745,10 @@ export function create_tooltip(chart: chart_api, options: tooltip_options = {}):
     const next = chart.popover_palette();
     if (next === popover) return;
     popover = next;
-    element.style.setProperty("--nc-tooltip-surface", next.surface);
-    element.style.setProperty("--nc-tooltip-border", next.border);
-    element.style.setProperty("--nc-tooltip-foreground", next.foreground);
-    element.style.setProperty("--nc-tooltip-muted", next.muted_foreground);
+    element.style.setProperty("--nc-tooltip-surface", next.surface_secondary);
+    element.style.setProperty("--nc-tooltip-border", next.border_secondary);
+    element.style.setProperty("--nc-tooltip-foreground", next.text_default);
+    element.style.setProperty("--nc-tooltip-muted", next.text_secondary);
   };
   const apply_theme = (): void => {
     const resolved = chart.options() as chart_options;

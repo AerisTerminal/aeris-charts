@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import { test, wait_for_chart } from "./page_ready.mjs";
 import { PNG } from "pngjs";
 
+// Runtime fixtures pin the shared D1 candle pair (#0b9981 / #f23645), independent of theme tokens.
 const UP = [11, 153, 129];
 const DOWN = [242, 54, 69];
 

@@ -7,7 +7,7 @@ import { PNG } from "pngjs";
 // affordances work there, and removing the series prunes the empty pane.
 
 const PURPLE = [171, 71, 188]; // #ab47bc — the demo's RSI stroke
-const BLUE = [0, 110, 221]; // semantic primary #006edd — selection anchor border
+const BLUE = [0, 102, 255]; // semantic accent #0066ff — selection anchor border
 
 async function capture(page) {
   const data_url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
@@ -135,12 +135,12 @@ test("pane divider follows the axis border color (theme-aware) until pinned", as
   let expected = hex(await border_color()).join(",");
   expect((await divider_color()).get(expected) ?? 0, `divider must use border color ${expected}`).toBeGreaterThanOrEqual(3);
 
-  // Dark theme: the axis border changes and the divider tracks it (#3c3c3c).
+  // Dark theme: the axis border changes and the divider tracks it (#333333).
   await page.click('#tool_rail [data-panel-target="appearance"]');
   await page.selectOption("#theme_select", "dark");
   await wait_for_chart(page);
   expected = hex(await border_color()).join(",");
-  expect(expected).toBe("60,60,60");
+  expect(expected).toBe("51,51,51");
   expect((await divider_color()).get(expected) ?? 0, `dark divider must use border color ${expected}`).toBeGreaterThanOrEqual(3);
 
   // An explicit separator color pins it through theme switches.

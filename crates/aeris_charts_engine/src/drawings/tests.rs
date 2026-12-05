@@ -1,7 +1,7 @@
 //! Headless tests for the engine-owned drawing objects (drawings.rs): model validation,
 //! options JSON, hit-testing, anchor/body drag math, and the interactive creation flow.
 
-use aeris_charts_core::style::DEFAULT_PRIMARY_RGB;
+use aeris_charts_core::style::DEFAULT_ACCENT_RGB;
 use aeris_charts_render::draw_list::{LineType, Prim};
 
 use super::*;
@@ -2697,9 +2697,9 @@ fn path_uses_straight_segments_and_every_vertex_is_editable() {
 fn official_rectangle_preview_commit_and_axis_views_are_engine_owned() {
     let mut chart = settled_chart();
     let primary = Color::rgb(
-        DEFAULT_PRIMARY_RGB.0,
-        DEFAULT_PRIMARY_RGB.1,
-        DEFAULT_PRIMARY_RGB.2,
+        DEFAULT_ACCENT_RGB.0,
+        DEFAULT_ACCENT_RGB.1,
+        DEFAULT_ACCENT_RGB.2,
     );
     chart.axis_w = 80.0;
     chart.pane_w = 720.0;
@@ -2897,9 +2897,9 @@ fn selected_rectangle_owns_live_price_scale_territory_by_default() {
         |text, _bold| text.len() as f64 * 6.0,
     );
     let primary = Color::rgb(
-        DEFAULT_PRIMARY_RGB.0,
-        DEFAULT_PRIMARY_RGB.1,
-        DEFAULT_PRIMARY_RGB.2,
+        DEFAULT_ACCENT_RGB.0,
+        DEFAULT_ACCENT_RGB.1,
+        DEFAULT_ACCENT_RGB.2,
     );
     assert_eq!(
         selected.bands.len(),
@@ -3613,7 +3613,7 @@ fn crosshair_hline_y(chart: &mut ChartEngine) -> Option<i32> {
                     aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.0,
                     aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.1,
                     aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.2,
-                    aeris_charts_core::style::DEFAULT_CROSSHAIR_ALPHA,
+                    0xff,
                 ) =>
         {
             Some(*y)
@@ -4880,14 +4880,14 @@ fn pane_texts(chart: &mut ChartEngine) -> Vec<String> {
 }
 
 fn market_down() -> Color {
-    Color::parse_css(aeris_charts_core::style::MARKET_DOWN_CSS).unwrap()
+    Color::parse_css(aeris_charts_core::style::DEFAULT_NEGATIVE_CSS).unwrap()
 }
 
 fn primary() -> Color {
     Color::rgb(
-        DEFAULT_PRIMARY_RGB.0,
-        DEFAULT_PRIMARY_RGB.1,
-        DEFAULT_PRIMARY_RGB.2,
+        DEFAULT_ACCENT_RGB.0,
+        DEFAULT_ACCENT_RGB.1,
+        DEFAULT_ACCENT_RGB.2,
     )
 }
 
@@ -7748,8 +7748,8 @@ fn info_line_paints_one_popover_card_with_three_rows() {
         );
         let card = chrome[0];
         let secondary_surface = match theme {
-            crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_MUTED_RGB,
-            crate::ChartTheme::Dark => aeris_charts_core::style::DARK_MUTED_RGB,
+            crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_SURFACE_SECONDARY_RGB,
+            crate::ChartTheme::Dark => aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB,
         };
         let surface = popover.surface;
         assert_eq!((surface.r(), surface.g(), surface.b()), secondary_surface);
@@ -8369,7 +8369,7 @@ fn idle_position_progress_keeps_its_drawing_z_order() {
     chart.set_selected_drawing(None);
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x08, 0x99, 0x81);
+    let reward = Color::rgb(0x55, 0xb8, 0x91);
     let progress_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
     let progress_index = frame.panes[0]
         .main

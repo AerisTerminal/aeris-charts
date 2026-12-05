@@ -56,8 +56,8 @@ enum DemoTheme {
 impl DemoTheme {
     fn surface(self) -> &'static str {
         match self {
-            Self::Light => aeris_charts_core::style::LIGHT_SURFACE_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_SURFACE_CSS,
+            Self::Light => aeris_charts_core::style::LIGHT_SURFACE_PRIMARY_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_SURFACE_PRIMARY_CSS,
         }
     }
 
@@ -70,50 +70,50 @@ impl DemoTheme {
 
     fn primary(self) -> &'static str {
         match self {
-            Self::Light => aeris_charts_core::style::LIGHT_PRIMARY_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_PRIMARY_CSS,
-        }
-    }
-
-    fn primary_foreground(self) -> &'static str {
-        match self {
-            Self::Light => aeris_charts_core::style::LIGHT_PRIMARY_FOREGROUND_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_PRIMARY_FOREGROUND_CSS,
-        }
-    }
-
-    fn primary_hover(self) -> &'static str {
-        match self {
-            Self::Light => aeris_charts_core::style::LIGHT_PRIMARY_HOVER_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_PRIMARY_HOVER_CSS,
-        }
-    }
-
-    fn muted(self) -> &'static str {
-        match self {
-            Self::Light => aeris_charts_core::style::LIGHT_MUTED_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_MUTED_CSS,
-        }
-    }
-
-    fn muted_foreground(self) -> &'static str {
-        match self {
-            Self::Light => aeris_charts_core::style::LIGHT_MUTED_FOREGROUND_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_MUTED_FOREGROUND_CSS,
-        }
-    }
-
-    fn accent(self) -> &'static str {
-        match self {
             Self::Light => aeris_charts_core::style::LIGHT_ACCENT_CSS,
             Self::Dark => aeris_charts_core::style::DARK_ACCENT_CSS,
         }
     }
 
+    fn primary_foreground(self) -> &'static str {
+        match self {
+            Self::Light => aeris_charts_core::style::LIGHT_TEXT_INVERSE_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_TEXT_INVERSE_CSS,
+        }
+    }
+
+    fn primary_hover(self) -> &'static str {
+        match self {
+            Self::Light => aeris_charts_core::style::LIGHT_ACCENT_ACTIVE_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_ACCENT_ACTIVE_CSS,
+        }
+    }
+
+    fn muted(self) -> &'static str {
+        match self {
+            Self::Light => aeris_charts_core::style::LIGHT_SURFACE_SECONDARY_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_SURFACE_SECONDARY_CSS,
+        }
+    }
+
+    fn muted_foreground(self) -> &'static str {
+        match self {
+            Self::Light => aeris_charts_core::style::LIGHT_TEXT_SECONDARY_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_TEXT_SECONDARY_CSS,
+        }
+    }
+
+    fn accent(self) -> &'static str {
+        match self {
+            Self::Light => aeris_charts_core::style::LIGHT_HOVER_BG_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_HOVER_BG_CSS,
+        }
+    }
+
     fn ring(self) -> &'static str {
         match self {
-            Self::Light => aeris_charts_core::style::LIGHT_RING_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_RING_CSS,
+            Self::Light => aeris_charts_core::style::LIGHT_RING_PRIMARY_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_RING_PRIMARY_CSS,
         }
     }
 
@@ -131,7 +131,7 @@ impl DemoTheme {
 
 /// The probe's crosshair label surface, in both themes.
 fn crosshair_label_background() -> &'static str {
-    aeris_charts_core::style::DARK_BORDER_CSS
+    aeris_charts_core::style::DARK_BORDER_PRIMARY_CSS
 }
 
 fn apply_package_theme(engine: &mut ChartEngine, theme: DemoTheme) {
@@ -187,8 +187,8 @@ impl StylePins {
 
 fn theme_border(theme: DemoTheme) -> &'static str {
     match theme {
-        DemoTheme::Light => aeris_charts_core::style::LIGHT_BORDER_CSS,
-        DemoTheme::Dark => aeris_charts_core::style::DARK_BORDER_CSS,
+        DemoTheme::Light => aeris_charts_core::style::LIGHT_BORDER_PRIMARY_CSS,
+        DemoTheme::Dark => aeris_charts_core::style::DARK_BORDER_PRIMARY_CSS,
     }
 }
 
@@ -1637,7 +1637,7 @@ impl Render for Probe {
         // A solid Aeris layout background emits no `Prim`: each host clears its own surface from
         // the layout options (as WebGPU does). The probe is a GPUI host, so it must do the same;
         // otherwise GPUI's default transparent/black client clear shows through.
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         let background = Color::parse_css(&self.engine.options.get().layout.background.color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2));
         let background = aeris_charts_render_gpui::backend::to_hsla(background);
@@ -2091,12 +2091,12 @@ impl InteractiveDemo {
             DemoAction::Footprint => self.update_active(cx, Probe::enable_footprint),
             DemoAction::CandleBodyColor => self.update_active(cx, |p| {
                 let s = &mut p.engine.series[0];
-                let alternate = s.up_color.as_deref() == Some(aeris_charts_core::style::MARKET_UP_CSS);
+                let alternate = s.up_color.as_deref() == Some(aeris_charts_core::style::DEFAULT_POSITIVE_CSS);
                 s.up_color = Some(
                     if alternate {
                         "#2962ff"
                     } else {
-                        aeris_charts_core::style::MARKET_UP_CSS
+                        aeris_charts_core::style::DEFAULT_POSITIVE_CSS
                     }
                     .into(),
                 );
@@ -2104,7 +2104,7 @@ impl InteractiveDemo {
                     if alternate {
                         "#ff9800"
                     } else {
-                        aeris_charts_core::style::MARKET_DOWN_CSS
+                        aeris_charts_core::style::DEFAULT_NEGATIVE_CSS
                     }
                     .into(),
                 );
@@ -2166,11 +2166,11 @@ impl InteractiveDemo {
             DemoAction::AreaColor => self.update_active(cx, |p| {
                 let s = &mut p.engine.series[0];
                 let alternate = s.area_top_color.as_deref()
-                    == Some(aeris_charts_core::style::MARKET_UP_CSS);
+                    == Some(aeris_charts_core::style::DEFAULT_POSITIVE_CSS);
                 let top = if alternate {
                     "#2962ff"
                 } else {
-                    aeris_charts_core::style::MARKET_UP_CSS
+                    aeris_charts_core::style::DEFAULT_POSITIVE_CSS
                 };
                 s.area_top_color = Some(top.into());
                 s.area_bottom_color = Some(format!("{top}00"));
@@ -4153,7 +4153,7 @@ mod semantic_regressions {
         probe.toggle_text_color_pin(DemoTheme::Dark);
         assert_eq!(
             probe.engine.options.get().time_scale.border_color,
-            aeris_charts_core::style::DARK_BORDER_CSS
+            aeris_charts_core::style::DARK_BORDER_PRIMARY_CSS
         );
         assert_eq!(
             probe.engine.options.get().layout.text_color,
@@ -4162,7 +4162,7 @@ mod semantic_regressions {
         probe.apply_theme(DemoTheme::Light);
         assert_eq!(
             probe.engine.options.get().time_scale.border_color,
-            aeris_charts_core::style::LIGHT_BORDER_CSS
+            aeris_charts_core::style::LIGHT_BORDER_PRIMARY_CSS
         );
         assert_eq!(
             probe.engine.options.get().layout.text_color,

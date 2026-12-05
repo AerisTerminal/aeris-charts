@@ -13,7 +13,8 @@ use crate::{
     PANELESS, PriceScaleTarget,
 };
 use aeris_charts_core::style::{
-    DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_PRIMARY_RGB, MARKET_WARNING_RGB,
+    DEFAULT_ACCENT_RGB, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_TEXT_NEGATIVE_RGB,
+    DEFAULT_WARNING_RGB,
 };
 use aeris_charts_render::color::Color;
 
@@ -411,51 +412,49 @@ pub struct TradingStyle {
 
 impl Default for TradingStyle {
     fn default() -> Self {
-        let primary = Color::rgb(
-            DEFAULT_PRIMARY_RGB.0,
-            DEFAULT_PRIMARY_RGB.1,
-            DEFAULT_PRIMARY_RGB.2,
-        );
-        let positive = Color::rgb(
-            DEFAULT_POSITIVE_RGB.0,
-            DEFAULT_POSITIVE_RGB.1,
-            DEFAULT_POSITIVE_RGB.2,
+        let rgb = |(r, g, b): (u8, u8, u8)| Color::rgb(r, g, b);
+        let accent = Color::rgb(
+            DEFAULT_ACCENT_RGB.0,
+            DEFAULT_ACCENT_RGB.1,
+            DEFAULT_ACCENT_RGB.2,
         );
         let negative = Color::rgb(
-            DEFAULT_NEGATIVE_RGB.0,
-            DEFAULT_NEGATIVE_RGB.1,
-            DEFAULT_NEGATIVE_RGB.2,
+            DEFAULT_TEXT_NEGATIVE_RGB.0,
+            DEFAULT_TEXT_NEGATIVE_RGB.1,
+            DEFAULT_TEXT_NEGATIVE_RGB.2,
         );
         let warning = Color::rgb(
-            MARKET_WARNING_RGB.0,
-            MARKET_WARNING_RGB.1,
-            MARKET_WARNING_RGB.2,
+            DEFAULT_WARNING_RGB.0,
+            DEFAULT_WARNING_RGB.1,
+            DEFAULT_WARNING_RGB.2,
         );
         Self {
-            position: primary,
-            working_order: primary,
+            position: accent,
+            working_order: accent,
             // Lines and their markers read by direction in the trade tokens, never the chart's
-            // bullish/bearish pair: buy/long and take-profit in `--buy` (`--primary`), sell/short
-            // and stop-loss in `--sell` (`--negative`). PnL keeps `--positive` / `--negative`.
-            buy: primary,
+            // positive/negative data pair: buy/long and take-profit in `--accent`, sell/short
+            // and stop-loss in `--text-negative`. Profit and risk are gain/loss data, so they use
+            // the `--positive` / `--negative` fills.
+            buy: accent,
             sell: negative,
             buy_limit: None,
             sell_limit: None,
-            profit: positive,
-            risk: negative,
-            take_profit: primary,
+            profit: rgb(DEFAULT_POSITIVE_RGB),
+            risk: rgb(DEFAULT_NEGATIVE_RGB),
+            take_profit: accent,
             stop_loss: negative,
             pending: warning,
             inactive: Color::rgb(
-                aeris_charts_core::style::DEFAULT_MUTED_FOREGROUND_RGB.0,
-                aeris_charts_core::style::DEFAULT_MUTED_FOREGROUND_RGB.1,
-                aeris_charts_core::style::DEFAULT_MUTED_FOREGROUND_RGB.2,
+                aeris_charts_core::style::DEFAULT_TEXT_SECONDARY_RGB.0,
+                aeris_charts_core::style::DEFAULT_TEXT_SECONDARY_RGB.1,
+                aeris_charts_core::style::DEFAULT_TEXT_SECONDARY_RGB.2,
             ),
-            rejected: Color::rgb(0x78, 0x7b, 0x86),
-            control: primary,
-            label: Color::rgb(0xff, 0xff, 0xff),
-            execution_buy: Color::rgb(0x29, 0x62, 0xff),
-            execution_sell: Color::rgb(0xf2, 0x36, 0x45),
+            rejected: rgb(aeris_charts_core::style::DEFAULT_TEXT_TERTIARY_RGB),
+            control: accent,
+            label: rgb(aeris_charts_core::style::DEFAULT_TEXT_INVERSE_RGB),
+            // Executions are actions: a market buy is `--accent`, a market sell `--danger`.
+            execution_buy: accent,
+            execution_sell: rgb(aeris_charts_core::style::DEFAULT_DANGER_RGB),
             extend_lines_left: true,
         }
     }
@@ -5438,7 +5437,7 @@ mod tests {
 
     #[test]
     fn order_colors_preserve_limit_side_and_protection_semantics() {
-        use aeris_charts_core::style::{DARK_BUY_SUBTLE_RGB, DARK_SELL_SUBTLE_RGB};
+        use aeris_charts_core::style::{DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB};
         let subtle = |rgb: (u8, u8, u8)| Color::rgb(rgb.0, rgb.1, rgb.2);
         let mut chart = chart_with_market();
         let mut sell_limit = order("sell-limit", OrderRole::Working, 103.0);
@@ -5482,8 +5481,8 @@ mod tests {
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
         let style = chart.trading_style();
         for (price, expected) in [
-            (103.0, subtle(DARK_SELL_SUBTLE_RGB)),
-            (100.5, subtle(DARK_BUY_SUBTLE_RGB)),
+            (103.0, subtle(DARK_NEGATIVE_SUBTLE_RGB)),
+            (100.5, subtle(DARK_ACCENT_SUBTLE_RGB)),
             (101.5, style.sell),
             (99.0, style.sell),
             (104.0, style.take_profit),
@@ -5526,13 +5525,14 @@ mod tests {
     #[test]
     fn resting_limits_use_subtle_lines_and_markers_but_stop_style_axis_tags() {
         use aeris_charts_core::style::{
-            DARK_BUY_SUBTLE_RGB, DARK_SELL_SUBTLE_RGB, DEFAULT_PRIMARY_RGB, LIGHT_BUY_SUBTLE_RGB,
+            DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB, DEFAULT_ACCENT_RGB,
+            LIGHT_ACCENT_SUBTLE_RGB,
         };
         let rgb = |c: (u8, u8, u8)| Color::rgb(c.0, c.1, c.2);
         let mut chart = chart_with_market();
         assert_eq!(
             chart.trading_style().buy,
-            rgb(DEFAULT_PRIMARY_RGB),
+            rgb(DEFAULT_ACCENT_RGB),
             "buy is --buy (--primary)"
         );
         let ordinary = |name: &str, side: OrderSide, kind: OrderKind, price: f64| {
@@ -5604,17 +5604,17 @@ mod tests {
         };
         assert_eq!(
             marker(&mut chart, 100.5, "Buy Limit"),
-            (rgb(DARK_BUY_SUBTLE_RGB), style.buy, style.buy),
+            (rgb(DARK_ACCENT_SUBTLE_RGB), style.buy, style.buy),
             "buy limit quantity and middle text use the same --buy token"
         );
         assert_eq!(
             marker(&mut chart, 99.25, "Sell Limit"),
-            (rgb(DARK_SELL_SUBTLE_RGB), style.sell, style.sell),
+            (rgb(DARK_NEGATIVE_SUBTLE_RGB), style.sell, style.sell),
             "sell limit quantity and middle text use the same --sell token"
         );
         assert_eq!(
             marker(&mut chart, 103.0, "Sell Stop Limit"),
-            (rgb(DARK_SELL_SUBTLE_RGB), style.sell, style.sell),
+            (rgb(DARK_NEGATIVE_SUBTLE_RGB), style.sell, style.sell),
             "sell stop-limit quantity and middle text use the same --sell token"
         );
         assert_eq!(
@@ -5627,8 +5627,8 @@ mod tests {
         let segments = chart.frame_pane_segments(0).unwrap();
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
         for (price, color) in [
-            (100.5, rgb(DARK_BUY_SUBTLE_RGB)),
-            (103.0, rgb(DARK_SELL_SUBTLE_RGB)),
+            (100.5, rgb(DARK_ACCENT_SUBTLE_RGB)),
+            (103.0, rgb(DARK_NEGATIVE_SUBTLE_RGB)),
         ] {
             let y = chart
                 .trading_price_coordinate(0, TradingPriceScale::Right, price)
@@ -5680,7 +5680,7 @@ mod tests {
         chart.set_theme(crate::ChartTheme::Light);
         assert_eq!(
             marker(&mut chart, 100.5, "Buy Limit").0,
-            rgb(LIGHT_BUY_SUBTLE_RGB),
+            rgb(LIGHT_ACCENT_SUBTLE_RGB),
             "the subtle fill follows the painted theme"
         );
     }

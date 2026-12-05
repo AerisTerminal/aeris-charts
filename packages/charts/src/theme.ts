@@ -10,74 +10,71 @@
 import type { chart_options, deep_partial } from "./types.js";
 import style_tokens from "../../../crates/aeris_charts_core/style_tokens.json";
 
+/**
+ * One theme's chart palette, named after the platform design-system tokens (`platform-CSS.md`).
+ * The chart roles at the end are aliases of those tokens.
+ */
 export interface chart_theme {
-  /** Chart main background. */
-  background: string;
-  /** Primary non-interactive text: axes, prices, values, and boxed labels. */
-  foreground: string;
-  primary: string;
-  primary_foreground: string;
-  /** Opaque projection of the CSS primary-hover mix onto this theme's chart surface. */
-  primary_hover: string;
-  /** Secondary surface; named themes also use it for crosshair labels. */
-  muted: string;
-  muted_foreground: string;
+  /** Chart pane background (`--surface-primary`). */
+  surface_primary: string;
+  /** Raised surface: tooltips and floating cards (`--surface-secondary`). */
+  surface_secondary: string;
+  /** App content text: axes, prices, values, and boxed labels (`--text-default`). */
+  text_default: string;
+  text_primary: string;
+  text_secondary: string;
+  text_inverse: string;
   accent: string;
-  border: string;
-  muted_border: string;
-  ring: string;
-  /** Crosshair line color — follows the active theme's `--border` token. */
+  accent_active: string;
+  hover_bg: string;
+  active_bg: string;
+  border_primary: string;
+  border_primary_hover: string;
+  border_secondary: string;
+  /** Hairline rules: grid lines (`--border-divider`). */
+  border_divider: string;
+  border_divider_strong: string;
+  ring_primary: string;
+  /** Crosshair line: the stronger rule (`--border-divider-strong`). */
   crosshair_line: string;
-  /**
-   * Crosshair label surface. Dark uses `--surface-secondary`; light uses pure black (`#000000`).
-   */
+  /** Crosshair label fill: `--button-inverse-bg` in light, `--active-bg` in dark. */
   crosshair_label: string;
-  /** Candle, volume, and other up-market geometry. */
-  bullish: string;
-  /** Candle, volume, and other down-market geometry. */
-  bearish: string;
+  /** Rising candles, bars, lines, and volume (`--positive`). */
+  positive: string;
+  /** Falling candles, bars, lines, and volume (`--negative`). */
+  negative: string;
 }
 
-/** `#rrggbb` plus an alpha byte as CSS; opaque colors stay in their six-digit form. */
-function with_alpha(hex: string, alpha: number): string {
-  return alpha === 255 ? hex : `${hex}${alpha.toString(16).padStart(2, "0")}`;
+type theme_tokens = typeof style_tokens.light;
+
+function palette_from(tokens: theme_tokens, crosshair_label: string): chart_theme {
+  return {
+    surface_primary: tokens.surface_primary,
+    surface_secondary: tokens.surface_secondary,
+    text_default: tokens.text_default,
+    text_primary: tokens.text_primary,
+    text_secondary: tokens.text_secondary,
+    text_inverse: tokens.text_inverse,
+    accent: tokens.accent,
+    accent_active: tokens.accent_active,
+    hover_bg: tokens.hover_bg,
+    active_bg: tokens.active_bg,
+    border_primary: tokens.border_primary,
+    border_primary_hover: tokens.border_primary_hover,
+    border_secondary: tokens.border_secondary,
+    border_divider: tokens.border_divider,
+    border_divider_strong: tokens.border_divider_strong,
+    ring_primary: tokens.ring_primary,
+    crosshair_line: tokens.border_divider_strong,
+    crosshair_label,
+    positive: tokens.positive,
+    negative: tokens.negative,
+  };
 }
 
-export const light_theme: chart_theme = {
-  background: style_tokens.light.surface,
-  foreground: style_tokens.light.foreground,
-  primary: style_tokens.light.primary,
-  primary_foreground: style_tokens.light.primary_foreground,
-  primary_hover: style_tokens.light.primary_hover,
-  muted: style_tokens.light.muted,
-  muted_foreground: style_tokens.light.muted_foreground,
-  accent: style_tokens.light.accent,
-  border: style_tokens.light.border,
-  muted_border: style_tokens.light.muted_border,
-  ring: style_tokens.light.ring,
-  crosshair_line: with_alpha(style_tokens.light.crosshair_line, style_tokens.light.crosshair_line_alpha),
-  crosshair_label: style_tokens.dark.surface,
-  bullish: style_tokens.light.bullish,
-  bearish: style_tokens.light.bearish,
-};
+export const light_theme: chart_theme = palette_from(style_tokens.light, style_tokens.light.button_inverse_bg);
 
-export const dark_theme: chart_theme = {
-  background: style_tokens.dark.surface,
-  foreground: style_tokens.dark.foreground,
-  primary: style_tokens.dark.primary,
-  primary_foreground: style_tokens.dark.primary_foreground,
-  primary_hover: style_tokens.dark.primary_hover,
-  muted: style_tokens.dark.muted,
-  muted_foreground: style_tokens.dark.muted_foreground,
-  accent: style_tokens.dark.accent,
-  border: style_tokens.dark.border,
-  muted_border: style_tokens.dark.muted_border,
-  ring: style_tokens.dark.ring,
-  crosshair_line: with_alpha(style_tokens.dark.crosshair_line, style_tokens.dark.crosshair_line_alpha),
-  crosshair_label: style_tokens.dark.muted,
-  bullish: style_tokens.dark.bullish,
-  bearish: style_tokens.dark.bearish,
-};
+export const dark_theme: chart_theme = palette_from(style_tokens.dark, style_tokens.dark.active_bg);
 
 export type theme_name = "light" | "dark";
 
@@ -88,23 +85,22 @@ export function theme_palette(name: theme_name): chart_theme {
 }
 
 /**
- * Floating-layer (tooltip) colors matching the platform tooltip: the `--surface-secondary` fill
- * (`muted`), the `--border-secondary` edge and `--text-secondary` text composited over that fill,
- * and `--text-default` text.
+ * Floating-layer (tooltip) colors: a `--surface-secondary` fill inside a `--border-secondary`
+ * edge, with `--text-default` and `--text-secondary` text.
  */
 export interface popover_palette {
-  surface: string;
-  border: string;
-  foreground: string;
-  muted_foreground: string;
+  surface_secondary: string;
+  border_secondary: string;
+  text_default: string;
+  text_secondary: string;
 }
 
-function popover_tokens(tokens: typeof style_tokens.light): popover_palette {
+function popover_tokens(tokens: theme_tokens): popover_palette {
   return {
-    surface: tokens.muted,
-    border: tokens.popover_border,
-    foreground: tokens.foreground,
-    muted_foreground: tokens.popover_muted_foreground,
+    surface_secondary: tokens.surface_secondary,
+    border_secondary: tokens.border_secondary,
+    text_default: tokens.text_default,
+    text_secondary: tokens.text_secondary,
   };
 }
 
@@ -114,6 +110,10 @@ const dark_popover = popover_tokens(style_tokens.dark);
 export function popover_palette(name: theme_name): popover_palette {
   return name === "dark" ? dark_popover : light_popover;
 }
+
+/** The design system's typefaces (`--font-sans`, `--font-mono`). */
+export const font_sans: string = style_tokens.font.sans;
+export const font_mono: string = style_tokens.font.mono;
 
 /**
  * Map a theme (name or explicit palette) onto the chart-options tree. Named themes retain their
@@ -126,22 +126,22 @@ export function theme_options(theme: theme_name | chart_theme): deep_partial<cha
   return {
     ...(typeof theme === "string" ? { theme } : {}),
     layout: {
-      background: { type: "solid", color: palette.background },
-      textColor: palette.foreground,
-      mutedTextColor: palette.muted_foreground,
-      bullishColor: palette.bullish,
-      bearishColor: palette.bearish,
+      background: { type: "solid", color: palette.surface_primary },
+      textColor: palette.text_default,
+      mutedTextColor: palette.text_secondary,
+      bullishColor: palette.positive,
+      bearishColor: palette.negative,
       panes: {
-        separatorColor: palette.border,
-        separatorHoverColor: palette.accent,
+        separatorColor: palette.border_primary,
+        separatorHoverColor: palette.border_primary_hover,
       },
     },
-    leftPriceScale: { borderColor: palette.border, textColor: palette.foreground },
-    rightPriceScale: { borderColor: palette.border, textColor: palette.foreground },
-    timeScale: { borderColor: palette.border },
+    leftPriceScale: { borderColor: palette.border_primary, textColor: palette.text_default },
+    rightPriceScale: { borderColor: palette.border_primary, textColor: palette.text_default },
+    timeScale: { borderColor: palette.border_primary },
     grid: {
-      vertLines: { color: palette.border },
-      horzLines: { color: palette.border },
+      vertLines: { color: palette.border_divider },
+      horzLines: { color: palette.border_divider },
     },
     crosshair: {
       vertLine: { color: palette.crosshair_line, labelBackgroundColor: palette.crosshair_label },

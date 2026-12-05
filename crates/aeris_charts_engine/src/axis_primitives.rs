@@ -36,9 +36,9 @@ impl ChartEngine {
         let border_w = aeris_charts_core::style::border_width_device_px(dpr) as i32;
         let parse = |css: &str, fallback: Color| Color::parse_css(css).unwrap_or(fallback);
         let fallback = Color::rgb(
-            aeris_charts_core::style::DEFAULT_BORDER_RGB.0,
-            aeris_charts_core::style::DEFAULT_BORDER_RGB.1,
-            aeris_charts_core::style::DEFAULT_BORDER_RGB.2,
+            aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.0,
+            aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.1,
+            aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.2,
         );
         let left_border = parse(&left_scale.border_color, fallback);
         let right_border = parse(&right_scale.border_color, fallback);

@@ -140,7 +140,7 @@ test("demo chrome and controls follow the chart theme", async ({ page }) => {
   const theme_state = () => page.evaluate(() => ({
     root: document.documentElement.dataset.theme,
     control: document.getElementById("theme_select").value,
-    surface: getComputedStyle(document.documentElement).getPropertyValue("--surface").trim(),
+    surface: getComputedStyle(document.documentElement).getPropertyValue("--surface-primary").trim(),
     header: getComputedStyle(document.getElementById("bar")).backgroundColor,
     chart: window.__chart.options().layout.background.color,
     axis_text: window.__chart.options().layout.textColor,
@@ -160,13 +160,13 @@ test("demo chrome and controls follow the chart theme", async ({ page }) => {
     header: "rgb(0, 0, 0)",
     chart: "#000000",
     axis_text: "#c1c1c1",
-    axis_border: "#3c3c3c",
-    grid: "#3c3c3c",
-    border_control: "#3c3c3c",
-    crosshair_control: "#3c3c3c",
-    crosshair_label_control: "#232324",
-    bullish: "#0b9981",
-    bearish: "#f23645",
+    axis_border: "#333333",
+    grid: "#222222",
+    border_control: "#333333",
+    crosshair_control: "#444444",
+    crosshair_label_control: "#2e2e2e",
+    bullish: "#55b891",
+    bearish: "#b95d6f",
   });
 
   await page.click('#tool_rail [data-panel-target="appearance"]');
@@ -178,14 +178,14 @@ test("demo chrome and controls follow the chart theme", async ({ page }) => {
     surface: "#ffffff",
     header: "rgb(255, 255, 255)",
     chart: "#ffffff",
-    axis_text: "#0a0a0a",
-    axis_border: "#cecece",
-    grid: "#cecece",
-    border_control: "#cecece",
-    crosshair_control: "#cecece",
-    crosshair_label_control: "#000000",
-    bullish: "#0b9981",
-    bearish: "#f23645",
+    axis_text: "#262521",
+    axis_border: "#e5e6e8",
+    grid: "#dddddd",
+    border_control: "#e5e6e8",
+    crosshair_control: "#cfd3d6",
+    crosshair_label_control: "#0b110d",
+    bullish: "#55b891",
+    bearish: "#b95d6f",
   });
 });
 
@@ -194,26 +194,27 @@ test("portable design tokens and disabled controls match the brand contract", as
   await wait_grid(page);
 
   const brand_tokens = [
-    "surface", "surface-secondary", "surface-backdrop",
-    "border", "border-secondary", "border-subtle", "border-width",
-    "text-default", "text-secondary", "text-muted", "text-positive", "text-negative", "text-danger",
-    "text-warning", "hover-bg", "active-bg", "disabled-bg", "positive", "positive-subtle", "negative", "negative-subtle", "warning", "warning-subtle", "indigo",
-    "indigo-subtle", "purple", "purple-subtle", "primary", "primary-hover", "primary-active", "primary-disabled",
-    "primary-disabled-foreground", "primary-subtle", "primary-foreground", "danger", "danger-hover", "danger-disabled",
-    "danger-disabled-foreground", "danger-ring", "danger-foreground", "warning-hover", "warning-foreground", "button-fill",
-    "button-fill-hover", "button-fill-active", "button-fill-foreground", "button-fill-subtle",
-    "buy", "buy-hover", "buy-active", "buy-disabled", "buy-disabled-foreground", "buy-foreground", "sell", "sell-hover",
-    "sell-active", "sell-disabled", "sell-disabled-foreground", "sell-foreground", "buy-subtle", "buy-subtle-hover",
-    "buy-subtle-active", "buy-subtle-foreground", "sell-subtle", "sell-subtle-hover", "sell-subtle-active",
-    "sell-subtle-foreground", "book-bid-fill", "book-bid-text", "book-ask-fill", "book-ask-text", "book-fill-text",
-    "ring-primary", "radius-default", "radius-medium", "radius-small", "radius-large", "radius-compact",
-    "bullish", "bearish", "buy-bubble", "sell-bubble",
+    "surface-primary", "surface-secondary", "surface-control", "surface-backdrop",
+    "border-width", "border-primary", "border-primary-hover", "border-secondary", "border-secondary-hover",
+    "border-divider", "border-divider-hover", "border-divider-strong",
+    "text-primary", "text-secondary", "text-tertiary", "text-dim", "text-default", "text-inverse",
+    "text-positive", "text-negative", "text-danger", "text-warning",
+    "hover-bg", "active-bg", "hover-bg-subtle", "hover-bg-secondary", "active-bg-secondary", "disabled-bg",
+    "accent", "accent-hover", "accent-active", "accent-disabled", "accent-disabled-foreground", "accent-subtle",
+    "ring-primary", "danger", "danger-hover", "danger-disabled", "danger-disabled-foreground", "danger-ring",
+    "danger-foreground", "warning", "warning-hover", "warning-foreground", "warning-subtle",
+    "button-inverse-bg", "button-inverse-text",
+    "positive", "positive-subtle", "negative", "negative-subtle", "order-book-negative",
+    "radius-xs", "radius-sm", "radius-md", "radius-lg", "radius-xl", "radius-2xl", "radius-full", "radius-circle",
+    "font-sans", "font-mono",
   ];
+  // Tokens the platform design system no longer defines.
   const retired = [
-    "primary-ring", "ring", "radius-button", "text-primary", "surface-subtle", "surface-raised", "surface-overlay",
-    "surface-inverse", "border-softer", "border-strong", "border-inverse", "shadow-1", "shadow-2", "shadow-3",
-    "shadow-dialog", "surface-popover", "border-popover", "border-popover-highlight", "text-interactive",
-    "text-hover", "text-active", "icon", "icon-active",
+    "surface", "border", "border-subtle", "text-muted", "primary", "primary-hover", "primary-active",
+    "primary-foreground", "primary-subtle", "buy", "sell", "buy-subtle", "sell-subtle", "book-bid-fill",
+    "book-ask-fill", "book-fill-text", "bullish", "bearish", "buy-bubble", "sell-bubble",
+    "radius-small", "radius-compact", "radius-default", "radius-medium", "radius-large",
+    "ring", "shadow-1", "shadow-dialog", "surface-popover",
   ];
   const tokens = () => page.evaluate((names) => {
     const style = getComputedStyle(document.documentElement);
@@ -223,14 +224,14 @@ test("portable design tokens and disabled controls match the brand contract", as
   const dark = await tokens();
   expect(Object.values(dark).every(Boolean)).toBe(true);
   expect(dark).toMatchObject({
-    surface: "#000000", "surface-secondary": "#232324", "surface-backdrop": "#262626", border: "#3c3c3c",
-    "border-secondary": "#404040", "hover-bg": "#1e1e1e", "active-bg": "#252525",
-    "border-width": "1px", "text-default": "#c1c1c1", "text-secondary": "#898989", "text-muted": "#575757",
-    "sell-active": "#fb838c", "book-fill-text": "#ffffff", "warning-hover": "#ff7b1f", "warning-foreground": "#ffffff", "text-positive": "#0b9981", "text-negative": "#f23645", primary: "#006edd",
-    "primary-hover": "color-mix(in srgb, #006edd 80%, transparent)", positive: "#089981", negative: "#f7525f", bullish: "#0b9981", bearish: "#f23645",
-    "button-fill": "#d5d5d5", "radius-compact": "6px", "radius-medium": "14px",
-    "positive-subtle": "#193c37", "negative-subtle": "#532b2e", "danger-hover": "#f96a75",
-    "danger-disabled": "#6b3135", "danger-disabled-foreground": "#d0646c",
+    "surface-primary": "#000000", "surface-secondary": "#0c0c0c", "surface-backdrop": "#262626",
+    "border-primary": "#333333", "border-secondary": "#555555", "border-divider": "#222222",
+    "hover-bg": "#272727", "active-bg": "#2e2e2e", "border-width": "1px",
+    "text-primary": "#eeeeee", "text-default": "#c1c1c1", "text-secondary": "#aaaaaa", "text-tertiary": "#777777",
+    "text-positive": "#3cc981", "text-negative": "#f23645", accent: "#0066ff", "accent-active": "#0050b2",
+    positive: "#55b891", negative: "#b95d6f", "positive-subtle": "#142a21", "negative-subtle": "#2e171c",
+    "order-book-negative": "#b95d6f", "danger-hover": "#f96a75", "warning-hover": "#ff7b1f",
+    "button-inverse-bg": "#ffffff", "radius-md": "3px", "radius-xl": "6px",
   });
 
   await page.click('#tool_rail [data-panel-target="appearance"]');
@@ -238,14 +239,14 @@ test("portable design tokens and disabled controls match the brand contract", as
   const light = await tokens();
   expect(Object.values(light).every(Boolean)).toBe(true);
   expect(light).toMatchObject({
-    surface: "#ffffff", "surface-backdrop": "#e5e5e5", border: "#cecece", "text-default": "#0a0a0a", "text-secondary": "#717171",
-    "text-muted": "#c2c2c2", "text-positive": "#0b9981", "text-negative": "#f23645", primary: "#006edd",
-    "primary-hover": "color-mix(in srgb, #006edd 80%, transparent)", positive: "#089981", negative: "#f7525f", bullish: "#0b9981", bearish: "#f23645",
-    "button-fill": "#161616", "radius-compact": "6px", "radius-medium": "14px",
-    "positive-subtle": "#dcf5f0", "negative-subtle": "#ffe2e2", "danger-hover": "#e5404d",
-    "border-width": "1px", "warning-hover": "#e05c00", "warning-foreground": "#ffffff",
-    "border-secondary": "#cecece", "hover-bg": "#ececec", "active-bg": "#e1e1e1",
-    "sell-active": "#c9303c", "book-fill-text": "#000000",
+    "surface-primary": "#ffffff", "surface-secondary": "#f0f2f4", "surface-backdrop": "#e5e5e5",
+    "border-primary": "#e5e6e8", "border-secondary": "#e4e7e9", "border-divider": "#dddddd",
+    "hover-bg": "#f2f2f2", "active-bg": "#ebebeb", "border-width": "1px",
+    "text-primary": "#1a1d1c", "text-default": "#262521", "text-secondary": "#707776", "text-tertiary": "#999999",
+    "text-positive": "#1f8a5e", "text-negative": "#f23645", accent: "#0066ff", "accent-active": "#0050b2",
+    positive: "#55b891", negative: "#b95d6f", "positive-subtle": "#e5f8ef", "negative-subtle": "#f6e3e7",
+    "order-book-negative": "#ffacbf", "danger-hover": "#e5404d", "warning-hover": "#e05c00",
+    "button-inverse-bg": "#0b110d", "radius-md": "3px", "radius-xl": "6px",
   });
   const stale = await page.evaluate((names) => {
     const style = getComputedStyle(document.documentElement);
@@ -262,8 +263,8 @@ test("portable design tokens and disabled controls match the brand contract", as
     document.body.append(button);
   });
   const disabled = page.locator("#disabled_brand_button");
-  await expect(disabled).toHaveCSS("cursor", "not-allowed");
-  await expect(disabled).toHaveCSS("pointer-events", "auto");
+  // A disabled button ignores the pointer (platform button rule).
+  await expect(disabled).toHaveCSS("pointer-events", "none");
   const background = await disabled.evaluate((button) => getComputedStyle(button).backgroundColor);
   await disabled.hover({ force: true });
   await expect(disabled).toHaveCSS("background-color", background);
@@ -401,13 +402,13 @@ test("the toolbar's series type and style act on the ACTIVE cell, not always the
   expect(await type_of(0), "primary cell untouched").toBe("candlestick");
   // The area fill style group appears for the area-typed active chart.
   await expect(page.locator("#area_style")).toBeVisible();
-  await expect(page.locator("#area_top")).toHaveValue("#0b9981");
+  await expect(page.locator("#area_top")).toHaveValue("#55b891");
   expect(await page.evaluate(() => {
     const options = window.__grid.cells()[1].chart.__seed_series.options();
     return [options.color, options.area_top_color, options.area_bottom_color];
     // The toolbar sets the series color; the engine derives the fill at the canonical strength, so
     // no opaque explicit fill is written.
-  })).toEqual(["#0b9981", "", ""]);
+  })).toEqual(["#55b891", "", ""]);
 
   // The toolbar tracks the active cell: back on the primary, its type is selected again and
   // changes land there instead.
@@ -582,7 +583,7 @@ test("split dividers follow the axis border token (theme and explicit changes)",
   await page.selectOption("#theme_select", "light");
   await wait_grid(page);
   const light_border = await border_hex();
-  expect(light_border.toLowerCase()).toBe("#cecece");
+  expect(light_border.toLowerCase()).toBe("#e5e6e8");
   expect(await divider_rgb()).toBe(to_rgb(light_border));
 
   // An explicit axis border change re-resolves the divider too.

@@ -221,16 +221,16 @@ impl ChartEngine {
     pub(super) fn theme_primary_colors(&self) -> (Color, Color) {
         let (primary, foreground) = match self.theme {
             crate::ChartTheme::Light => (
-                aeris_charts_core::style::LIGHT_PRIMARY_CSS,
-                aeris_charts_core::style::LIGHT_PRIMARY_FOREGROUND_CSS,
+                aeris_charts_core::style::LIGHT_ACCENT_CSS,
+                aeris_charts_core::style::LIGHT_TEXT_INVERSE_CSS,
             ),
             crate::ChartTheme::Dark => (
-                aeris_charts_core::style::DARK_PRIMARY_CSS,
-                aeris_charts_core::style::DARK_PRIMARY_FOREGROUND_CSS,
+                aeris_charts_core::style::DARK_ACCENT_CSS,
+                aeris_charts_core::style::DARK_TEXT_INVERSE_CSS,
             ),
         };
         (
-            Color::parse_css(primary).unwrap_or(PRIMARY),
+            Color::parse_css(primary).unwrap_or(ACCENT),
             Color::parse_css(foreground).unwrap_or(Color::rgb(0xff, 0xff, 0xff)),
         )
     }

@@ -605,6 +605,8 @@ pub(crate) struct ExternalStudyOutputState {
     /// `(bar_second, high_bits, low_bits)` of the newest forming open-interest bar so repeated
     /// snapshots and live updates preserve intra-bar extremes.
     forming_wick: Option<(i64, u64, u64)>,
+    /// Running sums of the newest bar of a summed study (Liquidations, options volume).
+    forming_sum: Option<FormingSum>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -648,7 +650,6 @@ struct PreparedColumns {
 }
 
 struct PreparedOhlcColumns {
-    seconds: Vec<i64>,
     times: Vec<f64>,
     open: Vec<f64>,
     high: Vec<f64>,
@@ -759,6 +760,7 @@ impl ChartEngine {
                 liquidations: false,
                 liquidation_options: LiquidationOptions::default(),
                 forming_wick: None,
+                forming_sum: None,
             },
         );
         Ok(true)
@@ -995,6 +997,7 @@ impl ChartEngine {
                 liquidations: false,
                 liquidation_options: LiquidationOptions::default(),
                 forming_wick: None,
+                forming_sum: None,
             },
         );
         Ok(true)
@@ -1049,6 +1052,33 @@ impl ChartEngine {
         {
             return Err(ExternalStudyError::CapacityExceeded);
         }
+        // Sum every sample into the primary bar that contains it so options volume can never
+        // add a slot to the primary time axis.
+        let (rows, forming_sum) = fold_sums(
+            timestamps_unix_nanos
+                .iter()
+                .zip(calls.iter().zip(&puts))
+                .map(|(&timestamp, (call, put))| {
+                    (
+                        timestamp.div_euclid(NANOS_PER_SECOND),
+                        [call.unwrap_or(f64::NAN), put.unwrap_or(f64::NAN)],
+                    )
+                }),
+            self.primary_buckets().as_ref(),
+        )?;
+        let timestamps = rows
+            .iter()
+            .map(|&(slot, _)| slot * NANOS_PER_SECOND)
+            .collect::<Vec<_>>();
+        let present = |value: f64| (!value.is_nan()).then_some(value);
+        let calls = rows
+            .iter()
+            .map(|&(_, [call, _])| present(call))
+            .collect::<Vec<_>>();
+        let puts = rows
+            .iter()
+            .map(|&(_, [_, put])| present(put))
+            .collect::<Vec<_>>();
         let language = self.language;
         for (output_index, ((title, _), values)) in OPTIONS_VOLUME_OUTPUTS
             .iter()
@@ -1060,7 +1090,7 @@ impl ChartEngine {
                 output_index,
                 options_volume_descriptor(language, *title),
                 generation,
-                timestamps_unix_nanos,
+                &timestamps,
                 values,
                 true,
             ) {
@@ -1082,6 +1112,14 @@ impl ChartEngine {
                     entry.price_format.formatter = None;
                 }
                 self.invalidate_frame_series(id);
+            }
+        }
+        for output_index in 0..OPTIONS_VOLUME_OUTPUTS.len() {
+            if let Some(state) = self
+                .external_study_outputs
+                .get_mut(&(study_id, output_index))
+            {
+                state.forming_sum = forming_sum;
             }
         }
         Ok(true)
@@ -1106,8 +1144,8 @@ impl ChartEngine {
         ) else {
             return Err(ExternalStudyError::InvalidValue);
         };
-        let columns = prepare_columns(&[timestamp_unix_nanos], &[Some(calls)])?;
-        let time = columns.times[0];
+        prepare_columns(&[timestamp_unix_nanos], &[Some(calls)])?;
+        let raw_second = timestamp_unix_nanos.div_euclid(NANOS_PER_SECOND);
         if self
             .external_study_outputs
             .get(&(study_id, 0))
@@ -1115,14 +1153,25 @@ impl ChartEngine {
         {
             return Ok(false);
         }
+        // The sample sums into the primary bar that contains it; one outside the primary range
+        // is dropped and changes nothing.
+        let Some(second) = PrimaryBuckets::slot(self.primary_buckets().as_ref(), raw_second) else {
+            return Ok(false);
+        };
+        let time = second as f64;
         let newest = self
             .data
             .series_data(series[0])
             .and_then(|(times, _)| times.last().copied());
-        if newest.is_some_and(|newest| newest as f64 > time) {
+        if newest.is_some_and(|newest| newest > second) {
             return Err(ExternalStudyError::NonIncreasingTimestamp);
         }
-        for (id, value) in series.into_iter().zip([calls, -puts]) {
+        let previous_sum = self
+            .external_study_outputs
+            .get(&(study_id, 0))
+            .and_then(|state| state.forming_sum);
+        let forming = FormingSum::push(previous_sum, second, raw_second, [calls, -puts])?;
+        for (id, value) in series.into_iter().zip(forming.total()) {
             if !self.update_series_bar(id, time, [value; 4]) {
                 return Err(ExternalStudyError::InstallationRejected);
             }
@@ -1133,6 +1182,7 @@ impl ChartEngine {
                 .get_mut(&(study_id, output_index))
             {
                 state.generation = generation;
+                state.forming_sum = Some(forming);
             }
         }
         Ok(true)
@@ -1149,6 +1199,16 @@ impl ChartEngine {
                 .filter(|&id| self.series_entry(id).is_some())
         };
         Some([series(0)?, series(1)?])
+    }
+
+    /// The primary series' bars that host-fed market-data studies fold into, or `None` before
+    /// the primary series has data.
+    fn primary_buckets(&self) -> Option<PrimaryBuckets<'_>> {
+        let (opens, _) = self.data.series_data(0)?;
+        let &last = opens.last()?;
+        let end = crate::frame::median_bar_interval(opens)
+            .map(|interval| last.saturating_add(interval.ceil() as i64));
+        Some(PrimaryBuckets { opens, end })
     }
 
     pub(crate) fn is_options_volume_study(&self, study_id: u64) -> bool {
@@ -1174,8 +1234,9 @@ impl ChartEngine {
     /// (candles, OHLC bars, line, or filled area plus optional custom colors). The engine derives
     /// continuous OHLC candles (inheriting each bar's open from the previous bar's close when
     /// `open` is `None`), preserves intra-bar high/low wicks on the newest forming bar across
-    /// refreshes, trims leading bars older than the primary price series without losing the first
-    /// visible bar's open, and formats the right axis as volume in one dedicated pane.
+    /// refreshes, folds samples into the primary bars that contain them (dropping those outside
+    /// the primary range without losing the first bar's open), and formats the right axis as volume in
+    /// one dedicated pane.
     ///
     /// The study behaves as any external study for visibility, indicator chrome, selection,
     /// localized legend, language updates, and removal (`remove_external_studies`).
@@ -1206,33 +1267,14 @@ impl ChartEngine {
             .external_study_outputs
             .get(&key)
             .and_then(|state| state.forming_wick);
-        let mut prepared = prepare_open_interest_columns(bars, existing_forming_wick)?;
+        // Fold every sample into the primary bar that contains it so Open Interest can never add
+        // a slot to the primary time axis (or prepend whitespace columns before the first bar).
+        let prepared = prepare_open_interest_columns(
+            bars,
+            self.primary_buckets().as_ref(),
+            existing_forming_wick,
+        )?;
         let next_forming_wick = prepared.forming_wick;
-        // Trim leading/trailing bars outside the loaded primary price series so Open Interest
-        // never prepends empty price-whitespace columns to the left of the price chart, while
-        // keeping the continuous open computed from the preceding OI bar.
-        if let Some((primary_times, _)) = self.data.series_data(0)
-            && let (Some(&first_primary), Some(&last_primary)) =
-                (primary_times.first(), primary_times.last())
-        {
-            let mut start = 0usize;
-            let mut end = prepared.seconds.len();
-            let candidate_start = prepared.seconds.partition_point(|&sec| sec < first_primary);
-            if candidate_start < end {
-                start = candidate_start;
-            }
-            let candidate_end = prepared.seconds.partition_point(|&sec| sec <= last_primary);
-            if candidate_end > start {
-                end = candidate_end;
-            }
-            if start > 0 || end < prepared.seconds.len() {
-                prepared.times = prepared.times[start..end].to_vec();
-                prepared.open = prepared.open[start..end].to_vec();
-                prepared.high = prepared.high[start..end].to_vec();
-                prepared.low = prepared.low[start..end].to_vec();
-                prepared.close = prepared.close[start..end].to_vec();
-            }
-        }
         let (series_id, output_visible, study_visible) = if let Some(series_id) = existing {
             let previous_style = self
                 .external_study_outputs
@@ -1290,6 +1332,7 @@ impl ChartEngine {
                 liquidations: false,
                 liquidation_options: LiquidationOptions::default(),
                 forming_wick: next_forming_wick,
+                forming_sum: None,
             },
         );
         Ok(true)
@@ -1364,11 +1407,17 @@ impl ChartEngine {
         {
             return Ok(false);
         }
-        let (second, time) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
+        let (raw_second, _) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
         let close = open_interest_value(bar.close)?;
         let explicit_open = bar.open.map(open_interest_value).transpose()?;
         let explicit_high = bar.high.map(open_interest_value).transpose()?;
         let explicit_low = bar.low.map(open_interest_value).transpose()?;
+        // The sample folds into the primary bar that contains it; one outside the primary range
+        // is dropped and changes nothing.
+        let Some(second) = PrimaryBuckets::slot(self.primary_buckets().as_ref(), raw_second) else {
+            return Ok(false);
+        };
+        let time = second as f64;
         let last = self.series_data(series_id).pop();
         if let Some(ref previous) = last
             && previous.time > second
@@ -1377,7 +1426,13 @@ impl ChartEngine {
         }
         let (open, high, low) = match last {
             Some(previous) if previous.time == second => {
-                let open = explicit_open.unwrap_or(previous.open);
+                // A later sample inside the bar keeps the bar's open; only a bar-aligned sample
+                // may restate it.
+                let open = if raw_second == second {
+                    explicit_open.unwrap_or(previous.open)
+                } else {
+                    previous.open
+                };
                 let high = open
                     .max(close)
                     .max(explicit_high.unwrap_or(close))
@@ -1442,8 +1497,8 @@ impl ChartEngine {
 
     /// Install or replace the Liquidations study `study_id` with explicit presentation `options`
     /// (`Split`, `Stacked`, or `Net` plus optional long/short colors). Both `long_volume` and
-    /// `short_volume` must be finite and non-negative. The engine trims bars outside the loaded
-    /// primary price series, formats the right axis as volume in one dedicated pane, and exposes
+    /// `short_volume` must be finite and non-negative. The engine sums samples into the primary
+    /// bars that contain them (dropping those outside its range), formats the right axis as volume in one dedicated pane, and exposes
     /// localized legend values with settings enabled.
     ///
     /// Returns `Ok(false)` for a stale `generation`; a rejected push changes nothing.
@@ -1468,27 +1523,10 @@ impl ChartEngine {
         {
             return Ok(false);
         }
-        let mut prepared = prepare_liquidation_columns(bars, options.style)?;
-        if let Some((primary_times, _)) = self.data.series_data(0)
-            && let (Some(&first_primary), Some(&last_primary)) =
-                (primary_times.first(), primary_times.last())
-        {
-            let mut start = 0usize;
-            let mut end = prepared.seconds.len();
-            let candidate_start = prepared.seconds.partition_point(|&sec| sec < first_primary);
-            if candidate_start < end {
-                start = candidate_start;
-            }
-            let candidate_end = prepared.seconds.partition_point(|&sec| sec <= last_primary);
-            if candidate_end > start {
-                end = candidate_end;
-            }
-            if start > 0 || end < prepared.seconds.len() {
-                prepared.times = prepared.times[start..end].to_vec();
-                prepared.primary = prepared.primary[start..end].to_vec();
-                prepared.secondary = prepared.secondary[start..end].to_vec();
-            }
-        }
+        // Sum every sample into the primary bar that contains it so Liquidations can never add a
+        // slot to the primary time axis.
+        let (prepared, next_forming_sum) =
+            prepare_liquidation_columns(bars, options.style, self.primary_buckets().as_ref())?;
         let primary_cols = PreparedColumns {
             times: prepared.times.clone(),
             scalar: prepared.primary,
@@ -1563,6 +1601,7 @@ impl ChartEngine {
                     liquidations: true,
                     liquidation_options: options,
                     forming_wick: None,
+                    forming_sum: next_forming_sum,
                 },
             );
         }
@@ -1645,9 +1684,15 @@ impl ChartEngine {
         {
             return Ok(false);
         }
-        let (second, time) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
+        let (raw_second, _) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
         let long_volume = open_interest_value(bar.long_volume)?;
         let short_volume = open_interest_value(bar.short_volume)?;
+        // The sample sums into the primary bar that contains it; one outside the primary range
+        // is dropped and changes nothing.
+        let Some(second) = PrimaryBuckets::slot(self.primary_buckets().as_ref(), raw_second) else {
+            return Ok(false);
+        };
+        let time = second as f64;
         let newest = series_ids
             .into_iter()
             .filter_map(|id| {
@@ -1660,8 +1705,18 @@ impl ChartEngine {
             return Err(ExternalStudyError::NonIncreasingTimestamp);
         }
         let options = self.liquidation_options(study_id).unwrap_or_default();
-        let (primary, secondary) =
-            encode_liquidation_pair(options.style, short_volume, long_volume);
+        let previous_sum = self
+            .external_study_outputs
+            .get(&(study_id, 0))
+            .and_then(|state| state.forming_sum);
+        let forming = FormingSum::push(
+            previous_sum,
+            second,
+            raw_second,
+            [long_volume, short_volume],
+        )?;
+        let [long_total, short_total] = forming.total();
+        let (primary, secondary) = encode_liquidation_pair(options.style, short_total, long_total);
         for (id, value) in series_ids.into_iter().zip([primary, secondary]) {
             if !self.update_series_bar(id, time, [value; 4]) {
                 return Err(ExternalStudyError::InstallationRejected);
@@ -1673,6 +1728,7 @@ impl ChartEngine {
                 .get_mut(&(study_id, output_index))
             {
                 state.generation = generation;
+                state.forming_sum = Some(forming);
             }
         }
         Ok(true)
@@ -2509,8 +2565,98 @@ fn validate_open_interest_timestamp(
     Ok((second, time))
 }
 
+/// The primary series' bar opens that host-fed market-data studies (Open Interest, Liquidations,
+/// options volume) fold their samples into, so such a study can never add a slot to the primary
+/// time axis. A sample belongs to the bar with `bar_open <= t < next_bar_open`; the newest bar
+/// ends one median bar interval after its open. Samples outside the primary range are dropped.
+struct PrimaryBuckets<'a> {
+    opens: &'a [i64],
+    end: Option<i64>,
+}
+
+impl PrimaryBuckets<'_> {
+    fn bucket(&self, second: i64) -> Option<i64> {
+        let index = self.opens.partition_point(|&open| open <= second);
+        if index == 0 {
+            return None;
+        }
+        if index == self.opens.len() && self.end.is_some_and(|end| second >= end) {
+            return None;
+        }
+        Some(self.opens[index - 1])
+    }
+
+    /// The slot of `second`: its containing primary bar, or `second` itself when there are no
+    /// primary bars to protect.
+    fn slot(buckets: Option<&Self>, second: i64) -> Option<i64> {
+        match buckets {
+            Some(buckets) => buckets.bucket(second),
+            None => Some(second),
+        }
+    }
+}
+
+/// Running sums of the newest bar of a summed study (Liquidations, options volume), so a
+/// streaming sample either replaces the previous sample (same timestamp) or adds to the bar
+/// (a later timestamp inside the same primary bar). `base` holds the samples before `last`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FormingSum {
+    slot: i64,
+    last_raw: i64,
+    base: [f64; 2],
+    last: [f64; 2],
+}
+
+impl FormingSum {
+    fn total(self) -> [f64; 2] {
+        [
+            nan_sum(self.base[0], self.last[0]),
+            nan_sum(self.base[1], self.last[1]),
+        ]
+    }
+
+    /// Fold one sample at `raw` (already mapped to `slot`) into the running bar, or start a new
+    /// bar. Errors when `raw` goes backwards inside the bar.
+    fn push(
+        previous: Option<Self>,
+        slot: i64,
+        raw: i64,
+        values: [f64; 2],
+    ) -> Result<Self, ExternalStudyError> {
+        match previous {
+            Some(previous) if previous.slot == slot => match raw.cmp(&previous.last_raw) {
+                std::cmp::Ordering::Equal => Ok(Self {
+                    last: values,
+                    ..previous
+                }),
+                std::cmp::Ordering::Greater => Ok(Self {
+                    slot,
+                    last_raw: raw,
+                    base: previous.total(),
+                    last: values,
+                }),
+                std::cmp::Ordering::Less => Err(ExternalStudyError::NonIncreasingTimestamp),
+            },
+            _ => Ok(Self {
+                slot,
+                last_raw: raw,
+                base: [f64::NAN; 2],
+                last: values,
+            }),
+        }
+    }
+}
+
+/// Sum where NaN means "no value": NaN only when both sides are NaN.
+fn nan_sum(a: f64, b: f64) -> f64 {
+    match (a.is_nan(), b.is_nan()) {
+        (true, _) => b,
+        (false, true) => a,
+        (false, false) => a + b,
+    }
+}
+
 struct PreparedLiquidationColumns {
-    seconds: Vec<i64>,
     times: Vec<f64>,
     primary: Vec<f64>,
     secondary: Vec<f64>,
@@ -2564,37 +2710,70 @@ fn decode_liquidation_pair(style: LiquidationStyle, s0: f64, s1: f64) -> (f64, f
     }
 }
 
+/// One summed bar: its primary bar open and the two totals.
+type SummedRow = (i64, [f64; 2]);
+
+/// Sum strictly increasing `(second, [a, b])` samples into the primary bars that contain them,
+/// dropping samples outside the primary range. Returns one `(slot, totals)` row per bar plus the
+/// running state of the newest bar for later streaming updates.
+fn fold_sums(
+    samples: impl IntoIterator<Item = (i64, [f64; 2])>,
+    buckets: Option<&PrimaryBuckets<'_>>,
+) -> Result<(Vec<SummedRow>, Option<FormingSum>), ExternalStudyError> {
+    let samples = samples.into_iter();
+    let mut rows: Vec<SummedRow> = Vec::with_capacity(samples.size_hint().0);
+    let mut forming: Option<FormingSum> = None;
+    for (second, values) in samples {
+        let Some(slot) = PrimaryBuckets::slot(buckets, second) else {
+            continue;
+        };
+        let next = FormingSum::push(forming, slot, second, values)?;
+        match rows.last_mut() {
+            Some(row) if row.0 == slot => row.1 = next.total(),
+            _ => rows.push((slot, next.total())),
+        }
+        forming = Some(next);
+    }
+    Ok((rows, forming))
+}
+
+/// Validate Liquidations samples, sum them into the primary bars that contain them, and encode
+/// the totals for `style`. Also returns the newest bar's running sums (`[long, short]`).
 fn prepare_liquidation_columns(
     bars: &[LiquidationBar],
     style: LiquidationStyle,
-) -> Result<PreparedLiquidationColumns, ExternalStudyError> {
-    let mut seconds = Vec::with_capacity(bars.len());
-    let mut times = Vec::with_capacity(bars.len());
-    let mut primary = Vec::with_capacity(bars.len());
-    let mut secondary = Vec::with_capacity(bars.len());
+    buckets: Option<&PrimaryBuckets<'_>>,
+) -> Result<(PreparedLiquidationColumns, Option<FormingSum>), ExternalStudyError> {
+    let mut samples = Vec::with_capacity(bars.len());
     let mut previous_second: Option<i64> = None;
-
     for bar in bars {
-        let (second, time) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
+        let (second, _) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
         if previous_second.is_some_and(|prev| prev >= second) {
             return Err(ExternalStudyError::NonIncreasingTimestamp);
         }
         previous_second = Some(second);
         let long = open_interest_value(bar.long_volume)?;
         let short = open_interest_value(bar.short_volume)?;
+        samples.push((second, [long, short]));
+    }
+    let (rows, forming) = fold_sums(samples, buckets)?;
+    let mut times = Vec::with_capacity(rows.len());
+    let mut primary = Vec::with_capacity(rows.len());
+    let mut secondary = Vec::with_capacity(rows.len());
+    for (slot, [long, short]) in rows {
         let (p, s) = encode_liquidation_pair(style, short, long);
-        seconds.push(second);
-        times.push(time);
+        times.push(slot as f64);
         primary.push(p);
         secondary.push(s);
     }
-
-    Ok(PreparedLiquidationColumns {
-        seconds,
-        times,
-        primary,
-        secondary,
-    })
+    Ok((
+        PreparedLiquidationColumns {
+            times,
+            primary,
+            secondary,
+        },
+        forming,
+    ))
 }
 
 fn merge_liquidation_series(
@@ -2603,10 +2782,10 @@ fn merge_liquidation_series(
     from_style: LiquidationStyle,
     to_style: LiquidationStyle,
 ) -> PreparedLiquidationColumns {
-    let mut seconds = Vec::with_capacity(primary_points.len().max(secondary_points.len()));
-    let mut times = Vec::with_capacity(seconds.capacity());
-    let mut primary = Vec::with_capacity(seconds.capacity());
-    let mut secondary = Vec::with_capacity(seconds.capacity());
+    let capacity = primary_points.len().max(secondary_points.len());
+    let mut times = Vec::with_capacity(capacity);
+    let mut primary = Vec::with_capacity(capacity);
+    let mut secondary = Vec::with_capacity(capacity);
     let (mut i, mut j) = (0usize, 0usize);
     while i < primary_points.len() || j < secondary_points.len() {
         let (time, v0, v1) = match (primary_points.get(i), secondary_points.get(j)) {
@@ -2631,34 +2810,37 @@ fn merge_liquidation_series(
         };
         let (short, long) = decode_liquidation_pair(from_style, v0, v1);
         let (p, s) = encode_liquidation_pair(to_style, short, long);
-        seconds.push(time);
         times.push(time as f64);
         primary.push(p);
         secondary.push(s);
     }
     PreparedLiquidationColumns {
-        seconds,
         times,
         primary,
         secondary,
     }
 }
 
+/// Validate Open Interest samples and fold them into the primary bars that contain them: open
+/// from the first sample (its own open, or the previous sample's close), max high, min low, last
+/// close. Samples outside the primary range are dropped but still carry their close forward as
+/// the next bar's continuous open.
 fn prepare_open_interest_columns(
     bars: &[OpenInterestBar],
+    buckets: Option<&PrimaryBuckets<'_>>,
     previous_forming_wick: Option<(i64, u64, u64)>,
 ) -> Result<PreparedOhlcColumns, ExternalStudyError> {
     let mut seconds = Vec::with_capacity(bars.len());
     let mut times = Vec::with_capacity(bars.len());
     let mut open = Vec::with_capacity(bars.len());
-    let mut high = Vec::with_capacity(bars.len());
-    let mut low = Vec::with_capacity(bars.len());
+    let mut high: Vec<f64> = Vec::with_capacity(bars.len());
+    let mut low: Vec<f64> = Vec::with_capacity(bars.len());
     let mut close = Vec::with_capacity(bars.len());
     let mut previous_second: Option<i64> = None;
     let mut previous_close: Option<f64> = None;
 
     for bar in bars {
-        let (second, time) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
+        let (second, _) = validate_open_interest_timestamp(bar.timestamp_unix_nanos)?;
         if previous_second.is_some_and(|prev| prev >= second) {
             return Err(ExternalStudyError::NonIncreasingTimestamp);
         }
@@ -2678,13 +2860,23 @@ fn prepare_open_interest_columns(
         };
         let h = o.max(c).max(raw_h);
         let l = o.min(c).min(raw_l);
-        seconds.push(second);
-        times.push(time);
+        previous_close = Some(c);
+        let Some(slot) = PrimaryBuckets::slot(buckets, second) else {
+            continue;
+        };
+        if seconds.last() == Some(&slot) {
+            let last = seconds.len() - 1;
+            high[last] = high[last].max(h);
+            low[last] = low[last].min(l);
+            close[last] = c;
+            continue;
+        }
+        seconds.push(slot);
+        times.push(slot as f64);
         open.push(o);
         high.push(h);
         low.push(l);
         close.push(c);
-        previous_close = Some(c);
     }
 
     let forming_wick = if let Some(&last_sec) = seconds.last()
@@ -2702,7 +2894,6 @@ fn prepare_open_interest_columns(
     };
 
     Ok(PreparedOhlcColumns {
-        seconds,
         times,
         open,
         high,
@@ -3036,6 +3227,8 @@ mod tests {
             chart.update_options_volume(9, 2, 3_000_000_000, 40.0, 60.0),
             Ok(true)
         );
+        // A new study bar needs its primary bar first: studies never add primary slots.
+        assert!(chart.update_series_bar(0, 4.0, [4.0; 4]));
         assert_eq!(
             chart.update_options_volume(9, 3, 4_000_000_000, 7.0, 8.0),
             Ok(true)
@@ -3517,6 +3710,8 @@ mod tests {
         assert_eq!(last.low, 10_150.0);
         assert_eq!(last.close, 10_600.0);
 
+        // A new study bar needs its primary bar first: studies never add primary slots.
+        assert!(chart.update_series_bar(0, 5.0, [103.0, 104.0, 102.0, 103.5]));
         assert_eq!(
             chart.update_open_interest(
                 11,
@@ -4866,7 +5061,7 @@ mod tests {
         // Verify total signed triangle area equals the true L-shape area (not an overlapping fan).
         let pts = &frame.panes[0].points[mesh.0..mesh.0 + mesh.1];
         let mut tri_area_sum = 0.0_f64;
-        for tri in pts.chunks_exact(3) {
+        for tri in pts.as_chunks::<3>().0 {
             let [a, b, c] = [tri[0], tri[1], tri[2]];
             let area = 0.5
                 * (f64::from(b[0] - a[0]) * f64::from(c[1] - a[1])
@@ -4899,5 +5094,179 @@ mod tests {
             (tri_area_sum - poly_area).abs() < 1.0,
             "ear-clipping triangle area ({tri_area_sum}) must match concave polygon area ({poly_area})"
         );
+    }
+
+    const WEEK: i64 = 7 * 86_400;
+    const MONDAY: i64 = 1_699_833_600; // 2023-11-13 00:00 UTC
+
+    fn weekly_primary(chart: &mut ChartEngine, weeks: i64) -> Vec<i64> {
+        let opens = (0..weeks)
+            .map(|week| MONDAY + week * WEEK)
+            .collect::<Vec<_>>();
+        let times = opens.iter().map(|&open| open as f64).collect::<Vec<_>>();
+        let values = vec![100.0; opens.len()];
+        chart
+            .set_series_data(0, &times, &values, &values, &values, &values)
+            .unwrap();
+        opens
+    }
+
+    #[test]
+    fn daily_open_interest_folds_into_weekly_primary_bars_without_adding_slots() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 4);
+        // Daily samples from one day before the first week to the end of the last week.
+        let samples = (-1..28)
+            .map(|day| OpenInterestBar {
+                timestamp_unix_nanos: (MONDAY + day * 86_400) * NANOS_PER_SECOND,
+                open: None,
+                high: None,
+                low: None,
+                // A zig-zag so every week has a distinct high and low inside it.
+                close: 1_000.0 + day as f64 + if day % 2 == 0 { 50.0 } else { -50.0 },
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(chart.set_open_interest(21, 1, &samples), Ok(true));
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+
+        let series = chart.open_interest_series(21).unwrap();
+        let points = chart.series_data(series);
+        assert_eq!(
+            points.iter().map(|point| point.time).collect::<Vec<_>>(),
+            opens
+        );
+        let close = |day: i64| 1_000.0 + day as f64 + if day % 2 == 0 { 50.0 } else { -50.0 };
+        for (week, point) in points.iter().enumerate() {
+            let days = (week as i64 * 7)..(week as i64 * 7 + 7);
+            // The open continues from the previous sample's close (day -1 for the first week).
+            assert_eq!(point.open, close(days.start - 1), "week {week} open");
+            let closes = days.clone().map(close).collect::<Vec<_>>();
+            let max = closes.iter().copied().fold(point.open, f64::max);
+            let min = closes.iter().copied().fold(point.open, f64::min);
+            assert_eq!((point.high, point.low), (max, min), "week {week} wicks");
+            assert_eq!(point.close, close(days.end - 1), "week {week} close");
+        }
+
+        // A streamed daily sample inside the forming week folds into it and keeps its open.
+        let forming = *points.last().unwrap();
+        assert_eq!(
+            chart.update_open_interest(
+                21,
+                2,
+                OpenInterestBar {
+                    timestamp_unix_nanos: (opens[3] + 6 * 86_400 + 3_600) * NANOS_PER_SECOND,
+                    open: Some(1.0),
+                    high: None,
+                    low: None,
+                    close: 5_000.0,
+                },
+            ),
+            Ok(true)
+        );
+        let last = chart.series_data(series).pop().unwrap();
+        assert_eq!(
+            (last.time, last.open, last.high, last.close),
+            (opens[3], forming.open, 5_000.0, 5_000.0)
+        );
+        // A sample past the newest primary bar is dropped rather than opening a slot.
+        assert_eq!(
+            chart.update_open_interest(
+                21,
+                3,
+                OpenInterestBar {
+                    timestamp_unix_nanos: (opens[3] + WEEK) * NANOS_PER_SECOND,
+                    open: None,
+                    high: None,
+                    low: None,
+                    close: 1.0,
+                },
+            ),
+            Ok(false)
+        );
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+    }
+
+    #[test]
+    fn liquidations_between_bar_opens_sum_into_the_containing_bar() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 3);
+        let at = |second: i64, long_volume: f64, short_volume: f64| LiquidationBar {
+            timestamp_unix_nanos: second * NANOS_PER_SECOND,
+            long_volume,
+            short_volume,
+        };
+        let bars = [
+            at(MONDAY - 86_400, 99.0, 99.0), // before the primary range: dropped
+            at(opens[0], 1.0, 2.0),
+            at(opens[0] + 86_400, 3.0, 4.0),
+            at(opens[1] - 1, 5.0, 6.0), // just before the next open: still week 0
+            at(opens[1], 10.0, 20.0),
+            at(opens[2] + 86_400, 7.0, 0.0),
+            at(opens[2] + 2 * 86_400, 0.0, 8.0),
+        ];
+        assert_eq!(chart.set_liquidations(31, 1, &bars), Ok(true));
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+        let [shorts, longs] = chart.liquidation_series(31).unwrap();
+        let closes = |chart: &ChartEngine, id| {
+            chart
+                .series_data(id)
+                .iter()
+                .map(|point| (point.time, point.close))
+                .collect::<Vec<_>>()
+        };
+        // Split style: shorts rise above zero, longs fall below it.
+        assert_eq!(
+            closes(&chart, shorts),
+            [(opens[0], 12.0), (opens[1], 20.0), (opens[2], 8.0)]
+        );
+        assert_eq!(
+            closes(&chart, longs),
+            [(opens[0], -9.0), (opens[1], -10.0), (opens[2], -7.0)]
+        );
+
+        // Streaming: restating the newest sample replaces it; a later sample adds to the bar.
+        let update = |chart: &mut ChartEngine, generation, bar| {
+            chart.update_liquidations(31, generation, bar)
+        };
+        assert_eq!(
+            update(&mut chart, 2, at(opens[2] + 2 * 86_400, 1.0, 9.0)),
+            Ok(true)
+        );
+        assert_eq!(closes(&chart, shorts).last(), Some(&(opens[2], 9.0)));
+        assert_eq!(closes(&chart, longs).last(), Some(&(opens[2], -8.0)));
+        assert_eq!(
+            update(&mut chart, 3, at(opens[2] + 3 * 86_400, 2.0, 1.0)),
+            Ok(true)
+        );
+        assert_eq!(closes(&chart, shorts).last(), Some(&(opens[2], 10.0)));
+        assert_eq!(closes(&chart, longs).last(), Some(&(opens[2], -10.0)));
+        assert_eq!(
+            update(&mut chart, 4, at(opens[2] + 86_400, 1.0, 1.0)),
+            Err(ExternalStudyError::NonIncreasingTimestamp),
+            "a sample older than the bar's newest sample is rejected"
+        );
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+    }
+
+    #[test]
+    fn samples_at_a_bar_open_and_just_before_the_next_open_share_one_bar() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 2);
+        let times = [opens[0], opens[1] - 1].map(|second| second * NANOS_PER_SECOND);
+        assert_eq!(
+            chart.set_options_volume(41, 1, &times, &[Some(1.0), Some(2.0)], &[None, Some(3.0)]),
+            Ok(true)
+        );
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+        let [calls, puts] = chart.options_volume_series(41).unwrap();
+        let rows = |id| {
+            chart
+                .series_data(id)
+                .iter()
+                .map(|point| (point.time, point.close))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(calls), [(opens[0], 3.0)]);
+        assert_eq!(rows(puts), [(opens[0], -3.0)]);
     }
 }

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use aeris_charts_core::model::data_layer::{SeriesId, SeriesIdError};
 use aeris_charts_core::model::data_validation::{MAX_SAFE_VALUE, MIN_SAFE_VALUE};
-use aeris_charts_core::style::{DEFAULT_WARNING_RGB, ORDER_FLOW_BUY_RGB, ORDER_FLOW_SELL_RGB};
+use aeris_charts_core::style::{DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_WARNING_RGB};
 use aeris_charts_render::color::Color;
 
 use crate::{ChartEngine, PriceFormatKind, SeriesEntry, SeriesKind, SeriesPriceFormat};
@@ -337,14 +337,14 @@ pub struct FootprintVisualOptions {
 impl Default for FootprintVisualOptions {
     fn default() -> Self {
         let buy = Color::rgb(
-            ORDER_FLOW_BUY_RGB.0,
-            ORDER_FLOW_BUY_RGB.1,
-            ORDER_FLOW_BUY_RGB.2,
+            DEFAULT_POSITIVE_RGB.0,
+            DEFAULT_POSITIVE_RGB.1,
+            DEFAULT_POSITIVE_RGB.2,
         );
         let sell = Color::rgb(
-            ORDER_FLOW_SELL_RGB.0,
-            ORDER_FLOW_SELL_RGB.1,
-            ORDER_FLOW_SELL_RGB.2,
+            DEFAULT_NEGATIVE_RGB.0,
+            DEFAULT_NEGATIVE_RGB.1,
+            DEFAULT_NEGATIVE_RGB.2,
         );
         Self {
             cell_mode: FootprintCellMode::BidAsk,
@@ -4456,9 +4456,9 @@ mod tests {
             assert_eq!(
                 color,
                 Color::rgb(
-                    ORDER_FLOW_BUY_RGB.0,
-                    ORDER_FLOW_BUY_RGB.1,
-                    ORDER_FLOW_BUY_RGB.2
+                    DEFAULT_POSITIVE_RGB.0,
+                    DEFAULT_POSITIVE_RGB.1,
+                    DEFAULT_POSITIVE_RGB.2
                 )
             );
         }
@@ -4470,9 +4470,9 @@ mod tests {
             assert_eq!(
                 color,
                 Color::rgb(
-                    ORDER_FLOW_SELL_RGB.0,
-                    ORDER_FLOW_SELL_RGB.1,
-                    ORDER_FLOW_SELL_RGB.2
+                    DEFAULT_NEGATIVE_RGB.0,
+                    DEFAULT_NEGATIVE_RGB.1,
+                    DEFAULT_NEGATIVE_RGB.2
                 )
             );
         }
@@ -6944,7 +6944,8 @@ mod tests {
         );
 
         let (row, dense) = text_at_row(11.0);
-        let expected = (row - crate::frame::DETAIL_ROW_PADDING) / 1.05;
+        // Fitted sizes step by half a CSS px, so panning through autoscale reuses text rasters.
+        let expected = ((row - crate::frame::DETAIL_ROW_PADDING) / 1.05 / 0.5).floor() * 0.5;
         assert!(expected < font && expected >= 8.0, "{expected}");
         assert_eq!(dense.len(), 80, "dense rows still print every number");
         assert!(
@@ -7001,7 +7002,7 @@ mod tests {
             .find(|segment| segment.series_id == Some(0))
             .unwrap();
         let prims = &frame.panes[0].main[segment.start..segment.end];
-        let (r, g, b) = aeris_charts_core::style::DARK_MUTED_RGB;
+        let (r, g, b) = aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB;
         let tiles = prims
             .iter()
             .filter(|primitive| {
@@ -7060,7 +7061,7 @@ mod tests {
                 .count()
         };
         chart.set_theme(crate::ChartTheme::Light);
-        let (r, g, b) = aeris_charts_core::style::LIGHT_RAISED_RGB;
+        let (r, g, b) = aeris_charts_core::style::LIGHT_SURFACE_SECONDARY_RGB;
         assert_eq!(
             count_tiles(&mut chart, Color::rgb(r, g, b)),
             5,
@@ -8199,14 +8200,14 @@ mod tests {
         let dark = |css| Color::parse_css(css).unwrap();
         check(
             &mut chart,
-            dark(aeris_charts_core::style::DARK_MARKET_UP_CSS),
-            dark(aeris_charts_core::style::DARK_MARKET_DOWN_CSS),
+            dark(aeris_charts_core::style::DARK_POSITIVE_CSS),
+            dark(aeris_charts_core::style::DARK_NEGATIVE_CSS),
         );
         chart.set_theme(crate::ChartTheme::Light);
         check(
             &mut chart,
-            dark(aeris_charts_core::style::LIGHT_MARKET_UP_CSS),
-            dark(aeris_charts_core::style::LIGHT_MARKET_DOWN_CSS),
+            dark(aeris_charts_core::style::LIGHT_POSITIVE_CSS),
+            dark(aeris_charts_core::style::LIGHT_NEGATIVE_CSS),
         );
         chart
             .apply_options(r##"{"layout":{"bullishColor":"#123456","bearishColor":"#654321"}}"##)

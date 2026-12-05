@@ -2198,7 +2198,7 @@ impl ChartEngine {
             };
             let market = self.market_colors();
             let sides = [
-                (chrome.bid, chrome.bid_color.as_str(), PRIMARY),
+                (chrome.bid, chrome.bid_color.as_str(), ACCENT),
                 (chrome.ask, chrome.ask_color.as_str(), market.down),
             ];
             for (value, css, fallback) in sides {
@@ -2327,12 +2327,12 @@ impl ChartEngine {
     ) {
         const ANCHOR_RADIUS: f64 = 3.0;
         const ANCHOR_BORDER_WIDTH: f64 = 2.0;
-        const ANCHOR_BORDER: Color = PRIMARY;
+        const ANCHOR_BORDER: Color = ACCENT;
         // The same solid 2 px ring as drawing handles, rounded to whole device pixels.
         let border = (ANCHOR_BORDER_WIDTH * vpr).round().max(1.0);
         let pane = &self.panes[pane_index];
         let anchor_fill = || {
-            let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+            let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
             let background = css_color(
                 &self.options.get().layout.background.color,
                 Color::rgb(fallback.0, fallback.1, fallback.2),

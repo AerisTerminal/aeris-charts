@@ -101,7 +101,7 @@ pub struct PreparedAerisFrame<'a> {
 impl<'a> PreparedAerisFrame<'a> {
     /// A frame with no axis layer — the pane content only.
     pub fn new(frame: &'a ChartFrame) -> Self {
-        let background = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let background = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         Self {
             frame,
             axis_prims: &[],
@@ -113,7 +113,7 @@ impl<'a> PreparedAerisFrame<'a> {
     /// A frame whose complete surface paint is resolved from its owning engine options.
     pub fn from_engine(frame: &'a ChartFrame, engine: &ChartEngine) -> Self {
         let options = &engine.options.get().layout.background;
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         let fallback = Color::rgb(fallback.0, fallback.1, fallback.2);
         let background = if matches!(options.kind.as_str(), "gradient" | "vertical_gradient") {
             Paint::VGradient {
@@ -456,7 +456,7 @@ mod tests {
     fn prepared_frame_resolves_surface_paint_from_aeris_options() {
         let mut engine = ChartEngine::new(200.0, 100.0, 1.0);
         let frame = ChartFrame::default();
-        let surface = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let surface = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         assert_eq!(
             PreparedAerisFrame::from_engine(&frame, &engine).background,
             Paint::Solid(Color::rgb(surface.0, surface.1, surface.2))

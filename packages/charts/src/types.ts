@@ -1486,7 +1486,7 @@ export interface depth_profile_options {
   levels_per_side: number;
   /** Length (CSS px) of the largest drawn level. */
   max_width: number;
-  /** `null` follows the painted theme's `--book-bid-fill` (bid) and `--book-ask-fill` (ask). */
+  /** `null` follows the painted theme's order-book colors: `--positive` (bid) and `--order-book-negative` (ask). */
   bid_rgba: readonly [number, number, number, number] | null;
   ask_rgba: readonly [number, number, number, number] | null;
   /** Multiplies the bar color's alpha. Default 1. */
@@ -2727,7 +2727,7 @@ export interface footprint_series_options {
   negative_delta_color: string;
   /** `null` follows the live chart layout foreground. */
   text_color: string | null;
-  /** Tile behind the printed numbers. `null` follows the theme: the raised tile tone in light, `--surface-secondary` in dark. */
+  /** Tile behind the printed numbers. `null` follows the theme: `--surface-secondary`. */
   cell_color: string | null;
   /** Point-of-control outline. Defaults to the warning token `#ff6900` in both themes. */
   poc_color: string;
@@ -4419,7 +4419,7 @@ export interface trading_style_options {
   buy: string;
   sell: string;
   /** Marker and line color of a resting buy or sell limit (and stop-limit). Defaults follow
-   * the painted surface's `--buy-subtle` / `--sell-subtle`; text and hollow axis tags
+   * the painted surface's `--accent-subtle` / `--negative-subtle`; text and hollow axis tags
    * keep the strong `buy` / `sell` color. */
   buy_limit: string;
   sell_limit: string;

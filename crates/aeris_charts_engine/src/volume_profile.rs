@@ -2,7 +2,7 @@
 use crate::frame::{pane_scale, series_scale_target};
 use crate::native_primitives::NativeSeriesPrimitiveKind;
 use crate::{ChartEngine, NativePrimitiveId, SeriesId};
-use aeris_charts_core::style::{MARKET_DOWN_RGB, MARKET_UP_RGB};
+use aeris_charts_core::style::{DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB};
 use aeris_charts_indicators::volume_profile::{
     MAX_VOLUME_PROFILE_ROWS, ProfileBar, VolumeProfile, volume_profile,
 };
@@ -39,10 +39,10 @@ impl Default for VolumeProfileIndicatorOptions {
             visible: true,
             show_poc: true,
             show_value_area: true,
-            up_color: market_rgba(MARKET_UP_RGB, 0.45),
-            down_color: market_rgba(MARKET_DOWN_RGB, 0.45),
-            value_area_up_color: market_rgba(MARKET_UP_RGB, 0.78),
-            value_area_down_color: market_rgba(MARKET_DOWN_RGB, 0.78),
+            up_color: market_rgba(DEFAULT_POSITIVE_RGB, 0.45),
+            down_color: market_rgba(DEFAULT_NEGATIVE_RGB, 0.45),
+            value_area_up_color: market_rgba(DEFAULT_POSITIVE_RGB, 0.78),
+            value_area_down_color: market_rgba(DEFAULT_NEGATIVE_RGB, 0.78),
             poc_color: "#f5a623".into(),
         }
     }

@@ -260,10 +260,10 @@ test("time and sales is bounded, classified, filtered, and newest first", async 
 });
 
 function count_anchor_border(png) {
-  // Semantic primary #006edd, the selection anchor border.
+  // Semantic accent #0066ff, the selection anchor border.
   let n = 0;
   for (let o = 0; o < png.data.length; o += 4) {
-    if (Math.abs(png.data[o]) <= 30 && Math.abs(png.data[o + 1] - 110) <= 30 && Math.abs(png.data[o + 2] - 221) <= 30) n += 1;
+    if (Math.abs(png.data[o]) <= 30 && Math.abs(png.data[o + 1] - 102) <= 30 && Math.abs(png.data[o + 2] - 255) <= 30) n += 1;
   }
   return n;
 }

@@ -8,6 +8,7 @@
  */
 
 import { attach_native_text_watermark } from "./impl.js";
+import { font_sans } from "./theme.js";
 import type { pane_api, series_api, series_marker } from "./types.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -120,9 +121,8 @@ export interface text_watermark_api {
   detach(): void;
 }
 
-// reference `defaultFontFamily` (helpers/make-font.ts).
-const watermark_default_font_family =
-  "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
+// The design system's `--font-sans`, the chart's default text family.
+const watermark_default_font_family = font_sans;
 
 interface normalized_text_watermark_line {
   text: string;

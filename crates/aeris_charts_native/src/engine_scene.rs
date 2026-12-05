@@ -172,7 +172,7 @@ pub fn parity_engine() -> ChartEngine {
         .options
         .apply_str(
             r##"{
-                "layout":{"background":{"type":"solid","color":"#ffffff"},"textColor":"#191919"},
+                "layout":{"background":{"type":"solid","color":"#ffffff"},"textColor":"#191919","fontFamily":"-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif"},
                 "grid":{"vertLines":{"color":"#d6dcde","visible":true},"horzLines":{"color":"#d6dcde","visible":true}},
                 "leftPriceScale":{"borderColor":"#2b2b43","textColor":"#191919","boldRoundLabels":false},
                 "rightPriceScale":{"borderColor":"#2b2b43","textColor":"#191919","boldRoundLabels":false},

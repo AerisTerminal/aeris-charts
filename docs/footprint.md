@@ -204,8 +204,7 @@ Each cluster takes 90% of its bar slot at every zoom. In the numbers-bar modes (
    keeping the cells' row gap so it reads as a dashed staircase rather than a candle. Only rows
    inside the pane draw;
 2. the `bid × ask` numbers on a per-row tile behind the numbers only, so the histogram stays on
-   the chart surface. The tile is the raised tone `#f0f0f0` in the light theme, where the secondary
-   surface is too close to white to read as a tile, and `--surface-secondary` in the dark theme. Bids are right-aligned and asks left-aligned against the center divider. A single
+   the chart surface. The tile is `--surface-secondary` in both themes. Bids are right-aligned and asks left-aligned against the center divider. A single
    imbalance tints its half cell; a stacked run fills it opaquely. Both print in the strong weight
    in the higher-contrast glyph color;
 3. a per-row total-volume histogram on the right (26% of the cell area) in the dominant side's
@@ -216,8 +215,8 @@ The other modes keep the strip and POC and replace the numbers and histogram as
 listed above. Each footprint series emits its fills first, then outlines, then text. Clusters never
 overlap, so the pixels are unchanged, and batching executors draw a series in a few calls instead
 of one per alternating fill and number (the WebGPU demo frame dropped from 402 to 19 draw calls).
-The sell (bid) side defaults to the order-flow sell token `#d9306a` and the buy (ask) side to the
-order-flow buy token `#006edd` (`order_flow` in `style_tokens.json`). The POC defaults to the
+The sell (bid) side defaults to `--negative` (`#b95d6f`) and the buy (ask) side to `--positive`
+(`#55b891`), the market data pair in `style_tokens.json`. The POC defaults to the
 `warning` token `#ff6900`, which both themes share. Unhighlighted numbers follow the layout
 foreground and retokenize on theme changes. Whole volumes below 100K print
 exactly; larger and fractional volumes use compact forms (`1.5K`, `2.5M`).

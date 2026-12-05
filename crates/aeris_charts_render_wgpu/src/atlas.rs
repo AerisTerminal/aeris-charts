@@ -90,7 +90,50 @@ impl AtlasPacker {
         self.frame_insertions += 1;
         Some(slot)
     }
+
+    /// Rows consumed by the current shelf layout.
+    fn used_height(&self) -> u32 {
+        self.cursor_y + self.shelf_h
+    }
+
+    /// Restart packing for a compaction and lay `slots` out again in order, keeping each one
+    /// whose new shelf stays within `budget_height`. The epoch advances: every earlier slot
+    /// coordinate is stale once the relocated texels land.
+    fn repack(&mut self, slots: &[AtlasSlot], budget_height: u32) -> Vec<Option<AtlasSlot>> {
+        self.reset();
+        self.reset_before_next_frame = false;
+        let mut placed = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let (mut x, mut y, mut shelf) = (self.cursor_x, self.cursor_y, self.shelf_h);
+            if x + slot.w > ATLAS_SIZE {
+                x = 0;
+                y += shelf;
+                shelf = 0;
+            }
+            if y + slot.h > budget_height {
+                placed.push(None);
+                continue;
+            }
+            self.cursor_x = x + slot.w;
+            self.cursor_y = y;
+            self.shelf_h = shelf.max(slot.h);
+            placed.push(Some(AtlasSlot {
+                x,
+                y,
+                w: slot.w,
+                h: slot.h,
+            }));
+        }
+        placed
+    }
 }
+
+/// Packed rows at which the atlas compacts before the next frame, ahead of a mid-frame overflow
+/// that would send the frame to Canvas2D and force a full re-rasterization.
+const COMPACT_AT_HEIGHT: u32 = ATLAS_SIZE / 8 * 7;
+/// Rows the compacted layout may occupy, leaving headroom for runs that enter afterwards.
+const COMPACT_BUDGET_HEIGHT: u32 = ATLAS_SIZE / 8 * 5;
+const _: () = assert!(COMPACT_BUDGET_HEIGHT < COMPACT_AT_HEIGHT && COMPACT_AT_HEIGHT < ATLAS_SIZE);
 
 impl LabelAtlas {
     pub fn new(device: &wgpu::Device) -> Self {
@@ -106,7 +149,9 @@ impl LabelAtlas {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
             // RENDER_ATTACHMENT is required of every `copyExternalImageToTexture` destination.
+            // COPY_SRC lets compaction relocate live runs on the GPU.
             usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
@@ -188,37 +233,108 @@ impl LabelAtlas {
         Some(slot)
     }
 
-    /// Packs the top-left `w` x `h` texels of a browser image source (a host label canvas) as
-    /// straight-alpha sRGB, the same texels `getImageData` returns, but copied on the GPU. A CPU
-    /// readback of a GPU-backed canvas stalls the frame for every newly rasterized label.
+    /// Reserve a `w` x `h` slot for texels the host uploads later with [`Self::upload_external`].
+    /// Rasterizing hosts batch every run of a frame into one staging image and upload it in a
+    /// few region copies: one browser-canvas copy per run stalls the GPU process for each label.
+    pub fn allocate(&mut self, w: u32, h: u32) -> Option<AtlasSlot> {
+        self.allocate_slot(w, h)
+    }
+
+    /// Copy the `region` texels of a browser image source to the same atlas coordinates, as
+    /// straight-alpha sRGB (the texels `getImageData` returns, copied on the GPU).
     #[cfg(target_arch = "wasm32")]
-    pub fn insert_external(
-        &mut self,
+    pub fn upload_external(
+        &self,
         queue: &wgpu::Queue,
-        key: String,
-        w: u32,
-        h: u32,
-        source: &wgpu::CopyExternalImageSourceInfo,
-    ) -> Option<AtlasSlot> {
-        let slot = self.allocate_slot(w, h)?;
+        source: wgpu::ExternalImageSource,
+        region: AtlasSlot,
+    ) {
         queue.copy_external_image_to_texture(
-            source,
+            &wgpu::CopyExternalImageSourceInfo {
+                source,
+                origin: wgpu::Origin2d {
+                    x: region.x,
+                    y: region.y,
+                },
+                flip_y: false,
+            },
             wgpu::CopyExternalImageDestInfo {
                 texture: &self.texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
-                    x: slot.x,
-                    y: slot.y,
+                    x: region.x,
+                    y: region.y,
                     z: 0,
                 },
                 aspect: wgpu::TextureAspect::All,
                 color_space: wgpu::PredefinedColorSpace::Srgb,
                 premultiplied_alpha: false,
             },
-            slot_extent(slot),
+            slot_extent(region),
         );
-        self.entries.insert(key, slot);
-        Some(slot)
+    }
+
+    /// Whether the atlas should compact before the next frame: it is close to full, or the
+    /// previous frame already overflowed and scheduled a reset.
+    pub fn needs_compaction(&self) -> bool {
+        self.packer.reset_before_next_frame || self.packer.used_height() >= COMPACT_AT_HEIGHT
+    }
+
+    /// Relocate the live `slots` (most valuable first) into a compact layout on the GPU, so the
+    /// runs a chart still draws survive an atlas reset without being re-rasterized. Returns
+    /// each slot's new location (`None` when it no longer fits the budget) and the new epoch.
+    /// Call before [`Self::begin_frame`]: the copies are submitted ahead of every later upload
+    /// and draw on the same queue, and the epoch change makes retained groups re-resolve.
+    pub fn compact(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slots: &[AtlasSlot],
+    ) -> (Vec<Option<AtlasSlot>>, u64) {
+        let placed = self.packer.repack(slots, COMPACT_BUDGET_HEIGHT);
+        self.entries.clear();
+        let height = self.packer.used_height();
+        if height > 0 {
+            // A texture cannot copy onto itself, so the kept runs pack into a staging texture
+            // sized to the new layout and return in one copy.
+            let staging = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("label_atlas_compaction"),
+                size: wgpu::Extent3d {
+                    width: ATLAS_SIZE,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("label_atlas_compaction"),
+            });
+            for (from, to) in slots.iter().zip(&placed) {
+                if let Some(to) = to {
+                    encoder.copy_texture_to_texture(
+                        texel_origin(&self.texture, from.x, from.y),
+                        texel_origin(&staging, to.x, to.y),
+                        slot_extent(*to),
+                    );
+                }
+            }
+            encoder.copy_texture_to_texture(
+                texel_origin(&staging, 0, 0),
+                texel_origin(&self.texture, 0, 0),
+                wgpu::Extent3d {
+                    width: ATLAS_SIZE,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(encoder.finish()));
+        }
+        (placed, self.packer.epoch)
     }
 
     fn allocate_slot(&mut self, w: u32, h: u32) -> Option<AtlasSlot> {
@@ -232,6 +348,15 @@ impl LabelAtlas {
             self.entries.clear();
         }
         Some(slot)
+    }
+}
+
+fn texel_origin(texture: &wgpu::Texture, x: u32, y: u32) -> wgpu::TexelCopyTextureInfo<'_> {
+    wgpu::TexelCopyTextureInfo {
+        texture,
+        mip_level: 0,
+        origin: wgpu::Origin3d { x, y, z: 0 },
+        aspect: wgpu::TextureAspect::All,
     }
 }
 
@@ -262,6 +387,47 @@ mod tests {
         assert_eq!(packer.epoch, 1);
         assert_eq!(packer.allocate(1, 1).unwrap().x, 0);
         assert!(packer.cursor_x <= ATLAS_SIZE && packer.cursor_y <= ATLAS_SIZE);
+    }
+
+    #[test]
+    fn repack_keeps_slots_in_order_within_the_budget_and_clears_the_pending_reset() {
+        let mut packer = AtlasPacker::default();
+        packer.begin_frame();
+        packer.allocate(ATLAS_SIZE, ATLAS_SIZE).unwrap();
+        assert!(packer.allocate(1, 1).is_none());
+        assert!(packer.reset_before_next_frame);
+
+        let slot = |w, h| AtlasSlot { x: 7, y: 9, w, h };
+        let wide = ATLAS_SIZE / 2 + 1;
+        let placed = packer.repack(&[slot(wide, 10), slot(wide, 20), slot(wide, 11)], 40);
+        assert_eq!(
+            placed[0],
+            Some(AtlasSlot {
+                x: 0,
+                y: 0,
+                w: wide,
+                h: 10
+            })
+        );
+        // Each wide run needs its own shelf: the second fits at row 10, while the third would
+        // end at row 41, past the 40-row budget, so it is dropped.
+        assert_eq!(
+            placed[1],
+            Some(AtlasSlot {
+                x: 0,
+                y: 10,
+                w: wide,
+                h: 20
+            })
+        );
+        assert_eq!(placed[2], None);
+        assert_eq!(packer.epoch, 1);
+        assert_eq!(packer.used_height(), 30);
+        assert!(!packer.reset_before_next_frame);
+        assert!(
+            !packer.begin_frame(),
+            "a compaction replaces the deferred reset"
+        );
     }
 
     #[test]

@@ -1101,7 +1101,7 @@ impl DrawingTextVAlign {
 }
 
 /// Canonical interactive primary used by drawing strokes and handles.
-pub const DRAWING_DEFAULT_COLOR: &str = aeris_charts_core::style::DEFAULT_PRIMARY_CSS;
+pub const DRAWING_DEFAULT_COLOR: &str = aeris_charts_core::style::DEFAULT_ACCENT_CSS;
 
 /// An engine-owned drawing. Colors follow the series pattern: stored verbatim as CSS strings
 /// and parsed at render time (`None`/unparseable falls back to the follow behavior documented

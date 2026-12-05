@@ -840,7 +840,7 @@ pub fn render_engine(chart: &mut ChartEngine) -> TinySkiaCanvas {
     install_native_text_measure(chart);
     let frame = chart.build_frame();
     let options = chart.options.get();
-    let default_surface = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+    let default_surface = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
     let background = Color::parse_css(&options.layout.background.color).unwrap_or(Color::rgb(
         default_surface.0,
         default_surface.1,
@@ -1124,7 +1124,7 @@ pub fn prepare_engine_image(
         |text, bold| axis_text_width(text, bold, axis_size, &family),
         |text, bold| axis_text_width(text, bold, countdown_size, &family),
     );
-    let default_surface = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+    let default_surface = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
     let background = Color::parse_css(&chart.options.get().layout.background.color).unwrap_or(
         Color::rgb(default_surface.0, default_surface.1, default_surface.2),
     );
@@ -2698,7 +2698,7 @@ mod tests {
             .unwrap();
 
         let canvas = render_engine(&mut chart);
-        let expected = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let expected = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         assert_eq!(
             canvas.pixel_rgba(0, 0),
             [expected.0, expected.1, expected.2, 0xff]

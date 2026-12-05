@@ -25,13 +25,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::style::{
-    DARK_ACCENT_CSS, DARK_BORDER_CSS, DARK_CROSSHAIR_LABEL_CSS, DARK_CROSSHAIR_LINE_CSS,
-    DARK_FOREGROUND_CSS, DARK_MARKET_DOWN_CSS, DARK_MARKET_UP_CSS, DARK_MUTED_FOREGROUND_CSS,
-    DARK_SURFACE_CSS, DEFAULT_ACCENT_CSS, DEFAULT_BORDER_CSS, DEFAULT_CROSSHAIR_LABEL_CSS,
-    DEFAULT_CROSSHAIR_LINE_CSS, DEFAULT_FOREGROUND_CSS, DEFAULT_MARKET_DOWN_CSS,
-    DEFAULT_MARKET_UP_CSS, DEFAULT_MUTED_FOREGROUND_CSS, DEFAULT_SURFACE_CSS, LIGHT_ACCENT_CSS,
-    LIGHT_BORDER_CSS, LIGHT_CROSSHAIR_LABEL_CSS, LIGHT_CROSSHAIR_LINE_CSS, LIGHT_FOREGROUND_CSS,
-    LIGHT_MARKET_DOWN_CSS, LIGHT_MARKET_UP_CSS, LIGHT_MUTED_FOREGROUND_CSS, LIGHT_SURFACE_CSS,
+    DARK_BORDER_DIVIDER_CSS, DARK_BORDER_PRIMARY_CSS, DARK_CROSSHAIR_CSS, DARK_CROSSHAIR_LABEL_CSS,
+    DARK_NEGATIVE_CSS, DARK_POSITIVE_CSS, DARK_SEPARATOR_HOVER_CSS, DARK_SURFACE_PRIMARY_CSS,
+    DARK_TEXT_DEFAULT_CSS, DARK_TEXT_SECONDARY_CSS, DEFAULT_BORDER_DIVIDER_CSS,
+    DEFAULT_BORDER_PRIMARY_CSS, DEFAULT_CROSSHAIR_CSS, DEFAULT_CROSSHAIR_LABEL_CSS,
+    DEFAULT_NEGATIVE_CSS, DEFAULT_POSITIVE_CSS, DEFAULT_SEPARATOR_HOVER_CSS,
+    DEFAULT_SURFACE_PRIMARY_CSS, DEFAULT_TEXT_DEFAULT_CSS, DEFAULT_TEXT_SECONDARY_CSS, FONT_SANS,
+    LIGHT_BORDER_DIVIDER_CSS, LIGHT_BORDER_PRIMARY_CSS, LIGHT_CROSSHAIR_CSS,
+    LIGHT_CROSSHAIR_LABEL_CSS, LIGHT_NEGATIVE_CSS, LIGHT_POSITIVE_CSS, LIGHT_SEPARATOR_HOVER_CSS,
+    LIGHT_SURFACE_PRIMARY_CSS, LIGHT_TEXT_DEFAULT_CSS, LIGHT_TEXT_SECONDARY_CSS,
 };
 
 /// Aeris-owned application color mode. Hosts select a mode; Aeris resolves every chart color
@@ -54,38 +56,44 @@ impl Default for ChartTheme {
 /// Complete cosmetic patch for one canonical Aeris theme.
 #[must_use]
 pub fn chart_theme_patch(theme: ChartTheme) -> Value {
+    // Design-system roles: the pane is `surface-primary` with `text-default` content text; axis
+    // edges and pane separators are `border-primary` edges whose hover is `border-primary-hover`;
+    // grid lines are hairline rules (`border-divider`); candles use `positive` / `negative`.
     let (
         surface,
-        foreground,
-        muted_foreground,
+        text,
+        secondary_text,
         border,
-        accent,
+        divider,
+        separator_hover,
         crosshair_line,
         crosshair_label,
-        bullish,
-        bearish,
+        positive,
+        negative,
     ) = match theme {
         ChartTheme::Light => (
-            LIGHT_SURFACE_CSS,
-            LIGHT_FOREGROUND_CSS,
-            LIGHT_MUTED_FOREGROUND_CSS,
-            LIGHT_BORDER_CSS,
-            LIGHT_ACCENT_CSS,
-            LIGHT_CROSSHAIR_LINE_CSS,
+            LIGHT_SURFACE_PRIMARY_CSS,
+            LIGHT_TEXT_DEFAULT_CSS,
+            LIGHT_TEXT_SECONDARY_CSS,
+            LIGHT_BORDER_PRIMARY_CSS,
+            LIGHT_BORDER_DIVIDER_CSS,
+            LIGHT_SEPARATOR_HOVER_CSS,
+            LIGHT_CROSSHAIR_CSS,
             LIGHT_CROSSHAIR_LABEL_CSS,
-            LIGHT_MARKET_UP_CSS,
-            LIGHT_MARKET_DOWN_CSS,
+            LIGHT_POSITIVE_CSS,
+            LIGHT_NEGATIVE_CSS,
         ),
         ChartTheme::Dark => (
-            DARK_SURFACE_CSS,
-            DARK_FOREGROUND_CSS,
-            DARK_MUTED_FOREGROUND_CSS,
-            DARK_BORDER_CSS,
-            DARK_ACCENT_CSS,
-            DARK_CROSSHAIR_LINE_CSS,
+            DARK_SURFACE_PRIMARY_CSS,
+            DARK_TEXT_DEFAULT_CSS,
+            DARK_TEXT_SECONDARY_CSS,
+            DARK_BORDER_PRIMARY_CSS,
+            DARK_BORDER_DIVIDER_CSS,
+            DARK_SEPARATOR_HOVER_CSS,
+            DARK_CROSSHAIR_CSS,
             DARK_CROSSHAIR_LABEL_CSS,
-            DARK_MARKET_UP_CSS,
-            DARK_MARKET_DOWN_CSS,
+            DARK_POSITIVE_CSS,
+            DARK_NEGATIVE_CSS,
         ),
     };
     serde_json::json!({
@@ -96,25 +104,25 @@ pub fn chart_theme_patch(theme: ChartTheme) -> Value {
                 "topColor": surface,
                 "bottomColor": surface
             },
-            "textColor": foreground,
-            "mutedTextColor": muted_foreground,
-            "bullishColor": bullish,
-            "bearishColor": bearish,
+            "textColor": text,
+            "mutedTextColor": secondary_text,
+            "bullishColor": positive,
+            "bearishColor": negative,
             "panes": {
                 "separatorColor": border,
-                "separatorHoverColor": accent
+                "separatorHoverColor": separator_hover
             }
         },
         "grid": {
-            "vertLines": { "color": border },
-            "horzLines": { "color": border }
+            "vertLines": { "color": divider },
+            "horzLines": { "color": divider }
         },
         "crosshair": {
             "vertLine": { "color": crosshair_line, "labelBackgroundColor": crosshair_label },
             "horzLine": { "color": crosshair_line, "labelBackgroundColor": crosshair_label }
         },
-        "leftPriceScale": { "borderColor": border, "textColor": foreground },
-        "rightPriceScale": { "borderColor": border, "textColor": foreground },
+        "leftPriceScale": { "borderColor": border, "textColor": text },
+        "rightPriceScale": { "borderColor": border, "textColor": text },
         "timeScale": { "borderColor": border }
     })
 }
@@ -136,29 +144,29 @@ pub mod crosshair_mode {
 }
 
 fn surface_color() -> String {
-    DEFAULT_SURFACE_CSS.into()
+    DEFAULT_SURFACE_PRIMARY_CSS.into()
 }
 fn text_color() -> String {
-    DEFAULT_FOREGROUND_CSS.into()
+    DEFAULT_TEXT_DEFAULT_CSS.into()
 }
 fn muted_text_color() -> String {
-    DEFAULT_MUTED_FOREGROUND_CSS.into()
+    DEFAULT_TEXT_SECONDARY_CSS.into()
 }
 fn grid_color() -> String {
-    DEFAULT_BORDER_CSS.into()
+    DEFAULT_BORDER_DIVIDER_CSS.into()
 }
 fn crosshair_color() -> String {
-    DEFAULT_CROSSHAIR_LINE_CSS.into()
+    DEFAULT_CROSSHAIR_CSS.into()
 }
 fn crosshair_label_bg() -> String {
     DEFAULT_CROSSHAIR_LABEL_CSS.into()
 }
 fn axis_border_color() -> String {
-    DEFAULT_BORDER_CSS.into()
+    DEFAULT_BORDER_PRIMARY_CSS.into()
 }
 fn default_font_family() -> String {
-    // `helpers/make-font.ts` defaultFontFamily.
-    "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif".into()
+    // The design system's `--font-sans`; hosts that ship the face get it, others the fallback.
+    FONT_SANS.into()
 }
 
 /// `layout.background` — solid only for now (reference also has a vertical gradient variant).
@@ -204,7 +212,7 @@ impl Default for PanesOptions {
     fn default() -> Self {
         Self {
             separator_color: String::new(),
-            separator_hover_color: DEFAULT_ACCENT_CSS.into(),
+            separator_hover_color: DEFAULT_SEPARATOR_HOVER_CSS.into(),
         }
     }
 }
@@ -252,8 +260,8 @@ impl Default for LayoutOptions {
             background: BackgroundOptions::default(),
             text_color: text_color(),
             muted_text_color: muted_text_color(),
-            bullish_color: DEFAULT_MARKET_UP_CSS.into(),
-            bearish_color: DEFAULT_MARKET_DOWN_CSS.into(),
+            bullish_color: DEFAULT_POSITIVE_CSS.into(),
+            bearish_color: DEFAULT_NEGATIVE_CSS.into(),
             font_size: 12.0,
             font_family: default_font_family(),
             font_weight: 400,
@@ -910,12 +918,12 @@ mod tests {
     #[test]
     fn defaults_match_aeris_style() {
         let o = ChartOptions::default();
-        assert_eq!(o.layout.background.color, DEFAULT_SURFACE_CSS);
-        assert_eq!(o.layout.text_color, DEFAULT_FOREGROUND_CSS);
-        assert_eq!(o.layout.muted_text_color, DEFAULT_MUTED_FOREGROUND_CSS);
+        assert_eq!(o.layout.background.color, DEFAULT_SURFACE_PRIMARY_CSS);
+        assert_eq!(o.layout.text_color, DEFAULT_TEXT_DEFAULT_CSS);
+        assert_eq!(o.layout.muted_text_color, DEFAULT_TEXT_SECONDARY_CSS);
         assert_eq!(o.layout.font_size, 12.0);
         assert_eq!(o.layout.font_weight, 400);
-        assert_eq!(o.grid.vert_lines.color, DEFAULT_BORDER_CSS);
+        assert_eq!(o.grid.vert_lines.color, DEFAULT_BORDER_DIVIDER_CSS);
         assert_eq!(o.grid.horz_lines.style, line_style::DASHED);
         assert!(!o.grid.vert_lines.visible);
         assert!(!o.grid.horz_lines.visible);
@@ -923,7 +931,7 @@ mod tests {
         assert!(!o.crosshair.do_not_snap_to_hidden_series_indices);
         assert_eq!(o.crosshair.vert_line.style, line_style::DASHED);
         assert_eq!(o.crosshair.horz_line.style, line_style::DASHED);
-        assert_eq!(o.crosshair.vert_line.color, DEFAULT_CROSSHAIR_LINE_CSS);
+        assert_eq!(o.crosshair.vert_line.color, DEFAULT_CROSSHAIR_CSS);
         assert_eq!(
             o.crosshair.horz_line.label_background_color,
             DEFAULT_CROSSHAIR_LABEL_CSS
@@ -937,10 +945,10 @@ mod tests {
         assert!(!o.left_price_scale.visible);
         assert!(o.right_price_scale.border_visible);
         assert!(o.left_price_scale.border_visible);
-        assert_eq!(o.right_price_scale.border_color, DEFAULT_BORDER_CSS);
-        assert_eq!(o.left_price_scale.border_color, DEFAULT_BORDER_CSS);
+        assert_eq!(o.right_price_scale.border_color, DEFAULT_BORDER_PRIMARY_CSS);
+        assert_eq!(o.left_price_scale.border_color, DEFAULT_BORDER_PRIMARY_CSS);
         assert!(o.time_scale.border_visible);
-        assert_eq!(o.time_scale.border_color, DEFAULT_BORDER_CSS);
+        assert_eq!(o.time_scale.border_color, DEFAULT_BORDER_PRIMARY_CSS);
         // Watermark defaults: hidden, transparent, 48px centered (reference v4).
         assert!(!o.watermark.visible);
         assert_eq!(o.watermark.color, "rgba(0, 0, 0, 0)");
@@ -954,40 +962,43 @@ mod tests {
         let mut store = ChartOptionsStore::new();
         store.apply(&chart_theme_patch(ChartTheme::Light));
         let light = store.get();
-        assert_eq!(light.layout.background.color, LIGHT_SURFACE_CSS);
-        assert_eq!(light.layout.text_color, LIGHT_FOREGROUND_CSS);
-        assert_eq!(light.layout.muted_text_color, LIGHT_MUTED_FOREGROUND_CSS);
-        assert_eq!(light.layout.bullish_color, LIGHT_MARKET_UP_CSS);
-        assert_eq!(light.layout.bearish_color, LIGHT_MARKET_DOWN_CSS);
-        assert_eq!(light.grid.vert_lines.color, LIGHT_BORDER_CSS);
-        assert_eq!(light.crosshair.vert_line.color, LIGHT_CROSSHAIR_LINE_CSS);
+        assert_eq!(light.layout.background.color, LIGHT_SURFACE_PRIMARY_CSS);
+        assert_eq!(light.layout.text_color, LIGHT_TEXT_DEFAULT_CSS);
+        assert_eq!(light.layout.muted_text_color, LIGHT_TEXT_SECONDARY_CSS);
+        assert_eq!(light.layout.bullish_color, LIGHT_POSITIVE_CSS);
+        assert_eq!(light.layout.bearish_color, LIGHT_NEGATIVE_CSS);
+        assert_eq!(light.grid.vert_lines.color, LIGHT_BORDER_DIVIDER_CSS);
+        assert_eq!(light.crosshair.vert_line.color, LIGHT_CROSSHAIR_CSS);
         assert_eq!(
             light.crosshair.vert_line.label_background_color,
             LIGHT_CROSSHAIR_LABEL_CSS
         );
-        assert_eq!(light.right_price_scale.border_color, LIGHT_BORDER_CSS);
+        assert_eq!(
+            light.right_price_scale.border_color,
+            LIGHT_BORDER_PRIMARY_CSS
+        );
         assert_eq!(
             light.right_price_scale.text_color.as_deref(),
-            Some(LIGHT_FOREGROUND_CSS)
+            Some(LIGHT_TEXT_DEFAULT_CSS)
         );
 
         store.apply(&chart_theme_patch(ChartTheme::Dark));
         let dark = store.get();
-        assert_eq!(dark.layout.background.color, DARK_SURFACE_CSS);
-        assert_eq!(dark.layout.text_color, DARK_FOREGROUND_CSS);
-        assert_eq!(dark.layout.muted_text_color, DARK_MUTED_FOREGROUND_CSS);
-        assert_eq!(dark.layout.bullish_color, DARK_MARKET_UP_CSS);
-        assert_eq!(dark.layout.bearish_color, DARK_MARKET_DOWN_CSS);
-        assert_eq!(dark.grid.vert_lines.color, DARK_BORDER_CSS);
-        assert_eq!(dark.crosshair.vert_line.color, DARK_CROSSHAIR_LINE_CSS);
+        assert_eq!(dark.layout.background.color, DARK_SURFACE_PRIMARY_CSS);
+        assert_eq!(dark.layout.text_color, DARK_TEXT_DEFAULT_CSS);
+        assert_eq!(dark.layout.muted_text_color, DARK_TEXT_SECONDARY_CSS);
+        assert_eq!(dark.layout.bullish_color, DARK_POSITIVE_CSS);
+        assert_eq!(dark.layout.bearish_color, DARK_NEGATIVE_CSS);
+        assert_eq!(dark.grid.vert_lines.color, DARK_BORDER_DIVIDER_CSS);
+        assert_eq!(dark.crosshair.vert_line.color, DARK_CROSSHAIR_CSS);
         assert_eq!(
             dark.crosshair.vert_line.label_background_color,
             DARK_CROSSHAIR_LABEL_CSS
         );
-        assert_eq!(dark.right_price_scale.border_color, DARK_BORDER_CSS);
+        assert_eq!(dark.right_price_scale.border_color, DARK_BORDER_PRIMARY_CSS);
         assert_eq!(
             dark.right_price_scale.text_color.as_deref(),
-            Some(DARK_FOREGROUND_CSS)
+            Some(DARK_TEXT_DEFAULT_CSS)
         );
     }
 
@@ -1034,23 +1045,26 @@ mod tests {
         store.reset_style_to_defaults(ChartTheme::Light);
 
         let options = store.get();
-        assert_eq!(options.layout.background.color, LIGHT_SURFACE_CSS);
-        assert_eq!(options.layout.text_color, LIGHT_FOREGROUND_CSS);
+        assert_eq!(options.layout.background.color, LIGHT_SURFACE_PRIMARY_CSS);
+        assert_eq!(options.layout.text_color, LIGHT_TEXT_DEFAULT_CSS);
         assert_eq!(options.layout.font_size, 12.0);
         assert_eq!(options.layout.panes.separator_color, "");
-        assert_eq!(options.grid.vert_lines.color, LIGHT_BORDER_CSS);
+        assert_eq!(options.grid.vert_lines.color, LIGHT_BORDER_DIVIDER_CSS);
         assert!(!options.grid.vert_lines.visible);
-        assert_eq!(options.crosshair.vert_line.color, LIGHT_CROSSHAIR_LINE_CSS);
+        assert_eq!(options.crosshair.vert_line.color, LIGHT_CROSSHAIR_CSS);
         assert_eq!(options.crosshair.vert_line.width, 1.0);
         assert_eq!(options.crosshair.mode, crosshair_mode::HIDDEN);
         assert!(options.crosshair.do_not_snap_to_hidden_series_indices);
-        assert_eq!(options.right_price_scale.border_color, LIGHT_BORDER_CSS);
+        assert_eq!(
+            options.right_price_scale.border_color,
+            LIGHT_BORDER_PRIMARY_CSS
+        );
         assert_eq!(options.right_price_scale.text_color, None);
         assert!(!options.right_price_scale.visible);
         assert!(!options.right_price_scale.align_labels);
         assert!(options.right_price_scale.entire_text_only);
         assert_eq!(options.right_price_scale.minimum_width, 88.0);
-        assert_eq!(options.time_scale.border_color, LIGHT_BORDER_CSS);
+        assert_eq!(options.time_scale.border_color, LIGHT_BORDER_PRIMARY_CSS);
         assert!(options.watermark.visible);
         assert_eq!(options.watermark.text, "KEEP ME");
         assert_eq!(options.watermark.color, "rgba(0, 0, 0, 0)");
@@ -1118,9 +1132,9 @@ mod tests {
         // untouched siblings survive: strip visibility and the other border options
         assert!(o.right_price_scale.visible);
         assert!(o.right_price_scale.border_visible);
-        assert_eq!(o.left_price_scale.border_color, DEFAULT_BORDER_CSS);
+        assert_eq!(o.left_price_scale.border_color, DEFAULT_BORDER_PRIMARY_CSS);
         assert!(!o.time_scale.border_visible);
-        assert_eq!(o.time_scale.border_color, DEFAULT_BORDER_CSS);
+        assert_eq!(o.time_scale.border_color, DEFAULT_BORDER_PRIMARY_CSS);
     }
 
     #[test]
@@ -1134,7 +1148,7 @@ mod tests {
         assert_eq!(o.grid.vert_lines.style, line_style::DASHED);
         assert!(!o.grid.vert_lines.visible);
         // ...and the neighbouring family is untouched.
-        assert_eq!(o.grid.horz_lines.color, DEFAULT_BORDER_CSS);
+        assert_eq!(o.grid.horz_lines.color, DEFAULT_BORDER_DIVIDER_CSS);
     }
 
     #[test]
@@ -1147,7 +1161,7 @@ mod tests {
         assert_eq!(o.grid.vert_lines.color, "#111111");
         assert_eq!(o.crosshair.mode, crosshair_mode::NORMAL);
         // and unrelated defaults remain
-        assert_eq!(o.layout.background.color, DEFAULT_SURFACE_CSS);
+        assert_eq!(o.layout.background.color, DEFAULT_SURFACE_PRIMARY_CSS);
     }
 
     #[test]

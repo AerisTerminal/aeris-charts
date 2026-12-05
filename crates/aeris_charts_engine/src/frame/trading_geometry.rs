@@ -2,8 +2,8 @@ use super::*;
 use crate::Pane;
 use crate::trading::{OrderRole, OrderSide, OrderStatus, PositionSide, TradingGroupVisualState};
 use aeris_charts_core::style::{
-    DARK_BUY_SUBTLE_RGB, DARK_SELL_SUBTLE_RGB, LIGHT_BUY_SUBTLE_RGB, LIGHT_SELL_SUBTLE_RGB,
-    RADIUS_SMALL,
+    DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB, LIGHT_ACCENT_SUBTLE_RGB,
+    LIGHT_NEGATIVE_SUBTLE_RGB, RADIUS_MD,
 };
 
 #[derive(Clone, Copy)]
@@ -197,10 +197,10 @@ impl ChartEngine {
         let style = &self.trading_style();
         let light = self.surface_theme() == crate::ChartTheme::Light;
         let (configured, rgb) = match (order.side, light) {
-            (OrderSide::Buy, true) => (style.buy_limit, LIGHT_BUY_SUBTLE_RGB),
-            (OrderSide::Buy, false) => (style.buy_limit, DARK_BUY_SUBTLE_RGB),
-            (OrderSide::Sell, true) => (style.sell_limit, LIGHT_SELL_SUBTLE_RGB),
-            (OrderSide::Sell, false) => (style.sell_limit, DARK_SELL_SUBTLE_RGB),
+            (OrderSide::Buy, true) => (style.buy_limit, LIGHT_ACCENT_SUBTLE_RGB),
+            (OrderSide::Buy, false) => (style.buy_limit, DARK_ACCENT_SUBTLE_RGB),
+            (OrderSide::Sell, true) => (style.sell_limit, LIGHT_NEGATIVE_SUBTLE_RGB),
+            (OrderSide::Sell, false) => (style.sell_limit, DARK_NEGATIVE_SUBTLE_RGB),
         };
         Some(configured.unwrap_or(Color::rgb(rgb.0, rgb.1, rgb.2)))
     }
@@ -552,7 +552,7 @@ impl ChartEngine {
     }
 
     pub(crate) fn trading_chip_background(&self) -> Color {
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         Color::parse_css(&self.options.get().layout.background.color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
             .solid()
@@ -1464,7 +1464,7 @@ impl ChartEngine {
     ) {
         let font_size = self.options.get().layout.font_size;
         let height = Self::trading_tooltip_height(font_size);
-        let radius = (RADIUS_SMALL * hpr.min(vpr)) as f32;
+        let radius = (RADIUS_MD * hpr.min(vpr)) as f32;
         let width = self.measure_text_run(
             text,
             font_size,
@@ -1776,8 +1776,8 @@ impl ChartEngine {
             if let Some(index) = self.time_to_index(time, true) {
                 let x = self.time_scale.index_to_coordinate(index);
                 let color = Color::parse_css(match self.theme {
-                    crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_PRIMARY_CSS,
-                    crate::ChartTheme::Dark => aeris_charts_core::style::DARK_PRIMARY_CSS,
+                    crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_ACCENT_CSS,
+                    crate::ChartTheme::Dark => aeris_charts_core::style::DARK_ACCENT_CSS,
                 })
                 .unwrap_or(self.trading_style().control);
                 lines.push(Prim::VLine {

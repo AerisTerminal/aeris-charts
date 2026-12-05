@@ -4166,12 +4166,12 @@ mod tests {
     }
 
     fn overlay_anchor_discs(chart: &mut ChartEngine) -> usize {
-        use aeris_charts_core::style::DEFAULT_PRIMARY_RGB;
+        use aeris_charts_core::style::DEFAULT_ACCENT_RGB;
         use aeris_charts_render::{color::Color, draw_list::Prim};
         let border = Color::rgb(
-            DEFAULT_PRIMARY_RGB.0,
-            DEFAULT_PRIMARY_RGB.1,
-            DEFAULT_PRIMARY_RGB.2,
+            DEFAULT_ACCENT_RGB.0,
+            DEFAULT_ACCENT_RGB.1,
+            DEFAULT_ACCENT_RGB.2,
         );
         chart.build_frame().panes[0]
             .main
@@ -6105,7 +6105,7 @@ mod tests {
 
     #[test]
     fn touch_drawing_paints_an_accent_reticle_and_mouse_drawing_does_not() {
-        let primary = Color::parse_css(aeris_charts_core::style::LIGHT_PRIMARY_CSS).unwrap();
+        let primary = Color::parse_css(aeris_charts_core::style::LIGHT_ACCENT_CSS).unwrap();
         let reticle = |chart: &mut ChartEngine| {
             let frame = chart.build_frame();
             let main = &frame.panes[0].main;

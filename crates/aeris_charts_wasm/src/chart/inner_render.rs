@@ -158,6 +158,11 @@ impl ChartInner {
             let text_runs = &mut self.text_runs;
             let mut atlas = shared.atlas.borrow_mut();
             let mut image_atlas = shared.image_atlas.borrow_mut();
+            if atlas.needs_compaction()
+                && let Some(runs) = text_runs.as_mut()
+            {
+                runs.compact_atlas(&mut atlas, &shared.device, &shared.queue);
+            }
             atlas.begin_frame();
             image_atlas.begin_frame();
             let atlas_changed = self.gpu_atlas_epoch != atlas.epoch();
@@ -284,6 +289,11 @@ impl ChartInner {
                     axis_group.key ^= TEXT_FAILED_KEY_BIT;
                     text_failed = true;
                 }
+            }
+            // Runs rasterized while lowering reach the atlas in one batch, ahead of the draw
+            // submit on the same queue (and harmless when the frame falls back to Canvas2D).
+            if let Some(runs) = self.text_runs.as_mut() {
+                runs.flush_uploads(&atlas, queue);
             }
             let atlas_valid = atlas.frame_valid() && image_atlas.frame_valid() && !text_failed;
             drop(atlas);
@@ -675,7 +685,7 @@ impl GroupLowering<'_> {
         let mut resolve_text = |prim: &Prim| {
             let instance = text_runs
                 .as_mut()
-                .and_then(|runs| runs.resolve(atlas, queue, prim));
+                .and_then(|runs| runs.resolve(atlas, prim));
             if instance.is_none()
                 && matches!(prim, Prim::Text { text, .. } | Prim::RotatedText { text, .. } if !text.trim().is_empty())
             {
@@ -690,7 +700,7 @@ impl GroupLowering<'_> {
 }
 
 fn resolved_surface_color(css: &str) -> Color {
-    let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+    let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
     Color::parse_css(css).unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
 }
 
@@ -700,7 +710,7 @@ mod style_tests {
 
     #[test]
     fn malformed_surface_css_falls_back_to_the_canonical_aeris_surface() {
-        let expected = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let expected = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         assert_eq!(
             resolved_surface_color("not-a-color"),
             Color::rgb(expected.0, expected.1, expected.2)

@@ -83,13 +83,13 @@
     },
     {
       "path": "theme.d.ts",
-      "bytes": 2558,
-      "sha256": "a778ba4cd73b9174089d4956f606a0415702a0c461764fa86df68b82a90ae132"
+      "bytes": 2985,
+      "sha256": "94cb324f54c9eb0efad85333fba8eb13d09d0a35030dab957c9f88e28d90d2e4"
     },
     {
       "path": "types.d.ts",
-      "bytes": 240711,
-      "sha256": "535870981d449bdf1fdf89f5c5357e6bb61270795195cb64000ba3b36a6b3b28"
+      "bytes": 240699,
+      "sha256": "3c3f05d447cc11d0cc061a6e89b3e4a96562d82cb3054b66926c4e42d4eceebf"
     }
   ]
 }

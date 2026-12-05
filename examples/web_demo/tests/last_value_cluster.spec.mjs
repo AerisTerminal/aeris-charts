@@ -8,7 +8,7 @@ import { PNG } from "pngjs";
 
 const LABEL = [247, 82, 95]; // #f7525f — the deterministic final DOWN bar's label color
 const CHIP = LABEL; // the title chip shares the main label color by default
-const BORDER = [60, 60, 60]; // #3c3c3c - dark axis border
+const BORDER = [51, 51, 51]; // #333333 - dark axis border (`--border-primary`)
 const ROW = 15; // 11px axis text + 2*2 padding (compact price row)
 const ROW_CD = 14; // 10px countdown text + 2*2 padding
 
@@ -700,7 +700,7 @@ test("price and countdown chips share an exact edge at any DPR (no attachment ga
       const close = last.close - 2;
       window.__cluster_close = close;
       window.__main.update({ time: now, open: last.close, high: last.close + 0.6, low: close - 0.6, close });
-      window.__main.apply_options({ title: "Aeris", title_visible: true, countdown_visible: true, price_line_visible: false });
+      window.__main.apply_options({ down_color: "#f7525f", title: "Aeris", title_visible: true, countdown_visible: true, price_line_visible: false });
     });
     // Isolate the cluster under test: a second visible series' own cluster would share the
     // strip (and its white glyphs would cross the probe column), so hide the demo SMA.

@@ -23,9 +23,9 @@ use aeris_charts_core::model::plot_list::{MismatchDirection, PlotListView, PlotV
 use aeris_charts_core::model::price_range::PriceRange;
 use aeris_charts_core::scale::price_scale_core::{PriceScaleCore, PriceScaleMode};
 use aeris_charts_core::style::{
-    AREA_FILL_FAINT_ALPHA, AREA_FILL_STRONG_ALPHA, DEFAULT_BORDER_RGB, DEFAULT_CROSSHAIR_LABEL_RGB,
-    DEFAULT_CROSSHAIR_LINE_ALPHA, DEFAULT_CROSSHAIR_LINE_RGB, DEFAULT_PRIMARY_RGB, MARKET_DOWN_RGB,
-    MARKET_UP_RGB, MARKET_VOLUME_ALPHA,
+    AREA_FILL_FAINT_ALPHA, AREA_FILL_STRONG_ALPHA, DEFAULT_ACCENT_RGB, DEFAULT_BORDER_DIVIDER_RGB,
+    DEFAULT_CROSSHAIR_LABEL_RGB, DEFAULT_CROSSHAIR_RGB, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB,
+    MARKET_VOLUME_ALPHA,
 };
 use aeris_charts_render::bars::{BarItem, BarsParams, build_bars};
 use aeris_charts_render::candles::{CandleItem, CandlesParams, build_candles};
@@ -59,6 +59,7 @@ mod tests;
 mod tpo_geometry;
 mod trading_geometry;
 
+pub(crate) use axis::median_bar_interval;
 pub(crate) use drawings::stat_label_height;
 #[cfg(test)]
 pub(crate) use footprint_geometry::{DETAIL_ROW_PADDING, ROW_HEIGHT_CAP, footprint_summary_height};
@@ -74,20 +75,28 @@ use conflation::{
     visible_ohlc_with_values, visible_ohlc_with_work,
 };
 
-const UP: Color = Color::rgb(MARKET_UP_RGB.0, MARKET_UP_RGB.1, MARKET_UP_RGB.2);
-const DOWN: Color = Color::rgb(MARKET_DOWN_RGB.0, MARKET_DOWN_RGB.1, MARKET_DOWN_RGB.2);
-pub(crate) const PRIMARY: Color = Color::rgb(
-    DEFAULT_PRIMARY_RGB.0,
-    DEFAULT_PRIMARY_RGB.1,
-    DEFAULT_PRIMARY_RGB.2,
+const UP: Color = Color::rgb(
+    DEFAULT_POSITIVE_RGB.0,
+    DEFAULT_POSITIVE_RGB.1,
+    DEFAULT_POSITIVE_RGB.2,
+);
+const DOWN: Color = Color::rgb(
+    DEFAULT_NEGATIVE_RGB.0,
+    DEFAULT_NEGATIVE_RGB.1,
+    DEFAULT_NEGATIVE_RGB.2,
+);
+pub(crate) const ACCENT: Color = Color::rgb(
+    DEFAULT_ACCENT_RGB.0,
+    DEFAULT_ACCENT_RGB.1,
+    DEFAULT_ACCENT_RGB.2,
 );
 /// Neutral position-entry chrome. Position risk/reward colors stay semantic red/green instead of
 /// inheriting the drawing template's primary/accent color.
 const POSITION_ENTRY: Color = Color::rgb(0x78, 0x7b, 0x86);
 const GRID: Color = Color::rgb(
-    DEFAULT_BORDER_RGB.0,
-    DEFAULT_BORDER_RGB.1,
-    DEFAULT_BORDER_RGB.2,
+    DEFAULT_BORDER_DIVIDER_RGB.0,
+    DEFAULT_BORDER_DIVIDER_RGB.1,
+    DEFAULT_BORDER_DIVIDER_RGB.2,
 );
 const LINE: Color = Color::rgb(0x21, 0x96, 0xf3);
 #[cfg(test)]
@@ -163,11 +172,10 @@ impl MarketColors {
 }
 /// Aeris default stroke for line, area, and baseline series (CSS px), matching indicator lines.
 pub(crate) const LINE_WIDTH: f64 = 2.0;
-const CROSSHAIR_COLOR: Color = Color::rgba(
-    DEFAULT_CROSSHAIR_LINE_RGB.0,
-    DEFAULT_CROSSHAIR_LINE_RGB.1,
-    DEFAULT_CROSSHAIR_LINE_RGB.2,
-    DEFAULT_CROSSHAIR_LINE_ALPHA,
+const CROSSHAIR_COLOR: Color = Color::rgb(
+    DEFAULT_CROSSHAIR_RGB.0,
+    DEFAULT_CROSSHAIR_RGB.1,
+    DEFAULT_CROSSHAIR_RGB.2,
 );
 const CROSSHAIR_LABEL_BG: Color = Color::rgb(
     DEFAULT_CROSSHAIR_LABEL_RGB.0,
@@ -253,16 +261,16 @@ impl PopoverTokens {
         use aeris_charts_core::style::*;
         let (surface, border, foreground, muted) = match theme {
             crate::ChartTheme::Light => (
-                LIGHT_MUTED_RGB,
-                LIGHT_POPOVER_BORDER_RGB,
-                LIGHT_FOREGROUND_RGB,
-                LIGHT_POPOVER_MUTED_FOREGROUND_RGB,
+                LIGHT_SURFACE_SECONDARY_RGB,
+                LIGHT_BORDER_SECONDARY_RGB,
+                LIGHT_TEXT_DEFAULT_RGB,
+                LIGHT_TEXT_SECONDARY_RGB,
             ),
             crate::ChartTheme::Dark => (
-                DARK_MUTED_RGB,
-                DARK_POPOVER_BORDER_RGB,
-                DARK_FOREGROUND_RGB,
-                DARK_POPOVER_MUTED_FOREGROUND_RGB,
+                DARK_SURFACE_SECONDARY_RGB,
+                DARK_BORDER_SECONDARY_RGB,
+                DARK_TEXT_DEFAULT_RGB,
+                DARK_TEXT_SECONDARY_RGB,
             ),
         };
         let rgb = |(r, g, b): (u8, u8, u8)| Color::rgb(r, g, b);
@@ -1052,8 +1060,8 @@ impl ChartEngine {
         }
     }
 
-    /// The platform gain/loss pair (`--positive` / `--negative`) of the painted surface, used
-    /// for position profit/stop so it never takes the chart's bullish/bearish colors.
+    /// The design system's gain/loss fill pair (`--positive` / `--negative`) of the painted
+    /// surface, used for position zones and boxes so they never take a host's candle colors.
     pub(crate) fn gain_loss_colors(&self) -> (Color, Color) {
         use aeris_charts_core::style::{
             DARK_NEGATIVE_RGB, DARK_POSITIVE_RGB, LIGHT_NEGATIVE_RGB, LIGHT_POSITIVE_RGB,
@@ -2995,9 +3003,9 @@ impl ChartEngine {
             return None;
         }
         let fallback = Color::rgb(
-            aeris_charts_core::style::DEFAULT_SURFACE_RGB.0,
-            aeris_charts_core::style::DEFAULT_SURFACE_RGB.1,
-            aeris_charts_core::style::DEFAULT_SURFACE_RGB.2,
+            aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.0,
+            aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.1,
+            aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.2,
         );
         Some(Prim::Background {
             rect: [x as f32, y as f32, w as f32, h as f32],

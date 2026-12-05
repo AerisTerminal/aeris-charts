@@ -53,6 +53,12 @@ fn profile_ticks_per_row(tick_height: f64, min_row: f64) -> i64 {
     }
 }
 
+/// `color` with its alpha multiplied by `factor` (0..=1).
+fn scale_alpha(color: Color, factor: f32) -> Color {
+    let alpha = (f32::from(color.a()) * factor.clamp(0.0, 1.0)).round() as u8;
+    Color::rgba(color.r(), color.g(), color.b(), alpha)
+}
+
 fn profile_color(rgba: Option<[u8; 4]>, theme: Color, opacity: f32) -> Color {
     let [r, g, b, a] = rgba.unwrap_or([theme.r(), theme.g(), theme.b(), theme.a()]);
     Color::rgba(r, g, b, (f32::from(a) * opacity).round() as u8)
@@ -345,9 +351,9 @@ impl ChartEngine {
                     crate::DepthEventKind::Sweep => match event.side {
                         Some(crate::DepthSide::Bid) => self.market_colors().down,
                         Some(crate::DepthSide::Ask) => self.market_colors().up,
-                        None => PRIMARY,
+                        None => ACCENT,
                     },
-                    crate::DepthEventKind::Mixed => PRIMARY,
+                    crate::DepthEventKind::Mixed => ACCENT,
                 };
                 output.push(Prim::Circle {
                     cx: (x * hpr) as f32,
@@ -470,35 +476,36 @@ impl ChartEngine {
         }
     }
 
-    /// The painted surface's `--book-bid-fill`, `--book-ask-fill`, and the `--book-fill-text`
-    /// printed over them.
+    /// The platform order-book style: bid bars in `positive`, ask bars in the order-book
+    /// negative (`#ffacbf` light, `negative` dark), and `text-primary` size text.
     fn order_book_colors(&self) -> (Color, Color, Color) {
         use aeris_charts_core::style::{
-            DARK_BOOK_ASK_RGB, DARK_BOOK_BID_RGB, DARK_BOOK_FILL_ALPHA, DARK_BOOK_FILL_TEXT_RGB,
-            LIGHT_BOOK_ASK_RGB, LIGHT_BOOK_BID_RGB, LIGHT_BOOK_FILL_ALPHA,
-            LIGHT_BOOK_FILL_TEXT_RGB,
+            DARK_ORDER_BOOK_NEGATIVE_RGB, DARK_POSITIVE_RGB, DARK_TEXT_PRIMARY_RGB,
+            LIGHT_ORDER_BOOK_NEGATIVE_RGB, LIGHT_POSITIVE_RGB, LIGHT_TEXT_PRIMARY_RGB,
         };
-        let (bid, ask, alpha, text) = match self.surface_theme() {
+        let (bid, ask, text) = match self.surface_theme() {
             crate::ChartTheme::Light => (
-                LIGHT_BOOK_BID_RGB,
-                LIGHT_BOOK_ASK_RGB,
-                LIGHT_BOOK_FILL_ALPHA,
-                LIGHT_BOOK_FILL_TEXT_RGB,
+                LIGHT_POSITIVE_RGB,
+                LIGHT_ORDER_BOOK_NEGATIVE_RGB,
+                LIGHT_TEXT_PRIMARY_RGB,
             ),
             crate::ChartTheme::Dark => (
-                DARK_BOOK_BID_RGB,
-                DARK_BOOK_ASK_RGB,
-                DARK_BOOK_FILL_ALPHA,
-                DARK_BOOK_FILL_TEXT_RGB,
+                DARK_POSITIVE_RGB,
+                DARK_ORDER_BOOK_NEGATIVE_RGB,
+                DARK_TEXT_PRIMARY_RGB,
             ),
         };
         (
-            Color::rgba(bid.0, bid.1, bid.2, alpha),
-            Color::rgba(ask.0, ask.1, ask.2, alpha),
+            Color::rgb(bid.0, bid.1, bid.2),
+            Color::rgb(ask.0, ask.1, ask.2),
             Color::rgb(text.0, text.1, text.2),
         )
     }
 
+    /// Paint the depth profiles of `pane_index` in the platform order-book style: each bar is a
+    /// flat fill at opacity 0.8 inside a full-opacity `border-width` border with square corners,
+    /// and each side fades to transparent over its last 28%, away from the spread (asks toward
+    /// the top, bids toward the bottom). Host colors replace the hues; `opacity` scales the layer.
     pub(crate) fn build_depth_profile_frame(
         &self,
         pane_index: usize,
@@ -507,6 +514,7 @@ impl ChartEngine {
         vpr: f64,
         output: &mut Vec<Prim>,
     ) {
+        use aeris_charts_core::style::{ORDER_BOOK_EDGE_FADE, ORDER_BOOK_FILL_ALPHA};
         if self.depth_profiles.is_empty() {
             return;
         }
@@ -515,24 +523,54 @@ impl ChartEngine {
         let max_text_px = layout.font_size * vpr;
         let min_text_px = PROFILE_MIN_FONT.min(layout.font_size) * vpr;
         let text_pad = (PROFILE_TEXT_PAD * hpr).round();
+        let border = aeris_charts_core::style::border_width_device_px(hpr.min(vpr)) as i32;
+        let fill_alpha = f32::from(ORDER_BOOK_FILL_ALPHA) / 255.0;
         for id in self.depth_profile_ids(pane_index) {
             let profile = &self.depth_profiles[&id];
             let options = profile.options;
             let bid = profile_color(options.bid_rgba, book_bid, options.opacity);
             let ask = profile_color(options.ask_rgba, book_ask, options.opacity);
+            // First pass: each side's vertical extent, so the fade is relative to the side.
+            let mut sides = [SideExtent::EMPTY; 2];
             self.for_each_depth_profile_bar(profile, pane_w_px, hpr, vpr, |bar| {
-                output.push(Prim::Rect {
-                    rect: bar.rect,
-                    color: if bar.ask { ask } else { bid },
-                });
+                sides[usize::from(bar.ask)].include(bar.rect);
+            });
+            self.for_each_depth_profile_bar(profile, pane_w_px, hpr, vpr, |bar| {
+                let side = sides[usize::from(bar.ask)];
+                let fade = |y: f64| side.fade(y, bar.ask, ORDER_BOOK_EDGE_FADE);
                 let (top, height) = (f64::from(bar.rect.y), f64::from(bar.rect.h));
+                let hue = if bar.ask { ask } else { bid };
+                let fill = |factor: f32| scale_alpha(hue, fill_alpha * factor);
+                let (top_fade, bottom_fade) = (fade(top), fade(top + height));
+                if (top_fade - bottom_fade).abs() < f32::EPSILON {
+                    output.push(Prim::Rect {
+                        rect: bar.rect,
+                        color: fill(top_fade),
+                    });
+                } else {
+                    output.push(Prim::GradientRect {
+                        rect: bar.rect,
+                        gradient: Gradient {
+                            top: fill(top_fade),
+                            bottom: fill(bottom_fade),
+                        },
+                    });
+                }
+                let center_fade = fade(top + height / 2.0);
+                if bar.rect.w > 2 * border && bar.rect.h > 2 * border {
+                    output.push(Prim::RectFrame {
+                        rect: bar.rect,
+                        border,
+                        color: scale_alpha(hue, center_fade),
+                    });
+                }
                 let fit_text_px = (height / PROFILE_TEXT_HEIGHT).min(max_text_px);
                 if options.show_sizes && fit_text_px >= min_text_px {
                     output.push(Prim::Text {
                         x: (f64::from(pane_w_px) - text_pad) as f32,
                         y: (top + height / 2.0) as f32,
                         text: super::footprint_geometry::compact_volume(bar.size),
-                        color: text_color,
+                        color: scale_alpha(text_color, center_fade * options.opacity),
                         size: fit_text_px as f32,
                         family: layout.font_family.clone(),
                         align: TextAlign::Right,
@@ -542,5 +580,39 @@ impl ChartEngine {
                 }
             });
         }
+    }
+}
+
+/// The vertical device-px extent of one order-book side.
+#[derive(Clone, Copy)]
+struct SideExtent {
+    top: f64,
+    bottom: f64,
+}
+
+impl SideExtent {
+    const EMPTY: Self = Self {
+        top: f64::INFINITY,
+        bottom: f64::NEG_INFINITY,
+    };
+
+    fn include(&mut self, rect: IRect) {
+        self.top = self.top.min(f64::from(rect.y));
+        self.bottom = self.bottom.max(f64::from(rect.y + rect.h));
+    }
+
+    /// Opacity factor at device y: 1 near the spread, falling linearly to 0 over the `fade`
+    /// fraction of the side farthest from it (the top for asks, the bottom for bids).
+    fn fade(self, y: f64, ask: bool, fade: f64) -> f32 {
+        let extent = self.bottom - self.top;
+        if extent.is_nan() || extent <= 0.0 || fade <= 0.0 {
+            return 1.0;
+        }
+        let from_spread = if ask {
+            (self.bottom - y) / extent
+        } else {
+            (y - self.top) / extent
+        };
+        ((1.0 - from_spread) / fade).clamp(0.0, 1.0) as f32
     }
 }

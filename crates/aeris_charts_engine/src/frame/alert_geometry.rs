@@ -5,16 +5,16 @@ use crate::{
     axis_metrics::{AXIS_FONT_SCALE, AxisMetrics},
 };
 use aeris_charts_core::style::{
-    DARK_ACCENT_RGB, DARK_ACTIVE_RGB, DARK_BORDER_RGB, DARK_DANGER_RGB, DARK_FOREGROUND_RGB,
-    DARK_PRIMARY_RGB, DEFAULT_MUTED_FOREGROUND_RGB, LIGHT_ACCENT_RGB, LIGHT_ACTIVE_RGB,
-    LIGHT_BORDER_RGB, LIGHT_DANGER_RGB, LIGHT_FOREGROUND_RGB, LIGHT_PRIMARY_RGB,
-    MARKET_WARNING_RGB, RADIUS_SMALL,
+    DARK_ACCENT_RGB, DARK_ACTIVE_BG_RGB, DARK_BORDER_PRIMARY_RGB, DARK_DANGER_RGB,
+    DARK_HOVER_BG_RGB, DARK_TEXT_DEFAULT_RGB, DEFAULT_TEXT_SECONDARY_RGB, DEFAULT_WARNING_RGB,
+    LIGHT_ACCENT_RGB, LIGHT_ACTIVE_BG_RGB, LIGHT_BORDER_PRIMARY_RGB, LIGHT_DANGER_RGB,
+    LIGHT_HOVER_BG_RGB, LIGHT_TEXT_DEFAULT_RGB, RADIUS_MD,
 };
 
 const ALERT_TRIGGERED: Color = Color::rgb(
-    MARKET_WARNING_RGB.0,
-    MARKET_WARNING_RGB.1,
-    MARKET_WARNING_RGB.2,
+    DEFAULT_WARNING_RGB.0,
+    DEFAULT_WARNING_RGB.1,
+    DEFAULT_WARNING_RGB.2,
 );
 const ALERT_EXPIRED: Color = Color::rgb(0x78, 0x7b, 0x86);
 const ALERT_PILL_PAD_X: f64 = 8.0;
@@ -65,7 +65,7 @@ impl ChartEngine {
     pub(crate) fn alert_color(&self, status: AlertLineStatus) -> Color {
         match status {
             AlertLineStatus::Active => {
-                let fallback = DEFAULT_MUTED_FOREGROUND_RGB;
+                let fallback = DEFAULT_TEXT_SECONDARY_RGB;
                 Color::parse_css(&self.options.get().layout.muted_text_color)
                     .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
                     .solid()
@@ -549,13 +549,9 @@ impl ChartEngine {
     ) {
         let light = self.surface_theme() == crate::ChartTheme::Light;
         let accent = if light {
-            Color::rgb(
-                LIGHT_PRIMARY_RGB.0,
-                LIGHT_PRIMARY_RGB.1,
-                LIGHT_PRIMARY_RGB.2,
-            )
+            Color::rgb(LIGHT_ACCENT_RGB.0, LIGHT_ACCENT_RGB.1, LIGHT_ACCENT_RGB.2)
         } else {
-            Color::rgb(DARK_PRIMARY_RGB.0, DARK_PRIMARY_RGB.1, DARK_PRIMARY_RGB.2)
+            Color::rgb(DARK_ACCENT_RGB.0, DARK_ACCENT_RGB.1, DARK_ACCENT_RGB.2)
         };
         let cx = match price_scale {
             AlertPriceScale::Left => {
@@ -588,22 +584,30 @@ impl ChartEngine {
         let light = self.surface_theme() == crate::ChartTheme::Light;
         let surface = self.trading_chip_background();
         let border_color = if light {
-            Color::rgb(LIGHT_BORDER_RGB.0, LIGHT_BORDER_RGB.1, LIGHT_BORDER_RGB.2)
+            Color::rgb(
+                LIGHT_BORDER_PRIMARY_RGB.0,
+                LIGHT_BORDER_PRIMARY_RGB.1,
+                LIGHT_BORDER_PRIMARY_RGB.2,
+            )
         } else {
-            Color::rgb(DARK_BORDER_RGB.0, DARK_BORDER_RGB.1, DARK_BORDER_RGB.2)
+            Color::rgb(
+                DARK_BORDER_PRIMARY_RGB.0,
+                DARK_BORDER_PRIMARY_RGB.1,
+                DARK_BORDER_PRIMARY_RGB.2,
+            )
         };
         let text_color = Color::parse_css(&self.options.get().layout.text_color)
             .unwrap_or(if light {
                 Color::rgb(
-                    LIGHT_FOREGROUND_RGB.0,
-                    LIGHT_FOREGROUND_RGB.1,
-                    LIGHT_FOREGROUND_RGB.2,
+                    LIGHT_TEXT_DEFAULT_RGB.0,
+                    LIGHT_TEXT_DEFAULT_RGB.1,
+                    LIGHT_TEXT_DEFAULT_RGB.2,
                 )
             } else {
                 Color::rgb(
-                    DARK_FOREGROUND_RGB.0,
-                    DARK_FOREGROUND_RGB.1,
-                    DARK_FOREGROUND_RGB.2,
+                    DARK_TEXT_DEFAULT_RGB.0,
+                    DARK_TEXT_DEFAULT_RGB.1,
+                    DARK_TEXT_DEFAULT_RGB.2,
                 )
             })
             .solid();
@@ -613,20 +617,36 @@ impl ChartEngine {
             Color::rgb(DARK_DANGER_RGB.0, DARK_DANGER_RGB.1, DARK_DANGER_RGB.2)
         };
         let hover_bg = if light {
-            Color::rgb(LIGHT_ACCENT_RGB.0, LIGHT_ACCENT_RGB.1, LIGHT_ACCENT_RGB.2)
+            Color::rgb(
+                LIGHT_HOVER_BG_RGB.0,
+                LIGHT_HOVER_BG_RGB.1,
+                LIGHT_HOVER_BG_RGB.2,
+            )
         } else {
-            Color::rgb(DARK_ACCENT_RGB.0, DARK_ACCENT_RGB.1, DARK_ACCENT_RGB.2)
+            Color::rgb(
+                DARK_HOVER_BG_RGB.0,
+                DARK_HOVER_BG_RGB.1,
+                DARK_HOVER_BG_RGB.2,
+            )
         };
         let active_bg = if light {
-            Color::rgb(LIGHT_ACTIVE_RGB.0, LIGHT_ACTIVE_RGB.1, LIGHT_ACTIVE_RGB.2)
+            Color::rgb(
+                LIGHT_ACTIVE_BG_RGB.0,
+                LIGHT_ACTIVE_BG_RGB.1,
+                LIGHT_ACTIVE_BG_RGB.2,
+            )
         } else {
-            Color::rgb(DARK_ACTIVE_RGB.0, DARK_ACTIVE_RGB.1, DARK_ACTIVE_RGB.2)
+            Color::rgb(
+                DARK_ACTIVE_BG_RGB.0,
+                DARK_ACTIVE_BG_RGB.1,
+                DARK_ACTIVE_BG_RGB.2,
+            )
         };
 
         let ([marker_left, top, marker_right, bottom], text_y) =
             self.trading_control_rect(layout.pill_x, layout.pill_w, layout.y, hpr, vpr);
         let height_px = (bottom - top).max(1.0);
-        let radius = (RADIUS_SMALL * hpr.min(vpr)).min(height_px / 2.0) as f32;
+        let radius = (RADIUS_MD * hpr.min(vpr)).min(height_px / 2.0) as f32;
         let border = Self::trading_border_width(vpr);
         let center_y = (top + bottom) / 2.0;
         let close_left = (layout.remove_x * hpr).round();

@@ -618,7 +618,7 @@ impl ChartEngine {
                 "bid_color" => {
                     if let Some(v) = value.as_str() {
                         s.bid_color = if v.is_empty() {
-                            aeris_charts_core::style::DEFAULT_PRIMARY_CSS.to_string()
+                            aeris_charts_core::style::DEFAULT_ACCENT_CSS.to_string()
                         } else {
                             v.to_string()
                         };
@@ -627,7 +627,7 @@ impl ChartEngine {
                 "ask_color" => {
                     if let Some(v) = value.as_str() {
                         s.ask_color = if v.is_empty() {
-                            aeris_charts_core::style::MARKET_DOWN_CSS.to_string()
+                            aeris_charts_core::style::DEFAULT_NEGATIVE_CSS.to_string()
                         } else {
                             v.to_string()
                         };

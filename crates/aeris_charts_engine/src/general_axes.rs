@@ -8,7 +8,7 @@ use aeris_charts_core::scale::general_scale::{
     PolarPlot, SymLogScale, nice_linear_domain,
 };
 use aeris_charts_core::scale::time_tick_marks::{civil_from_timestamp, days_from_civil};
-use aeris_charts_core::style::DEFAULT_BORDER_RGB;
+use aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB;
 use aeris_charts_core::time_zone::ChartTimeZone;
 use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{LineStyle, Prim};
@@ -878,9 +878,9 @@ impl ChartEngine {
         };
         let metrics = self.axis_metrics();
         let fallback = Color::rgb(
-            DEFAULT_BORDER_RGB.0,
-            DEFAULT_BORDER_RGB.1,
-            DEFAULT_BORDER_RGB.2,
+            DEFAULT_BORDER_PRIMARY_RGB.0,
+            DEFAULT_BORDER_PRIMARY_RGB.1,
+            DEFAULT_BORDER_PRIMARY_RGB.2,
         );
         let vertical_color = Color::parse_css(&grid.vert_lines.color).unwrap_or(fallback);
         let horizontal_color = Color::parse_css(&grid.horz_lines.color).unwrap_or(fallback);

@@ -92,148 +92,50 @@ fn main() {
         "pub const BORDER_WIDTH: f64 = {border_width:?};\n"
     ));
     for (field, suffix) in [
-        ("small", "SMALL"),
-        ("compact", "COMPACT"),
-        ("default", "DEFAULT"),
-        ("medium", "MEDIUM"),
-        ("large", "LARGE"),
+        ("xs", "XS"),
+        ("sm", "SM"),
+        ("md", "MD"),
+        ("lg", "LG"),
+        ("xl", "XL"),
+        ("2xl", "2XL"),
+        ("full", "FULL"),
     ] {
         let radius = required_f64(&tokens, &["radius", field]);
         output.push_str(&format!("pub const RADIUS_{suffix}: f64 = {radius:?};\n"));
     }
-    for theme in ["light", "dark"] {
-        let prefix = theme.to_ascii_uppercase();
-        for (field, suffix) in [
-            ("surface", "SURFACE"),
-            ("foreground", "FOREGROUND"),
-            ("primary", "PRIMARY"),
-            ("primary_foreground", "PRIMARY_FOREGROUND"),
-            ("primary_hover", "PRIMARY_HOVER"),
-            ("danger", "DANGER"),
-            ("warning", "WARNING"),
-            ("muted", "MUTED"),
-            ("raised", "RAISED"),
-            ("muted_foreground", "MUTED_FOREGROUND"),
-            ("accent", "ACCENT"),
-            ("active", "ACTIVE"),
-            ("border", "BORDER"),
-            ("muted_border", "MUTED_BORDER"),
-            ("ring", "RING"),
-            ("bullish", "MARKET_UP"),
-            ("bearish", "MARKET_DOWN"),
-            ("positive", "POSITIVE"),
-            ("negative", "NEGATIVE"),
-            ("positive_subtle", "POSITIVE_SUBTLE"),
-            ("negative_subtle", "NEGATIVE_SUBTLE"),
-            ("buy_subtle", "BUY_SUBTLE"),
-            ("sell_subtle", "SELL_SUBTLE"),
-            ("book_bid", "BOOK_BID"),
-            ("book_ask", "BOOK_ASK"),
-            ("book_fill_text", "BOOK_FILL_TEXT"),
-            ("popover_border", "POPOVER_BORDER"),
-            ("popover_muted_foreground", "POPOVER_MUTED_FOREGROUND"),
-        ] {
+    for (field, name) in [("sans", "FONT_SANS"), ("mono", "FONT_MONO")] {
+        let family = required_string(&tokens, &["font", field]);
+        output.push_str(&format!("pub const {name}: &str = {family:?};\n"));
+    }
+
+    // Theme colors: every `light` token has a `dark` counterpart, emitted as
+    // `{LIGHT|DARK|DEFAULT}_{TOKEN}_{CSS|RGB}` with the token name kept from the design system.
+    let theme_keys = |theme: &str| -> Vec<String> {
+        tokens
+            .get(theme)
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("missing style token group `{theme}`"))
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let keys = theme_keys("light");
+    assert_eq!(
+        keys,
+        theme_keys("dark"),
+        "light and dark themes must define the same tokens"
+    );
+    let default_prefix = default_theme.to_ascii_uppercase();
+    for key in &keys {
+        let suffix = key.to_ascii_uppercase();
+        for theme in ["light", "dark"] {
+            let prefix = theme.to_ascii_uppercase();
             emit_color(
                 &mut output,
                 &format!("{prefix}_{suffix}"),
-                required_string(&tokens, &[theme, field]),
+                required_string(&tokens, &[theme, key]),
             );
         }
-        // `--book-*-fill` mixes its hue into the surface; painting the hue at that mix's alpha gives
-        // the same color over the surface and keeps candles behind the order book visible.
-        let book_alpha = required_u8(&tokens, &[theme, "book_fill_alpha"]);
-        output.push_str(&format!(
-            "pub const {prefix}_BOOK_FILL_ALPHA: u8 = 0x{book_alpha:02x};\n"
-        ));
-    }
-    // Crosshair lines keep their CSS alpha: they cross series geometry, so an opaque projection
-    // onto the surface would paint a solid gray bar through every candle they pass.
-    for theme in ["light", "dark"] {
-        let prefix = theme.to_ascii_uppercase();
-        let name = format!("{prefix}_CROSSHAIR_LINE");
-        let css = required_string(&tokens, &[theme, "crosshair_line"]);
-        let (red, green, blue) = rgb(css, &name);
-        let alpha = required_u8(&tokens, &[theme, "crosshair_line_alpha"]);
-        let css = if alpha == 0xff {
-            css.to_owned()
-        } else {
-            format!("{css}{alpha:02x}")
-        };
-        output.push_str(&format!("pub const {name}_CSS: &str = \"{css}\";\n"));
-        output.push_str(&format!(
-            "pub const {name}_RGB: (u8, u8, u8) = (0x{red:02x}, 0x{green:02x}, 0x{blue:02x});\n"
-        ));
-        output.push_str(&format!("pub const {name}_ALPHA: u8 = 0x{alpha:02x};\n"));
-    }
-    // Crosshair labels are generated aliases so every backend and host stays attached to the
-    // surface tokens: dark uses `--surface-secondary` and light uses pure black (`#000000`).
-    for (prefix, surface) in [("LIGHT", "DARK_SURFACE"), ("DARK", "DARK_MUTED")] {
-        output.push_str(&format!(
-            "pub const {prefix}_CROSSHAIR_LABEL_CSS: &str = {surface}_CSS;\n"
-        ));
-        output.push_str(&format!(
-            "pub const {prefix}_CROSSHAIR_LABEL_RGB: (u8, u8, u8) = {surface}_RGB;\n"
-        ));
-    }
-    emit_color(
-        &mut output,
-        "MARKET_UP",
-        required_string(&tokens, &["market", "up"]),
-    );
-    emit_color(
-        &mut output,
-        "MARKET_DOWN",
-        required_string(&tokens, &["market", "down"]),
-    );
-    emit_color(
-        &mut output,
-        "MARKET_WARNING",
-        required_string(&tokens, &["market", "warning"]),
-    );
-    // Aggressor-side order-flow hues (footprint buy/ask and sell/bid), deliberately distinct from
-    // the bullish/bearish candle pair so order flow reads as its own instrument.
-    for (field, name) in [("buy", "ORDER_FLOW_BUY"), ("sell", "ORDER_FLOW_SELL")] {
-        emit_color(
-            &mut output,
-            name,
-            required_string(&tokens, &["order_flow", field]),
-        );
-    }
-    let volume_alpha = required_u8(&tokens, &["market", "volume_alpha"]);
-    output.push_str(&format!(
-        "pub const MARKET_VOLUME_ALPHA: u8 = 0x{volume_alpha:02x};\n"
-    ));
-    // One fill strength for every area-like surface (area, baseline halves, brush ranges): the
-    // gradient runs from `strong` at the series extreme to `faint` at its base.
-    for (field, name) in [
-        ("area_fill_strong_alpha", "AREA_FILL_STRONG_ALPHA"),
-        ("area_fill_faint_alpha", "AREA_FILL_FAINT_ALPHA"),
-    ] {
-        let alpha = required_u8(&tokens, &["market", field]);
-        output.push_str(&format!("pub const {name}: u8 = 0x{alpha:02x};\n"));
-    }
-
-    let default_prefix = default_theme.to_ascii_uppercase();
-    for suffix in [
-        "SURFACE",
-        "FOREGROUND",
-        "PRIMARY",
-        "PRIMARY_FOREGROUND",
-        "PRIMARY_HOVER",
-        "DANGER",
-        "WARNING",
-        "POSITIVE",
-        "NEGATIVE",
-        "MUTED",
-        "MUTED_FOREGROUND",
-        "ACCENT",
-        "ACTIVE",
-        "BORDER",
-        "MUTED_BORDER",
-        "RING",
-        "CROSSHAIR_LINE",
-        "CROSSHAIR_LABEL",
-    ] {
         output.push_str(&format!(
             "pub const DEFAULT_{suffix}_CSS: &str = {default_prefix}_{suffix}_CSS;\n"
         ));
@@ -241,38 +143,62 @@ fn main() {
             "pub const DEFAULT_{suffix}_RGB: (u8, u8, u8) = {default_prefix}_{suffix}_RGB;\n"
         ));
     }
+
+    // Theme-independent alphas: `accent_hover` is `--accent` at 80% (`color-mix` with
+    // `transparent`), order-book bars fill at 0.8, volume columns and area gradients use theirs.
+    for (field, name) in [
+        ("accent_hover", "ACCENT_HOVER_ALPHA"),
+        ("order_book_fill", "ORDER_BOOK_FILL_ALPHA"),
+        ("volume", "MARKET_VOLUME_ALPHA"),
+        ("area_fill_strong", "AREA_FILL_STRONG_ALPHA"),
+        ("area_fill_faint", "AREA_FILL_FAINT_ALPHA"),
+    ] {
+        let alpha = required_u8(&tokens, &["alpha", field]);
+        output.push_str(&format!("pub const {name}: u8 = 0x{alpha:02x};\n"));
+    }
+    let edge_fade = required_f64(&tokens, &["order_book", "edge_fade"]);
+    assert!(edge_fade <= 1.0, "order_book.edge_fade must be a fraction");
     output.push_str(&format!(
-        "pub const DEFAULT_CROSSHAIR_LINE_ALPHA: u8 = {default_prefix}_CROSSHAIR_LINE_ALPHA;\n"
+        "pub const ORDER_BOOK_EDGE_FADE: f64 = {edge_fade:?};\n"
     ));
-    output.push_str(&format!(
-        "pub const DEFAULT_MARKET_UP_CSS: &str = {default_prefix}_MARKET_UP_CSS;\n"
-    ));
-    output.push_str(&format!(
-        "pub const DEFAULT_MARKET_UP_RGB: (u8, u8, u8) = {default_prefix}_MARKET_UP_RGB;\n"
-    ));
-    output.push_str(&format!(
-        "pub const DEFAULT_MARKET_DOWN_CSS: &str = {default_prefix}_MARKET_DOWN_CSS;\n"
-    ));
-    output.push_str(&format!(
-        "pub const DEFAULT_MARKET_DOWN_RGB: (u8, u8, u8) = {default_prefix}_MARKET_DOWN_RGB;\n"
-    ));
-    output.push_str("pub const LIGHT_AXIS_TEXT_CSS: &str = LIGHT_FOREGROUND_CSS;\n");
-    output.push_str("pub const LIGHT_AXIS_TEXT_RGB: (u8, u8, u8) = LIGHT_FOREGROUND_RGB;\n");
-    output.push_str("pub const DARK_AXIS_TEXT_CSS: &str = DARK_FOREGROUND_CSS;\n");
-    output.push_str("pub const DARK_AXIS_TEXT_RGB: (u8, u8, u8) = DARK_FOREGROUND_RGB;\n");
-    output.push_str("pub const DEFAULT_AXIS_TEXT_CSS: &str = DEFAULT_FOREGROUND_CSS;\n");
-    output.push_str("pub const DEFAULT_AXIS_TEXT_RGB: (u8, u8, u8) = DEFAULT_FOREGROUND_RGB;\n");
-    output.push_str("pub const LIGHT_CROSSHAIR_CSS: &str = LIGHT_CROSSHAIR_LINE_CSS;\n");
-    output.push_str("pub const LIGHT_CROSSHAIR_RGB: (u8, u8, u8) = LIGHT_CROSSHAIR_LINE_RGB;\n");
-    output.push_str("pub const DARK_CROSSHAIR_CSS: &str = DARK_CROSSHAIR_LINE_CSS;\n");
-    output.push_str("pub const DARK_CROSSHAIR_RGB: (u8, u8, u8) = DARK_CROSSHAIR_LINE_RGB;\n");
-    output.push_str("pub const DEFAULT_CROSSHAIR_CSS: &str = DEFAULT_CROSSHAIR_LINE_CSS;\n");
-    output
-        .push_str("pub const DEFAULT_CROSSHAIR_RGB: (u8, u8, u8) = DEFAULT_CROSSHAIR_LINE_RGB;\n");
-    output.push_str("pub const DEFAULT_CROSSHAIR_ALPHA: u8 = DEFAULT_CROSSHAIR_LINE_ALPHA;\n");
-    output.push_str("pub const LIGHT_SEPARATOR_HOVER_CSS: &str = LIGHT_ACCENT_CSS;\n");
-    output.push_str("pub const DARK_SEPARATOR_HOVER_CSS: &str = DARK_ACCENT_CSS;\n");
-    output.push_str("pub const DEFAULT_SEPARATOR_HOVER_CSS: &str = DEFAULT_ACCENT_CSS;\n");
+
+    // Chart roles that the design system names by use rather than by token. Each is an alias so
+    // every backend and host stays attached to the design-system tokens:
+    // - axis text is app content text (`text-default`);
+    // - crosshair lines are a stronger rule (`border-divider-strong`);
+    // - crosshair labels are the inverse fill in light and the pressed fill in dark;
+    // - a pane separator's hover state is its border's hover token.
+    for (prefix, label) in [
+        ("LIGHT", "LIGHT_BUTTON_INVERSE_BG"),
+        ("DARK", "DARK_ACTIVE_BG"),
+    ] {
+        for (role, token) in [
+            ("AXIS_TEXT", format!("{prefix}_TEXT_DEFAULT")),
+            ("CROSSHAIR", format!("{prefix}_BORDER_DIVIDER_STRONG")),
+            ("CROSSHAIR_LABEL", label.to_owned()),
+            ("SEPARATOR_HOVER", format!("{prefix}_BORDER_PRIMARY_HOVER")),
+        ] {
+            output.push_str(&format!(
+                "pub const {prefix}_{role}_CSS: &str = {token}_CSS;\n"
+            ));
+            output.push_str(&format!(
+                "pub const {prefix}_{role}_RGB: (u8, u8, u8) = {token}_RGB;\n"
+            ));
+        }
+    }
+    for role in [
+        "AXIS_TEXT",
+        "CROSSHAIR",
+        "CROSSHAIR_LABEL",
+        "SEPARATOR_HOVER",
+    ] {
+        output.push_str(&format!(
+            "pub const DEFAULT_{role}_CSS: &str = {default_prefix}_{role}_CSS;\n"
+        ));
+        output.push_str(&format!(
+            "pub const DEFAULT_{role}_RGB: (u8, u8, u8) = {default_prefix}_{role}_RGB;\n"
+        ));
+    }
 
     let output_path = Path::new(&env::var_os("OUT_DIR").expect("out dir")).join("style_tokens.rs");
     fs::write(&output_path, output)

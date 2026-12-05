@@ -21,7 +21,9 @@ use crate::footprint::{
 use crate::frame::{pane_scale, series_scale_target};
 use crate::volume_profile::market_rgba;
 use crate::{ChartEngine, NativePrimitiveId, SeriesKind};
-use aeris_charts_core::style::{MARKET_DOWN_CSS, MARKET_DOWN_RGB, MARKET_UP_CSS, MARKET_UP_RGB};
+use aeris_charts_core::style::{
+    DEFAULT_NEGATIVE_CSS, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_CSS, DEFAULT_POSITIVE_RGB,
+};
 
 pub const MAX_BIG_TRADES_INDICATORS: usize = 16;
 /// Newest qualifying orders kept per indicator; older bubbles are evicted first.
@@ -123,10 +125,10 @@ impl Default for BigTradesOptions {
             size: BigTradesSize::default(),
             show_volume: true,
             visible: true,
-            buy_color: market_rgba(MARKET_UP_RGB, 0.35),
-            sell_color: market_rgba(MARKET_DOWN_RGB, 0.35),
-            buy_border_color: MARKET_UP_CSS.into(),
-            sell_border_color: MARKET_DOWN_CSS.into(),
+            buy_color: market_rgba(DEFAULT_POSITIVE_RGB, 0.35),
+            sell_color: market_rgba(DEFAULT_NEGATIVE_RGB, 0.35),
+            buy_border_color: DEFAULT_POSITIVE_CSS.into(),
+            sell_border_color: DEFAULT_NEGATIVE_CSS.into(),
             text_color: None,
         }
     }

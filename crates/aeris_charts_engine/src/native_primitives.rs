@@ -2074,7 +2074,7 @@ mod tests {
                 .iter()
                 .any(|primitive| matches!(primitive, Prim::RoundRect { .. }))
         );
-        let dark_text = Color::parse_css(aeris_charts_core::style::DARK_FOREGROUND_CSS).unwrap();
+        let dark_text = Color::parse_css(aeris_charts_core::style::DARK_TEXT_DEFAULT_CSS).unwrap();
         let labels = frame.panes[0]
             .main
             .iter()
@@ -2088,10 +2088,11 @@ mod tests {
         chart
             .apply_options(&format!(
                 r##"{{"layout":{{"textColor":"{}"}}}}"##,
-                aeris_charts_core::style::LIGHT_FOREGROUND_CSS
+                aeris_charts_core::style::LIGHT_TEXT_DEFAULT_CSS
             ))
             .unwrap();
-        let light_text = Color::parse_css(aeris_charts_core::style::LIGHT_FOREGROUND_CSS).unwrap();
+        let light_text =
+            Color::parse_css(aeris_charts_core::style::LIGHT_TEXT_DEFAULT_CSS).unwrap();
         assert_eq!(
             chart.build_frame().panes[0]
                 .main
@@ -2246,9 +2247,9 @@ mod tests {
         assert_eq!(
             popover.surface,
             Color::rgb(
-                aeris_charts_core::style::DARK_MUTED_RGB.0,
-                aeris_charts_core::style::DARK_MUTED_RGB.1,
-                aeris_charts_core::style::DARK_MUTED_RGB.2,
+                aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB.0,
+                aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB.1,
+                aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB.2,
             ),
             "the tooltip fill is the secondary surface"
         );
@@ -2269,9 +2270,9 @@ mod tests {
         assert!(frame.panes[0].main.iter().any(|primitive| matches!(
             primitive,
             Prim::Rect { color, .. } if *color == Color::rgba(
-                aeris_charts_core::style::MARKET_UP_RGB.0,
-                aeris_charts_core::style::MARKET_UP_RGB.1,
-                aeris_charts_core::style::MARKET_UP_RGB.2,
+                aeris_charts_core::style::DEFAULT_POSITIVE_RGB.0,
+                aeris_charts_core::style::DEFAULT_POSITIVE_RGB.1,
+                aeris_charts_core::style::DEFAULT_POSITIVE_RGB.2,
                 51,
             )
         )));

@@ -248,8 +248,8 @@ test("rsi and macd stack their own panes with channel strip and four-state histo
   // RSI channel strip rgba(120,123,134,0.2) over the canonical #000000 dark surface.
   const rsi_strip = count_color(crop(geo[1].top, geo[1].top + geo[1].height), [24, 25, 27], 6);
   expect(rsi_strip, "rsi 30/70 channel strip pixels").toBeGreaterThan(500);
-  // MACD histogram strong-up columns paint the opaque candle green.
-  const macd_green = count_color(crop(geo[2].top, geo[2].top + geo[2].height), [8, 153, 129], 10);
+  // MACD histogram strong-up columns paint the opaque `--positive` (#55b891).
+  const macd_green = count_color(crop(geo[2].top, geo[2].top + geo[2].height), [85, 184, 145], 10);
   expect(macd_green, "macd histogram strong-state pixels").toBeGreaterThan(20);
 });
 

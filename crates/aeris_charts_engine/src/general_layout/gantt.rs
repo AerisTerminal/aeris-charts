@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use aeris_charts_core::scale::time_tick_marks::civil_from_timestamp;
-use aeris_charts_core::style::DEFAULT_BORDER_RGB;
+use aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB;
 use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{LineStyle, LineType, Prim, TextAlign};
 
@@ -552,9 +552,9 @@ impl ChartEngine {
         let options = self.options.get();
         let grid = &options.grid;
         let fallback = Color::rgb(
-            DEFAULT_BORDER_RGB.0,
-            DEFAULT_BORDER_RGB.1,
-            DEFAULT_BORDER_RGB.2,
+            DEFAULT_BORDER_PRIMARY_RGB.0,
+            DEFAULT_BORDER_PRIMARY_RGB.1,
+            DEFAULT_BORDER_PRIMARY_RGB.2,
         );
         let vertical_color = Color::parse_css(&grid.vert_lines.color).unwrap_or(fallback);
         let horizontal_color = Color::parse_css(&grid.horz_lines.color).unwrap_or(fallback);

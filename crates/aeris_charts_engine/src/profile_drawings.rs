@@ -145,7 +145,7 @@ impl Drawing {
                 PROFILE_NEGATIVE_COLOR,
             ),
             poc: css_or(self.profile_poc_color.as_deref(), PROFILE_POC_COLOR),
-            line: Color::parse_css(&self.color).unwrap_or(crate::frame::PRIMARY),
+            line: Color::parse_css(&self.color).unwrap_or(crate::frame::ACCENT),
         }
     }
 }

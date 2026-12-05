@@ -90,9 +90,9 @@ impl Capture {
             engine.dpr = scale_factor as f64;
         }
         if theme == "dark" {
-            let surface = aeris_charts_core::style::DARK_SURFACE_CSS;
+            let surface = aeris_charts_core::style::DARK_SURFACE_PRIMARY_CSS;
             let text = aeris_charts_core::style::DARK_AXIS_TEXT_CSS;
-            let border = aeris_charts_core::style::DARK_BORDER_CSS;
+            let border = aeris_charts_core::style::DARK_BORDER_PRIMARY_CSS;
             let options = format!(
                 r#"{{"layout":{{"background":{{"type":"solid","color":"{surface}"}},"textColor":"{text}"}},"grid":{{"vertLines":{{"color":"{border}"}},"horzLines":{{"color":"{border}"}}}}}}"#
             );

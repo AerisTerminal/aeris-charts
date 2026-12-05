@@ -13,7 +13,8 @@ import {
 } from "./dist/aeris_charts_financial.js";
 import { hydrate_icons } from "./demo_icons.js";
 
-const PRIMARY_BLUE = theme_palette(default_theme_name).primary;
+const DEMO_PALETTE = theme_palette(default_theme_name);
+const ACCENT_BLUE = DEMO_PALETTE.accent;
 
 function rainbow_color(value) {
   const t = Math.max(0, Math.min(1, value));
@@ -336,7 +337,7 @@ function series_features(bars, primary_series, live_source) {
         const remove_line = add_line_companion(
           chart,
           bars.map((bar) => ({ time: bar.time, value: bar.close })),
-          { color: PRIMARY_BLUE },
+          { color: ACCENT_BLUE },
         );
         return () => { remove_line(); restore_spacing(); };
       },
@@ -349,7 +350,7 @@ function series_features(bars, primary_series, live_source) {
     {
       id: "pretty-histogram", label: "Pretty histogram", detail: "Rounded columns", icon: "chart",
       series_kind: "pretty_histogram", options: { base_price: base, color: "#a459d1", width_percent: 64 },
-      data: () => sampled.map((bar) => ({ time: bar.time, value: bar.close, color: bar.close >= bar.open ? "#089981" : "#f7525f" })),
+      data: () => sampled.map((bar) => ({ time: bar.time, value: bar.close, color: bar.close >= bar.open ? DEMO_PALETTE.positive : DEMO_PALETTE.negative })),
     },
     {
       id: "shaded-background", label: "Shaded backdrop", detail: "Per-bar shade field + line", icon: "chart",
@@ -358,7 +359,7 @@ function series_features(bars, primary_series, live_source) {
       compose: (chart) => add_line_companion(
         chart,
         shade_data,
-        { color: PRIMARY_BLUE, line_width: 2, price_line_visible: true },
+        { color: ACCENT_BLUE, line_width: 2, price_line_visible: true },
       ),
     },
     {

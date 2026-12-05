@@ -6786,7 +6786,7 @@ fn category_column_series_owns_auto_domains_geometry_and_lifecycle() {
     let focused_frame = chart.build_frame();
     assert!(
         focused_frame.panes[pane].main.iter().any(|primitive| {
-            matches!(primitive, Prim::RectFrame { color, border: 2, .. } if *color == PRIMARY)
+            matches!(primitive, Prim::RectFrame { color, border: 2, .. } if *color == ACCENT)
         }),
         "keyboard focus draws the opaque emphasized ring, not the translucent hover ring"
     );
@@ -6795,7 +6795,7 @@ fn category_column_series_owns_auto_domains_geometry_and_lifecycle() {
         !chart.build_frame().panes[pane]
             .main
             .iter()
-            .any(|primitive| matches!(primitive, Prim::RectFrame { color, border: 2, .. } if *color == PRIMARY)),
+            .any(|primitive| matches!(primitive, Prim::RectFrame { color, border: 2, .. } if *color == ACCENT)),
         "the emphasized ring belongs to focus, not to pointer hover"
     );
     assert!(chart.set_general_accessibility_focus(series, 0));
@@ -6803,7 +6803,7 @@ fn category_column_series_owns_auto_domains_geometry_and_lifecycle() {
     assert_eq!(chart.general_selected_hit(), Some(hit.clone()));
     let selected_frame = chart.build_frame();
     assert!(selected_frame.panes[pane].main.iter().any(|primitive| {
-        matches!(primitive, Prim::RectFrame { color, border: 2, .. } if *color == PRIMARY)
+        matches!(primitive, Prim::RectFrame { color, border: 2, .. } if *color == ACCENT)
     }));
     chart.clear_general_hover();
     assert_eq!(chart.general_hovered_hit(), None);
@@ -8901,7 +8901,7 @@ fn xy_line_preserves_gaps_hits_rows_and_shared_frame_geometry() {
     assert!(chart.select_general_hovered());
     let selected = chart.build_frame();
     assert!(selected.panes[pane].main.iter().any(|primitive| {
-        matches!(primitive, Prim::Circle { stroke, stroke_width, .. } if *stroke == PRIMARY && *stroke_width >= 2.0)
+        matches!(primitive, Prim::Circle { stroke, stroke_width, .. } if *stroke == ACCENT && *stroke_width >= 2.0)
     }));
     let tooltip = chart.general_tooltip_snapshot(series, 0).unwrap();
     assert_eq!(tooltip.x_label, "0");
@@ -15473,9 +15473,10 @@ fn bid_ask_lines_and_chips_render_only_when_enabled_with_values() {
     // Default OFF: pushing quotes alone renders nothing. (Quotes are inside the fixture's
     // 10-12.5 scale range; out-of-range quotes are clipped by design.)
     chart.set_bid_ask(0, Some(11.0), Some(12.0));
-    let primary = aeris_charts_core::style::DEFAULT_PRIMARY_RGB;
+    let primary = aeris_charts_core::style::DEFAULT_ACCENT_RGB;
     let blue = Color::rgb(primary.0, primary.1, primary.2);
-    let red = Color::rgb(0xf2, 0x36, 0x45);
+    let down = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
+    let red = Color::rgb(down.0, down.1, down.2);
     assert!(
         !hlines(&mut chart)
             .iter()
@@ -15555,7 +15556,7 @@ fn bid_ask_lines_and_chips_render_only_when_enabled_with_values() {
     assert_eq!(options["bid_ask_visible"], false);
     assert_eq!(
         options["bid_color"],
-        aeris_charts_core::style::DEFAULT_PRIMARY_CSS
+        aeris_charts_core::style::DEFAULT_ACCENT_CSS
     );
     assert_eq!(options["ask_color"], "#112233");
     assert_eq!(options["bid"], serde_json::Value::Null);
@@ -16089,7 +16090,7 @@ fn horizontal_line_drawings_label_the_axis_in_the_line_color() {
     };
     let label = label_at(&mut chart);
     let (_, _, _, _, bg) = label.background.expect("boxed");
-    assert_eq!(bg, PRIMARY, "default drawing color");
+    assert_eq!(bg, ACCENT, "default drawing color");
     assert_eq!(label.color, LIVE_TEXT);
 
     // The label is part of the line: recoloring the drawing recolors the label.
@@ -16154,8 +16155,8 @@ fn position_drawings_paint_information_and_entry_target_stop_axis_prices() {
 
     let frame = chart.build_frame();
     let entry = Color::rgb(0x78, 0x7b, 0x86);
-    let reward = Color::rgb(0x08, 0x99, 0x81);
-    let risk = Color::rgb(0xf7, 0x52, 0x5f);
+    let reward = Color::rgb(0x55, 0xb8, 0x91);
+    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
     assert!(
         frame.panes[0].main.iter().all(|prim| !matches!(
             prim,
@@ -16360,9 +16361,9 @@ fn position_square_controls_have_one_rounded_fill_and_inside_border() {
                         fill: actual_fill,
                         border_width,
                         border_color,
-                    } if *border_width > 0.0 && *border_color == super::PRIMARY => {
+                    } if *border_width > 0.0 && *border_color == super::ACCENT => {
                         assert_eq!(*actual_fill, fill);
-                        assert_eq!(*border_color, super::PRIMARY);
+                        assert_eq!(*border_color, super::ACCENT);
                         assert_eq!(*border_width, (2.0_f64 * dpr).round().max(1.0) as f32);
                         assert_eq!(*w, *h);
                         assert_eq!(x.fract(), 0.0);
@@ -16418,8 +16419,8 @@ fn position_progress_darkens_the_run_and_keeps_labels_above_the_gray_trend() {
 
     // countdown_chart's latest close is 12.5: inside the long reward zone.
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x08, 0x99, 0x81);
-    let risk = Color::rgb(0xf7, 0x52, 0x5f);
+    let reward = Color::rgb(0x55, 0xb8, 0x91);
+    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
     let progress_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
     let risk_progress_fill = Color::rgba(risk.r(), risk.g(), risk.b(), 96);
     let progress_rect = frame.panes[0]
@@ -16654,8 +16655,8 @@ fn position_run_stays_pending_until_entry_is_reached() {
     );
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x08, 0x99, 0x81);
-    let risk = Color::rgb(0xf7, 0x52, 0x5f);
+    let reward = Color::rgb(0x55, 0xb8, 0x91);
+    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
     let reward_progress = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
     let risk_progress = Color::rgba(risk.r(), risk.g(), risk.b(), 96);
     assert!(!frame.panes[0].main.iter().any(|prim| {
@@ -16707,7 +16708,7 @@ fn position_progress_overlay_covers_only_the_traveled_price_slice() {
         .unwrap();
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x08, 0x99, 0x81);
+    let reward = Color::rgb(0x55, 0xb8, 0x91);
     let base_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 70);
     let progress_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
     assert!(
@@ -16985,8 +16986,8 @@ fn stop_first_progress_darkens_only_the_traveled_loss_slice() {
         .unwrap();
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x08, 0x99, 0x81);
-    let risk = Color::rgb(0xf7, 0x52, 0x5f);
+    let reward = Color::rgb(0x55, 0xb8, 0x91);
+    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
     let reward_progress = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
     let risk_base = Color::rgba(risk.r(), risk.g(), risk.b(), 70);
     let risk_progress = Color::rgba(risk.r(), risk.g(), risk.b(), 96);
@@ -17485,8 +17486,8 @@ fn canonical_style_reaches_the_backend_neutral_frame() {
 
     let frame = chart.build_frame();
     let prims = &frame.panes[0].main;
-    let theme_up = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_UP_CSS).unwrap();
-    let theme_down = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_DOWN_CSS).unwrap();
+    let theme_up = Color::parse_css(aeris_charts_core::style::DEFAULT_POSITIVE_CSS).unwrap();
+    let theme_down = Color::parse_css(aeris_charts_core::style::DEFAULT_NEGATIVE_CSS).unwrap();
     assert!(prims.iter().any(|prim| matches!(
         prim,
         Prim::Rect { color, .. } | Prim::RectFrame { color, .. } if *color == theme_up
@@ -17518,9 +17519,9 @@ fn canonical_style_reaches_the_backend_neutral_frame() {
     let mut axis_prims = Vec::new();
     chart.build_axis_primitives_into(&axis_frame, &mut axis_prims);
     let border = Color::rgb(
-        aeris_charts_core::style::DEFAULT_BORDER_RGB.0,
-        aeris_charts_core::style::DEFAULT_BORDER_RGB.1,
-        aeris_charts_core::style::DEFAULT_BORDER_RGB.2,
+        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.0,
+        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.1,
+        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.2,
     );
     let axis_text = Color::rgb(
         aeris_charts_core::style::DEFAULT_AXIS_TEXT_RGB.0,
@@ -17553,8 +17554,8 @@ fn dark_theme_axis_tick_text_uses_the_primary_text_token() {
             .map(|label| (label.y, label.color))
             .collect::<Vec<_>>()
     };
-    let (red, green, blue) = aeris_charts_core::style::DARK_FOREGROUND_RGB;
-    assert_eq!(aeris_charts_core::style::DARK_FOREGROUND_CSS, "#c1c1c1");
+    let (red, green, blue) = aeris_charts_core::style::DARK_TEXT_DEFAULT_RGB;
+    assert_eq!(aeris_charts_core::style::DARK_TEXT_DEFAULT_CSS, "#c1c1c1");
     let themed = Color::rgb(red, green, blue);
     let labels = unboxed(&mut chart);
     let time_row = chart.pane_h;
@@ -17579,9 +17580,9 @@ fn malformed_grid_and_axis_css_fall_back_to_canonical_style() {
         .unwrap();
 
     let border = Color::rgb(
-        aeris_charts_core::style::DEFAULT_BORDER_RGB.0,
-        aeris_charts_core::style::DEFAULT_BORDER_RGB.1,
-        aeris_charts_core::style::DEFAULT_BORDER_RGB.2,
+        aeris_charts_core::style::DEFAULT_BORDER_DIVIDER_RGB.0,
+        aeris_charts_core::style::DEFAULT_BORDER_DIVIDER_RGB.1,
+        aeris_charts_core::style::DEFAULT_BORDER_DIVIDER_RGB.2,
     );
     let frame = chart.build_frame();
     assert!(frame.panes[0]
@@ -17630,7 +17631,7 @@ fn candlestick_per_point_colors_override_each_channel() {
     assert!(has(POINT_GREEN), "custom wick color drawn");
     assert!(has(POINT_BLUE), "custom border color drawn");
     // The uncolored bars keep the active theme's up-color resolution.
-    let theme_up = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_UP_CSS).unwrap();
+    let theme_up = Color::parse_css(aeris_charts_core::style::DEFAULT_POSITIVE_CSS).unwrap();
     assert!(has(theme_up.0), "series up color still drawn");
 }
 
@@ -17672,8 +17673,8 @@ fn hollow_candle_bodies_are_unfilled_while_the_frame_carries_the_direction() {
     assert_eq!(chart.candle_body(0), Some(CandleBody::Hollow));
     assert!(!chart.set_candle_body(999, CandleBody::Hollow));
 
-    let up = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_UP_CSS).unwrap();
-    let down = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_DOWN_CSS).unwrap();
+    let up = Color::parse_css(aeris_charts_core::style::DEFAULT_POSITIVE_CSS).unwrap();
+    let down = Color::parse_css(aeris_charts_core::style::DEFAULT_NEGATIVE_CSS).unwrap();
     let frame = chart.build_frame();
     assert_eq!(
         wide_rect_colors(&frame),
@@ -17699,7 +17700,7 @@ fn hollow_candle_bodies_are_unfilled_while_the_frame_carries_the_direction() {
 fn hollow_bullish_leaves_falling_bodies_solid() {
     let mut chart = two_direction_candle_chart();
     assert!(chart.set_candle_body(0, CandleBody::HollowBullish));
-    let down = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_DOWN_CSS).unwrap();
+    let down = Color::parse_css(aeris_charts_core::style::DEFAULT_NEGATIVE_CSS).unwrap();
     let frame = chart.build_frame();
     assert_eq!(
         wide_rect_colors(&frame),
@@ -17708,7 +17709,7 @@ fn hollow_bullish_leaves_falling_bodies_solid() {
     );
     // Back to solid: both bodies fill again.
     assert!(chart.set_candle_body(0, CandleBody::Solid));
-    let up = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_UP_CSS).unwrap();
+    let up = Color::parse_css(aeris_charts_core::style::DEFAULT_POSITIVE_CSS).unwrap();
     let frame = chart.build_frame();
     assert_eq!(wide_rect_colors(&frame), vec![up, down]);
 }
@@ -21163,7 +21164,7 @@ fn selection_border_positions(chart: &mut ChartEngine) -> Vec<(f32, f32)> {
                 radius,
                 fill,
                 ..
-            } if *fill == PRIMARY
+            } if *fill == ACCENT
                 && (*radius - (3.0 * chart.dpr + (2.0 * chart.dpr).round()) as f32).abs()
                     < 1e-4 =>
             {
@@ -21191,7 +21192,7 @@ fn dense_anchor_chart(count: usize) -> ChartEngine {
 
 #[test]
 fn selection_anchors_paint_theme_derived_discs_on_the_selected_series() {
-    const BLUE: Color = PRIMARY;
+    const BLUE: Color = ACCENT;
     let mut chart = anchor_chart();
     // Nothing selected: no anchor discs.
     assert!(frame_discs(&mut chart).is_empty());
@@ -21243,7 +21244,7 @@ fn host_selection_group_paints_anchors_on_every_output() {
     );
     assert_eq!(chart.selected_series(), Some(second));
     let discs = frame_discs(&mut chart);
-    let borders = discs.iter().filter(|disc| disc.2 == PRIMARY).count();
+    let borders = discs.iter().filter(|disc| disc.2 == ACCENT).count();
     assert_eq!(
         borders, 10,
         "five anchors must paint on both outputs: {discs:?}"
@@ -21257,7 +21258,7 @@ fn text_tool_selection_paints_a_focus_border_without_anchor_handles() {
 
     // The text chrome is the only RectFrame in the primary token's blue (candle bodies and
     // rectangle tools carry their own colors).
-    let is_chrome = |color: Color| color.0 & 0xFFFF_FF00 == PRIMARY.0 & 0xFFFF_FF00;
+    let is_chrome = |color: Color| color.0 & 0xFFFF_FF00 == ACCENT.0 & 0xFFFF_FF00;
     let border_frames = |chart: &mut ChartEngine| -> Vec<(IRect, i32, Color)> {
         chart.build_frame().panes[0]
             .main
@@ -21358,7 +21359,7 @@ fn text_tool_selection_paints_a_focus_border_without_anchor_handles() {
     chart.set_selected_drawing(Some(text));
     let selected = border_frames(&mut chart);
     assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].2, PRIMARY, "selected border at full strength");
+    assert_eq!(selected[0].2, ACCENT, "selected border at full strength");
     assert_eq!(
         selected[0].0, hover[0].0,
         "selection keeps the hover ring's box"
@@ -21388,7 +21389,7 @@ fn text_tool_selection_paints_a_focus_border_without_anchor_handles() {
         .iter()
         .filter(|prim| {
             matches!(prim, Prim::RoundRect { border_color, border_width, .. }
-                if *border_color == PRIMARY && *border_width > 0.0)
+                if *border_color == ACCENT && *border_width > 0.0)
         })
         .count();
     assert_eq!(handles, 2, "two anchor handles");
@@ -21421,7 +21422,7 @@ fn selection_anchors_remain_dense_and_bounded_at_tight_spacing() {
         Some(&((n as i64 - 1) * 60))
     );
     let discs = frame_discs(&mut chart);
-    let blue = PRIMARY;
+    let blue = ACCENT;
     let borders: Vec<_> = discs.iter().copied().filter(|d| d.2 == blue).collect();
     // 800 px at one anchor per roughly 24 px: dozens of handles, still well below one per bar.
     assert!(
@@ -22616,7 +22617,7 @@ fn pulse_stages_match_the_reference_and_stay_continuous() {
 
 #[test]
 fn render_cutoff_stops_drawing_rows_without_dropping_series_data() {
-    let up = Color::parse_css(aeris_charts_core::style::DEFAULT_MARKET_UP_CSS).unwrap();
+    let up = Color::parse_css(aeris_charts_core::style::DEFAULT_POSITIVE_CSS).unwrap();
     let candle_bodies = |chart: &mut ChartEngine| {
         chart.build_frame().panes[0]
             .main
@@ -22690,7 +22691,7 @@ fn position_stats_have_opaque_rounded_borderless_fills() {
                         border_width,
                         radii,
                         ..
-                    } if fill.r() == 0x08 || fill.r() == 0xf7 => Some((fill, border_width, radii)),
+                    } if fill.r() == 0x55 || fill.r() == 0xb9 => Some((fill, border_width, radii)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -23370,7 +23371,7 @@ fn general_labels_legend_and_focus_keep_wcag_contrast_in_both_themes() {
                 _ => None,
             })
             .expect("focused bar ring");
-        assert_eq!(ring, PRIMARY);
+        assert_eq!(ring, ACCENT);
         let ratio = ring.composite_over(surface).contrast_ratio(surface);
         assert!(ratio >= 3.0, "{theme:?}: focus ring {ratio:.2}:1");
     }
@@ -23750,7 +23751,7 @@ fn clipped_dashed_lines_keep_their_visible_dashes() {
                 x1: to,
                 width,
                 style,
-                color: PRIMARY,
+                color: ACCENT,
             },
             Prim::VLine {
                 x: 10,
@@ -23758,7 +23759,7 @@ fn clipped_dashed_lines_keep_their_visible_dashes() {
                 y1: to,
                 width,
                 style,
-                color: PRIMARY,
+                color: ACCENT,
             },
         ];
         clip_lines_to_scissor(&mut prims, scissor);
@@ -23796,7 +23797,7 @@ fn clipped_dashed_lines_keep_their_visible_dashes() {
             x1: -11_702_109,
             width: 1,
             style: LineStyle::Dashed,
-            color: PRIMARY,
+            color: ACCENT,
         },
         Prim::HLine {
             y: -89_404,
@@ -23804,7 +23805,7 @@ fn clipped_dashed_lines_keep_their_visible_dashes() {
             x1: 800,
             width: 1,
             style: LineStyle::Dashed,
-            color: PRIMARY,
+            color: ACCENT,
         },
     ];
     clip_lines_to_scissor(&mut outside, scissor);

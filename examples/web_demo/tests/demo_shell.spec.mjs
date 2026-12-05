@@ -53,25 +53,26 @@ test("design tokens and chart theme projections match the supplied light/dark pa
         return color;
       };
       const expected_disabled_mix = name === "dark" ? "35%" : "30%";
-      const expected_disabled_foreground = name === "dark" ? "white" : "var(--surface)";
+      const expected_disabled_foreground = name === "dark" ? "white" : "var(--surface-primary)";
       const options = window.__chart.options();
       return {
         css: {
-          surface: token("--surface"),
+          surface: token("--surface-primary"),
           text_default: token("--text-default"),
           text_secondary: token("--text-secondary"),
-          text_muted: token("--text-muted"),
-          primary: token("--primary"),
-          primary_hover_matches: resolvedColor("var(--primary-hover)")
-            === resolvedColor("color-mix(in srgb, var(--primary) 80%, transparent)"),
-          primary_disabled_matches: resolvedColor("var(--primary-disabled)")
-            === resolvedColor(`color-mix(in srgb, var(--primary) ${expected_disabled_mix}, var(--surface))`),
-          primary_disabled_foreground_matches: resolvedColor("var(--primary-disabled-foreground)")
-            === resolvedColor(`color-mix(in srgb, var(--primary) 65%, ${expected_disabled_foreground})`),
-          primary_subtle_matches: resolvedColor("var(--primary-subtle)")
-            === resolvedColor(`color-mix(in srgb, var(--primary) ${name === "dark" ? "22%" : "12%"}, var(--surface))`),
-          primary_foreground: token("--primary-foreground"),
-          button_fill: token("--button-fill"),
+          text_muted: token("--text-tertiary"),
+          primary: token("--accent"),
+          primary_hover_matches: resolvedColor("var(--accent-hover)")
+            === resolvedColor("color-mix(in srgb, var(--accent) 80%, transparent)"),
+          primary_disabled_matches: resolvedColor("var(--accent-disabled)")
+            === resolvedColor(`color-mix(in srgb, var(--accent) ${expected_disabled_mix}, var(--surface-primary))`),
+          primary_disabled_foreground_matches: resolvedColor("var(--accent-disabled-foreground)")
+            === resolvedColor(`color-mix(in srgb, var(--accent) 65%, ${expected_disabled_foreground})`),
+          primary_subtle_matches: resolvedColor("var(--accent-subtle)")
+            === resolvedColor(`color-mix(in srgb, var(--accent) ${name === "dark" ? "22%" : "12%"}, var(--surface-primary))`),
+          primary_foreground: token("--text-inverse"),
+          button_inverse_bg: token("--button-inverse-bg"),
+          grid: token("--border-divider"),
         },
         palette: theme_palette(name),
         chart: {
@@ -79,6 +80,7 @@ test("design tokens and chart theme projections match the supplied light/dark pa
           text: options.layout.textColor,
           muted_text: options.layout.mutedTextColor,
           border: options.rightPriceScale.borderColor,
+          grid: options.grid.vertLines.color,
           crosshair: options.crosshair.vertLine.color,
           crosshair_label: options.crosshair.vertLine.labelBackgroundColor,
           bullish: options.layout.bullishColor,
@@ -91,73 +93,79 @@ test("design tokens and chart theme projections match the supplied light/dark pa
   const light = await read("light");
   expect(light.css).toEqual({
     surface: "#ffffff",
-    text_default: "#0a0a0a",
-    text_secondary: "#717171",
-    text_muted: "#c2c2c2",
-    primary: "#006edd",
+    text_default: "#262521",
+    text_secondary: "#707776",
+    text_muted: "#999999",
+    primary: "#0066ff",
     primary_hover_matches: true,
     primary_disabled_matches: true,
     primary_disabled_foreground_matches: true,
     primary_subtle_matches: true,
     primary_foreground: "#ffffff",
-    button_fill: "#161616",
+    button_inverse_bg: "#0b110d",
+    grid: "#dddddd",
   });
   expect(light.palette).toMatchObject({
-    background: "#ffffff",
-    foreground: "#0a0a0a",
-    muted_foreground: "#717171",
-    primary: "#006edd",
-    primary_foreground: "#ffffff",
-    primary_hover: "#338be4",
-    border: "#cecece",
-    bullish: "#0b9981",
-    bearish: "#f23645",
+    surface_primary: "#ffffff",
+    text_default: "#262521",
+    text_secondary: "#707776",
+    accent: "#0066ff",
+    text_inverse: "#ffffff",
+    accent_active: "#0050b2",
+    border_primary: "#e5e6e8",
+    border_divider: "#dddddd",
+    positive: "#55b891",
+    negative: "#b95d6f",
   });
   expect(light.chart).toEqual({
     background: "#ffffff",
-    text: "#0a0a0a",
-    muted_text: "#717171",
-    border: "#cecece",
-    crosshair: "#cecece",
-    crosshair_label: "#000000",
-    bullish: "#0b9981",
-    bearish: "#f23645",
+    text: "#262521",
+    muted_text: "#707776",
+    border: "#e5e6e8",
+    grid: "#dddddd",
+    crosshair: "#cfd3d6",
+    crosshair_label: "#0b110d",
+    bullish: "#55b891",
+    bearish: "#b95d6f",
   });
 
   const dark = await read("dark");
   expect(dark.css).toEqual({
     surface: "#000000",
     text_default: "#c1c1c1",
-    text_secondary: "#898989",
-    text_muted: "#575757",
-    primary: "#006edd",
+    text_secondary: "#aaaaaa",
+    text_muted: "#777777",
+    primary: "#0066ff",
     primary_hover_matches: true,
     primary_disabled_matches: true,
     primary_disabled_foreground_matches: true,
     primary_subtle_matches: true,
     primary_foreground: "#ffffff",
-    button_fill: "#d5d5d5",
+    button_inverse_bg: "#ffffff",
+    grid: "#222222",
   });
   expect(dark.palette).toMatchObject({
-    background: "#000000",
-    foreground: "#c1c1c1",
-    muted_foreground: "#898989",
-    primary: "#006edd",
-    primary_foreground: "#ffffff",
-    primary_hover: "#0058b1",
-    border: "#3c3c3c",
-    bullish: "#0b9981",
-    bearish: "#f23645",
+    surface_primary: "#000000",
+    text_default: "#c1c1c1",
+    text_secondary: "#aaaaaa",
+    accent: "#0066ff",
+    text_inverse: "#ffffff",
+    accent_active: "#0050b2",
+    border_primary: "#333333",
+    border_divider: "#222222",
+    positive: "#55b891",
+    negative: "#b95d6f",
   });
   expect(dark.chart).toEqual({
     background: "#000000",
     text: "#c1c1c1",
-    muted_text: "#898989",
-    border: "#3c3c3c",
-    crosshair: "#3c3c3c",
-    crosshair_label: "#232324",
-    bullish: "#0b9981",
-    bearish: "#f23645",
+    muted_text: "#aaaaaa",
+    border: "#333333",
+    grid: "#222222",
+    crosshair: "#444444",
+    crosshair_label: "#2e2e2e",
+    bullish: "#55b891",
+    bearish: "#b95d6f",
   });
 });
 
@@ -186,11 +194,11 @@ test("style reset follows a live theme switch and restores semantic series defau
     };
   });
 
-  expect(state.chart.layout.background.color).toBe(state.palette.background);
-  expect(state.chart.layout.textColor).toBe(state.palette.foreground);
+  expect(state.chart.layout.background.color).toBe(state.palette.surface_primary);
+  expect(state.chart.layout.textColor).toBe(state.palette.text_default);
   expect(state.chart.layout.fontSize).toBe(12);
-  expect(state.chart.grid.vertLines).toMatchObject({ color: state.palette.border, visible: false, style: 2 });
-  expect(state.chart.rightPriceScale.borderColor).toBe(state.palette.border);
+  expect(state.chart.grid.vertLines).toMatchObject({ color: state.palette.border_divider, visible: false, style: 2 });
+  expect(state.chart.rightPriceScale.borderColor).toBe(state.palette.border_primary);
   expect(state.chart.rightPriceScale.textColor).toBeNull();
   expect(state.series.up_color).toBe("");
   expect(state.series.down_color).toBe("");
@@ -413,10 +421,10 @@ test("Series launches a readable tick-driven footprint preview", async ({ page }
     const options = window.__chart.series_order().find((series) => series.series_type() === "footprint").options();
     return { cell_mode: options.cell_mode, show_bar_summary: options.show_bar_summary, ask: options.ask_color };
   });
-  expect(await footprint_style()).toEqual({ cell_mode: "bid_ask", show_bar_summary: true, ask: "#006edd" });
+  expect(await footprint_style()).toEqual({ cell_mode: "bid_ask", show_bar_summary: true, ask: "#55b891" });
   await page.locator("#footprint_cell_mode").selectOption("volume_ladder");
   await page.locator("#footprint_stats").uncheck();
-  expect(await footprint_style()).toEqual({ cell_mode: "volume_ladder", show_bar_summary: false, ask: "#006edd" });
+  expect(await footprint_style()).toEqual({ cell_mode: "volume_ladder", show_bar_summary: false, ask: "#55b891" });
 
   // Every style control reaches the engine through the public footprint options.
   const style_options = () => page.evaluate(() => {
@@ -446,7 +454,7 @@ test("Series launches a readable tick-driven footprint preview", async ({ page }
     histogram_opacity: 0.4,
     text_weight: 400,
     strong_text_weight: 800,
-    font_family: "ui-monospace, Consolas, Menlo, monospace",
+    font_family: "\"Geist Mono\", monospace",
     poc_width: 3,
     range_up_color: "#00aa00",
     summary_text_color: "#123456",
@@ -606,7 +614,7 @@ test("hollow candles are a Series choice backed by the canonical candlestick ser
     kind: window.__main.series_type(),
     up: window.__main.options().up_color,
     down: window.__main.options().down_color,
-  }))).toEqual({ kind: "candlestick", up: "#0b9981", down: "#f23645" });
+  }))).toEqual({ kind: "candlestick", up: "#55b891", down: "#b95d6f" });
 
   await page.locator('input[name="series"][value="histogram"]').check();
   expect(await page.evaluate(() => window.__main.series_type())).toBe("histogram");
@@ -642,7 +650,7 @@ test("reported plugin scenarios use full data and official line compositions", a
   expect(series.filter((item) => item.type === "line")).toHaveLength(initial_lines + 1);
   expect(await page.evaluate(async () => {
     const { default_theme_name, theme_palette } = await import("/dist/aeris_charts_financial.js");
-    return window.__chart.series_order().at(-1).options().color === theme_palette(default_theme_name).primary;
+    return window.__chart.series_order().at(-1).options().color === theme_palette(default_theme_name).accent;
   })).toBe(true);
 
   await page.evaluate(() => window.__demo_catalogs.series.activate("shaded-background"));
@@ -662,7 +670,7 @@ test("reported plugin scenarios use full data and official line compositions", a
   });
   const primary = await page.evaluate(async () => {
     const { default_theme_name, theme_palette } = await import("/dist/aeris_charts_financial.js");
-    return theme_palette(default_theme_name).primary;
+    return theme_palette(default_theme_name).accent;
   });
   expect(shade_state).toMatchObject({
     shade_options: { low_value: 0, high_value: 1000 },

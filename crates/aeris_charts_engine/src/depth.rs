@@ -2664,12 +2664,18 @@ mod tests {
         (chart, stream)
     }
 
+    /// Depth bar fills as `(x, w, y, opaque hue)`: flat and edge-faded fills both count, and the
+    /// hue ignores the fill opacity and fade so tests can match a side by its color.
     fn profile_rects(prims: &[aeris_charts_render::draw_list::Prim]) -> Vec<(i32, i32, i32, u32)> {
+        use aeris_charts_render::color::Color;
+        use aeris_charts_render::draw_list::Prim;
+        let hue = |color: Color| Color::rgb(color.r(), color.g(), color.b()).0;
         prims
             .iter()
             .filter_map(|primitive| match primitive {
-                aeris_charts_render::draw_list::Prim::Rect { rect, color } => {
-                    Some((rect.x, rect.w, rect.y, color.0))
+                Prim::Rect { rect, color } => Some((rect.x, rect.w, rect.y, hue(*color))),
+                Prim::GradientRect { rect, gradient } => {
+                    Some((rect.x, rect.w, rect.y, hue(gradient.top)))
                 }
                 _ => None,
             })
@@ -2918,49 +2924,74 @@ mod tests {
         );
     }
 
+    /// The platform order-book style: `positive` bids and order-book-negative asks filled at 0.8
+    /// inside full-opacity borders, `text-primary` sizes, and each side fading to transparent
+    /// over its last 28% away from the spread.
     #[test]
     fn depth_profile_defaults_follow_the_order_book_tokens() {
         use aeris_charts_core::style::{
-            DARK_BOOK_ASK_RGB, DARK_BOOK_BID_RGB, DARK_BOOK_FILL_ALPHA, DARK_BOOK_FILL_TEXT_RGB,
-            LIGHT_BOOK_ASK_RGB, LIGHT_BOOK_BID_RGB, LIGHT_BOOK_FILL_ALPHA,
-            LIGHT_BOOK_FILL_TEXT_RGB,
+            DARK_ORDER_BOOK_NEGATIVE_RGB, DARK_POSITIVE_RGB, DARK_TEXT_PRIMARY_RGB,
+            LIGHT_ORDER_BOOK_NEGATIVE_RGB, LIGHT_POSITIVE_RGB, LIGHT_TEXT_PRIMARY_RGB,
+            ORDER_BOOK_FILL_ALPHA,
         };
         use aeris_charts_render::color::Color;
-        use aeris_charts_render::draw_list::Prim;
+        use aeris_charts_render::draw_list::{Gradient, Prim};
         let (mut chart, stream) = profile_chart();
         chart
             .add_depth_profile(stream, DepthProfileOptions::default())
             .unwrap();
-        for (theme, bid, ask, alpha, ink) in [
+        for (theme, bid, ask, ink) in [
             (
                 crate::ChartTheme::Dark,
-                DARK_BOOK_BID_RGB,
-                DARK_BOOK_ASK_RGB,
-                DARK_BOOK_FILL_ALPHA,
-                DARK_BOOK_FILL_TEXT_RGB,
+                DARK_POSITIVE_RGB,
+                DARK_ORDER_BOOK_NEGATIVE_RGB,
+                DARK_TEXT_PRIMARY_RGB,
             ),
             (
                 crate::ChartTheme::Light,
-                LIGHT_BOOK_BID_RGB,
-                LIGHT_BOOK_ASK_RGB,
-                LIGHT_BOOK_FILL_ALPHA,
-                LIGHT_BOOK_FILL_TEXT_RGB,
+                LIGHT_POSITIVE_RGB,
+                LIGHT_ORDER_BOOK_NEGATIVE_RGB,
+                LIGHT_TEXT_PRIMARY_RGB,
             ),
         ] {
             chart.set_theme(theme);
             let mut direct = Vec::new();
             chart.build_depth_profile_frame(0, 600, 1.0, 1.0, &mut direct);
-            let bid = Color::rgba(bid.0, bid.1, bid.2, alpha);
-            let ask = Color::rgba(ask.0, ask.1, ask.2, alpha);
-            let fills = direct
+            let at = |(r, g, b): (u8, u8, u8), alpha| Color::rgba(r, g, b, alpha);
+            let fill = ORDER_BOOK_FILL_ALPHA;
+            // The two levels nearest the spread are flat 0.8 fills.
+            let flats = direct
                 .iter()
                 .filter_map(|primitive| match primitive {
                     Prim::Rect { color, .. } => Some(*color),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            // Asks above bids, two levels each.
-            assert_eq!(fills, vec![ask, ask, bid, bid], "{theme:?} book fills");
+            assert_eq!(flats, vec![at(ask, fill), at(bid, fill)], "{theme:?} fills");
+            // The far levels fade out: asks toward the top, bids toward the bottom.
+            let fades = direct
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Prim::GradientRect { gradient, .. } => Some(*gradient),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(fades.len(), 2, "{theme:?} faded levels");
+            assert_eq!(fades[0].top, at(ask, 0));
+            assert_eq!(fades[1].bottom, at(bid, 0));
+            let Gradient { bottom, .. } = fades[0];
+            assert!(bottom.a() > 0 && bottom.a() <= fill);
+            // Borders stay at full opacity where the side does not fade.
+            let frames = direct
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Prim::RectFrame { color, border, .. } => Some((*color, *border)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(frames.len(), 4);
+            assert_eq!(frames[1], (at(ask, 0xff), 1));
+            assert_eq!(frames[2], (at(bid, 0xff), 1));
             let texts = direct
                 .iter()
                 .filter_map(|primitive| match primitive {
@@ -2972,9 +3003,11 @@ mod tests {
             assert!(
                 texts
                     .iter()
-                    .all(|&color| color == Color::rgb(ink.0, ink.1, ink.2)),
-                "{theme:?} sizes print in --book-fill-text"
+                    .all(|&color| (color.r(), color.g(), color.b()) == ink),
+                "{theme:?} sizes print in text-primary"
             );
+            assert_eq!(texts[1].a(), 0xff);
+            assert!(texts[0].a() < 0xff, "far sizes fade with their side");
         }
     }
 
@@ -3037,14 +3070,9 @@ mod tests {
         chart.build_depth_profile_frame(0, 600, 1.0, 1.0, &mut direct);
         let bid = aeris_charts_render::color::Color::rgba(0, 200, 0, 255).0;
         let ask = aeris_charts_render::color::Color::rgba(200, 0, 0, 255).0;
-        let mut rects = direct
-            .iter()
-            .filter_map(|primitive| match primitive {
-                aeris_charts_render::draw_list::Prim::Rect { rect, color } => {
-                    Some((rect.y, rect.w, color.0))
-                }
-                _ => None,
-            })
+        let mut rects = profile_rects(&direct)
+            .into_iter()
+            .map(|(_, w, y, color)| (y, w, color))
             .collect::<Vec<_>>();
         rects.sort_by_key(|&(y, _, _)| y);
         // A quarter tick is under a pixel here, so twenty-tick ($5) rows hold each side:

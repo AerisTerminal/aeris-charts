@@ -594,7 +594,7 @@ impl ChartEngine {
         let popover = self.popover_tokens();
         let device = DeviceBox::snap(left, top, width, height, hpr, vpr);
         let ratio = hpr.min(vpr);
-        let radius = (aeris_charts_core::style::RADIUS_DEFAULT * ratio).round() as f32;
+        let radius = (aeris_charts_core::style::RADIUS_XL * ratio).round() as f32;
         let border = aeris_charts_core::style::border_width_device_px(ratio) as f32;
         out.push(Prim::RoundRect {
             x: device.x,

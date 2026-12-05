@@ -253,10 +253,10 @@ test("trading lines use dedicated hits and render semantic colors through the sh
 
   const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
   const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
-  // Primary blue appears only in trading chrome (buy and take-profit orders).
-  expect(count_near(image, [0, 110, 221]), "take-profit pixels").toBeGreaterThan(100);
+  // Accent blue appears only in trading chrome (buy and take-profit orders).
+  expect(count_near(image, [0, 102, 255]), "take-profit pixels").toBeGreaterThan(100);
   // The resting limit uses the subtle token in the marker, not the axis label.
-  expect(count_near(image, [0x00, 0x14, 0x28], 4), "--buy-subtle buy limit").toBeGreaterThan(100);
+  expect(count_near(image, [0x00, 0x16, 0x38], 4), "--accent-subtle buy limit").toBeGreaterThan(100);
   // Read the stop-loss red from the stop line's own row: the rule spans the pane, which red
   // candles crossing that row cannot fake.
   const pane_px = Math.round(probe.chart_width * probe.dpr);
@@ -264,8 +264,8 @@ test("trading lines use dedicated hits and render semantic colors through the sh
     let count = 0;
     for (let x = 0; x < pane_px; x += 1) {
       const offset = (row * image.width + x) * 4;
-      if (Math.abs(image.data[offset] - 247) <= 12 && Math.abs(image.data[offset + 1] - 82) <= 12
-        && Math.abs(image.data[offset + 2] - 95) <= 12) count += 1;
+      if (Math.abs(image.data[offset] - 242) <= 12 && Math.abs(image.data[offset + 1] - 54) <= 12
+        && Math.abs(image.data[offset + 2] - 69) <= 12) count += 1;
     }
     return count;
   };
@@ -301,8 +301,8 @@ for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
     const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
     const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
     const colors = theme === "light"
-      ? [[224, 238, 251], [0, 110, 221], [247, 82, 95], [254, 234, 236]]
-      : [[0, 20, 40], [0, 110, 221], [247, 82, 95], [44, 15, 17]];
+      ? [[224, 237, 255], [0, 102, 255], [242, 54, 69], [246, 227, 231]]
+      : [[0, 22, 56], [0, 102, 255], [242, 54, 69], [46, 23, 28]];
     for (const [index, { id, y }] of probe.rows.entries()) {
       expect(y, `${id} must be visible`).toBeGreaterThan(5);
       expect(y).toBeLessThan(image.height / probe.dpr - 5);
@@ -622,7 +622,7 @@ test("bracket connector disappears as soon as the host acknowledges the drag", a
     return {
       overlay: { left: overlay.left, top: overlay.top, width: overlay.width, height: overlay.height },
       pane_width: window.__chart.time_scale().width(),
-      connector_color: getComputedStyle(document.documentElement).getPropertyValue("--primary").trim(),
+      connector_color: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
       marker_x: window.__marker_x(target.id, window.__main.price_to_coordinate(target.price)),
       from_y: window.__main.price_to_coordinate(target.price),
       to_y: window.__main.price_to_coordinate(target.price + 0.5),

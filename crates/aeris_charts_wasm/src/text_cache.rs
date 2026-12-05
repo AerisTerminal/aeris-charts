@@ -92,6 +92,28 @@ impl TextRunCache {
         self.entries.insert(key, (run, self.tick));
     }
 
+    /// Keep the cached runs across an atlas compaction instead of re-rasterizing them.
+    /// `relocate` receives the live slots most recently used first and returns where each one
+    /// landed (`None` when it was dropped) and the atlas epoch after the move. Entries from an
+    /// earlier epoch point at texels that are already gone, so they are dropped without a move.
+    pub fn compact(
+        &mut self,
+        atlas_epoch: u64,
+        relocate: impl FnOnce(&[AtlasSlot]) -> (Vec<Option<AtlasSlot>>, u64),
+    ) {
+        self.sync_epoch(atlas_epoch);
+        let mut live: Vec<_> = self.entries.drain().collect();
+        live.sort_unstable_by_key(|(_, (_, stamp))| std::cmp::Reverse(*stamp));
+        let slots: Vec<_> = live.iter().map(|(_, (run, _))| run.slot).collect();
+        let (placed, epoch) = relocate(&slots);
+        self.atlas_epoch = epoch;
+        for ((key, (run, stamp)), slot) in live.into_iter().zip(placed) {
+            if let Some(slot) = slot {
+                self.entries.insert(key, (CachedRun { slot, ..run }, stamp));
+            }
+        }
+    }
+
     /// An atlas reset reuses every texel: cached placements are stale the moment the epoch
     /// moves, so the whole map clears (entries re-rasterize on demand, like the atlas's own).
     fn sync_epoch(&mut self, atlas_epoch: u64) {
@@ -291,6 +313,54 @@ mod tests {
         // A loaded web font invalidates every raster without an atlas reset.
         cache.clear();
         assert_eq!(cache.get(&key("hello", 0), 1), None);
+    }
+
+    #[test]
+    fn compaction_relocates_recent_runs_without_rasterizing() {
+        let mut cache = TextRunCache::default();
+        cache.insert(key("old", 0), run(10), 0);
+        cache.insert(key("recent", 0), run(20), 0);
+        cache.insert(key("touched", 0), run(30), 0);
+        assert!(cache.get(&key("touched", 0), 0).is_some());
+        let rasterizations = cache.rasterizations();
+        cache.compact(0, |slots| {
+            // Most recently used first; the oldest run does not fit the budget.
+            assert_eq!(
+                slots.iter().map(|slot| slot.x).collect::<Vec<_>>(),
+                [30, 20, 10]
+            );
+            let moved = |x| {
+                Some(AtlasSlot {
+                    x,
+                    y: 0,
+                    w: 10,
+                    h: 10,
+                })
+            };
+            (vec![moved(0), moved(10), None], 1)
+        });
+        assert_eq!(cache.rasterizations(), rasterizations);
+        assert_eq!(
+            cache.get(&key("touched", 0), 1).map(|run| run.slot.x),
+            Some(0)
+        );
+        let recent = cache.get(&key("recent", 0), 1).unwrap();
+        assert_eq!((recent.slot.x, recent.dx, recent.dy), (10, -2.0, -8.0));
+        assert_eq!(cache.get(&key("old", 0), 1), None);
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn compaction_drops_runs_from_an_earlier_atlas_epoch() {
+        let mut cache = TextRunCache::default();
+        cache.insert(key("stale", 0), run(0), 0);
+        cache.compact(3, |slots| {
+            assert!(slots.is_empty(), "texels from epoch 0 are already gone");
+            (Vec::new(), 4)
+        });
+        assert_eq!(cache.len(), 0);
+        cache.insert(key("fresh", 0), run(0), 4);
+        assert!(cache.get(&key("fresh", 0), 4).is_some());
     }
 
     #[test]

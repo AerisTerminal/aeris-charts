@@ -39,7 +39,7 @@ fn session_color(time: i64, options: crate::SessionHighlightingOptions) -> Optio
 
 fn surface_contrast_line_color(explicit: Option<Color>, surface_css: &str) -> Color {
     explicit.unwrap_or_else(|| {
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         let surface =
             Color::parse_css(surface_css).unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2));
         if surface.luminance() > 160.0 {
@@ -347,8 +347,7 @@ impl ChartEngine {
                     positions[0].1.round()
                 };
                 let device = super::DeviceBox::snap(main_x, top, main_width, main_height, hpr, vpr);
-                let radius =
-                    (aeris_charts_core::style::RADIUS_COMPACT * hpr.min(vpr)).round() as f32;
+                let radius = (aeris_charts_core::style::RADIUS_XL * hpr.min(vpr)).round() as f32;
                 let border = aeris_charts_core::style::border_width_device_px(hpr.min(vpr)) as f32;
                 out.push(Prim::RoundRect {
                     x: device.x,

@@ -2131,13 +2131,13 @@ fn reset_style_to_defaults_preserves_runtime_view_and_semantic_state() {
     let options = chart.options.get();
     assert_eq!(
         options.layout.background.color,
-        aeris_charts_core::style::LIGHT_SURFACE_CSS
+        aeris_charts_core::style::LIGHT_SURFACE_PRIMARY_CSS
     );
     assert_eq!(options.layout.font_size, 12.0);
     assert!(!options.grid.vert_lines.visible);
     assert_eq!(
         options.grid.vert_lines.color,
-        aeris_charts_core::style::LIGHT_BORDER_CSS
+        aeris_charts_core::style::LIGHT_BORDER_DIVIDER_CSS
     );
     assert!(options.watermark.visible);
     assert_eq!(options.watermark.text, "KEEP");
@@ -5315,7 +5315,7 @@ fn macd_outputs_are_line_line_histogram_with_four_state_colors() {
     // Every installed histogram row carries one of the four palette colors.
     let rows = chart.data.series_data(ids[2]).unwrap().1[3].len();
     assert!(rows > 0);
-    const PALETTE: [u32; 4] = [0x0b9981ff, 0x0b998180, 0xf23645ff, 0xf2364580];
+    const PALETTE: [u32; 4] = [0x55b891ff, 0x55b89180, 0xb95d6fff, 0xb95d6f80];
     for r in 0..rows {
         let color = chart
             .data
@@ -5612,7 +5612,7 @@ fn generic_momentum_histogram_style_uses_the_canonical_four_state_palette() {
         .set_series_data(histogram, &times, &values, &values, &values, &values)
         .unwrap();
     assert!(chart.apply_momentum_histogram_colors(histogram));
-    const PALETTE: [u32; 4] = [0x0b9981ff, 0x0b998180, 0xf23645ff, 0xf2364580];
+    const PALETTE: [u32; 4] = [0x55b891ff, 0x55b89180, 0xb95d6fff, 0xb95d6f80];
     for row in 0..values.len() {
         let color = chart
             .data
@@ -5638,11 +5638,11 @@ fn generic_momentum_histogram_style_uses_the_canonical_four_state_palette() {
         )
     };
     assert_eq!(color(0), None);
-    assert_eq!(color(1), Some(0x0b9981ff));
-    assert_eq!(color(2), Some(0x0b9981ff));
+    assert_eq!(color(1), Some(0x55b891ff));
+    assert_eq!(color(2), Some(0x55b891ff));
     assert_eq!(color(3), None);
-    assert_eq!(color(4), Some(0xf2364580));
-    assert_eq!(color(5), Some(0xf23645ff));
+    assert_eq!(color(4), Some(0xb95d6f80));
+    assert_eq!(color(5), Some(0xb95d6fff));
 }
 
 #[test]
@@ -7685,7 +7685,7 @@ fn price_format_labels_follow_their_owning_series() {
     );
 
     // The crosshair price label uses the label source's format: restore the second series to
-    // the default, give the PRIMARY series the four-decimal format, and magnet-snap the
+    // the default, give the ACCENT series the four-decimal format, and magnet-snap the
     // crosshair to the 11.0 close â€” "11.0000" is a text no other label produces.
     assert!(chart.series_apply_price_format_json(
         second,
@@ -7924,7 +7924,7 @@ fn magnet_treats_whitespace_as_no_bar() {
                         aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.0,
                         aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.1,
                         aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.2,
-                        aeris_charts_core::style::DEFAULT_CROSSHAIR_ALPHA,
+                        0xff,
                     ) =>
             {
                 Some(*y)
@@ -8561,9 +8561,9 @@ fn unparseable_verbatim_colors_fall_back_at_render_time() {
     chart.fit_content();
     // The up bars render with Aeris's canonical default, not the stored string.
     let up = Color::rgb(
-        aeris_charts_core::style::DEFAULT_MARKET_UP_RGB.0,
-        aeris_charts_core::style::DEFAULT_MARKET_UP_RGB.1,
-        aeris_charts_core::style::DEFAULT_MARKET_UP_RGB.2,
+        aeris_charts_core::style::DEFAULT_POSITIVE_RGB.0,
+        aeris_charts_core::style::DEFAULT_POSITIVE_RGB.1,
+        aeris_charts_core::style::DEFAULT_POSITIVE_RGB.2,
     );
     let frame = chart.build_frame();
     assert!(
@@ -9875,31 +9875,31 @@ fn theme_switch_uses_aeris_tokens_without_replacing_market_data() {
     let light = chart.options.get();
     assert_eq!(
         light.layout.background.color,
-        aeris_charts_core::style::LIGHT_SURFACE_CSS
+        aeris_charts_core::style::LIGHT_SURFACE_PRIMARY_CSS
     );
     assert_eq!(
         light.layout.text_color,
-        aeris_charts_core::style::LIGHT_FOREGROUND_CSS
+        aeris_charts_core::style::LIGHT_TEXT_DEFAULT_CSS
     );
     assert_eq!(
         light.layout.muted_text_color,
-        aeris_charts_core::style::LIGHT_MUTED_FOREGROUND_CSS
+        aeris_charts_core::style::LIGHT_TEXT_SECONDARY_CSS
     );
     assert_eq!(
         light.right_price_scale.border_color,
-        aeris_charts_core::style::LIGHT_BORDER_CSS
+        aeris_charts_core::style::LIGHT_BORDER_PRIMARY_CSS
     );
     assert_eq!(
         light.crosshair.vert_line.color,
-        aeris_charts_core::style::LIGHT_BORDER_CSS
+        aeris_charts_core::style::LIGHT_CROSSHAIR_CSS
     );
     assert_eq!(
         light.crosshair.horz_line.color,
-        aeris_charts_core::style::LIGHT_BORDER_CSS
+        aeris_charts_core::style::LIGHT_CROSSHAIR_CSS
     );
     assert_eq!(
         light.crosshair.horz_line.label_background_color,
-        aeris_charts_core::style::DARK_SURFACE_CSS
+        aeris_charts_core::style::LIGHT_BUTTON_INVERSE_BG_CSS
     );
     assert_eq!(row_count(&chart, 0), 20);
 
@@ -9907,31 +9907,31 @@ fn theme_switch_uses_aeris_tokens_without_replacing_market_data() {
     let dark = chart.options.get();
     assert_eq!(
         dark.layout.background.color,
-        aeris_charts_core::style::DARK_SURFACE_CSS
+        aeris_charts_core::style::DARK_SURFACE_PRIMARY_CSS
     );
     assert_eq!(
         dark.layout.text_color,
-        aeris_charts_core::style::DARK_FOREGROUND_CSS
+        aeris_charts_core::style::DARK_TEXT_DEFAULT_CSS
     );
     assert_eq!(
         dark.layout.muted_text_color,
-        aeris_charts_core::style::DARK_MUTED_FOREGROUND_CSS
+        aeris_charts_core::style::DARK_TEXT_SECONDARY_CSS
     );
     assert_eq!(
         dark.right_price_scale.border_color,
-        aeris_charts_core::style::DARK_BORDER_CSS
+        aeris_charts_core::style::DARK_BORDER_PRIMARY_CSS
     );
     assert_eq!(
         dark.crosshair.vert_line.color,
-        aeris_charts_core::style::DARK_BORDER_CSS
+        aeris_charts_core::style::DARK_CROSSHAIR_CSS
     );
     assert_eq!(
         dark.crosshair.horz_line.color,
-        aeris_charts_core::style::DARK_BORDER_CSS
+        aeris_charts_core::style::DARK_CROSSHAIR_CSS
     );
     assert_eq!(
         dark.crosshair.horz_line.label_background_color,
-        aeris_charts_core::style::DARK_MUTED_CSS
+        aeris_charts_core::style::DARK_ACTIVE_BG_CSS
     );
     assert_eq!(row_count(&chart, 0), 20);
 }
@@ -9953,21 +9953,21 @@ fn unpinned_candles_follow_engine_theme_while_explicit_colors_stay_pinned() {
     chart.set_theme(ChartTheme::Light);
     assert_eq!(
         chart.series_bar_color(&chart.series[0], 0, None),
-        Color::parse_css(aeris_charts_core::style::LIGHT_MARKET_UP_CSS).unwrap()
+        Color::parse_css(aeris_charts_core::style::LIGHT_POSITIVE_CSS).unwrap()
     );
     assert_eq!(
         chart.series_bar_color(&chart.series[0], 1, None),
-        Color::parse_css(aeris_charts_core::style::LIGHT_MARKET_DOWN_CSS).unwrap()
+        Color::parse_css(aeris_charts_core::style::LIGHT_NEGATIVE_CSS).unwrap()
     );
 
     chart.set_theme(ChartTheme::Dark);
     assert_eq!(
         chart.series_bar_color(&chart.series[0], 0, None),
-        Color::parse_css(aeris_charts_core::style::DARK_MARKET_UP_CSS).unwrap()
+        Color::parse_css(aeris_charts_core::style::DARK_POSITIVE_CSS).unwrap()
     );
     assert_eq!(
         chart.series_bar_color(&chart.series[0], 1, None),
-        Color::parse_css(aeris_charts_core::style::DARK_MARKET_DOWN_CSS).unwrap()
+        Color::parse_css(aeris_charts_core::style::DARK_NEGATIVE_CSS).unwrap()
     );
 
     chart.series[0].up_color = Some("#010203".into());
@@ -9987,7 +9987,7 @@ fn unpinned_candles_follow_engine_theme_while_explicit_colors_stay_pinned() {
 fn market_defaults_beyond_candles_follow_the_theme_pair() {
     use aeris_charts_core::model::data_layer::PointColorChannel;
     use aeris_charts_core::style::{
-        DARK_MARKET_DOWN_RGB, DARK_MARKET_UP_RGB, LIGHT_MARKET_DOWN_RGB, LIGHT_MARKET_UP_RGB,
+        DARK_NEGATIVE_RGB, DARK_POSITIVE_RGB, LIGHT_NEGATIVE_RGB, LIGHT_POSITIVE_RGB,
     };
     let rgb = |c: (u8, u8, u8)| Color::rgb(c.0, c.1, c.2);
     let hue = |c: Color| Color::rgb(c.r(), c.g(), c.b());
@@ -10015,8 +10015,8 @@ fn market_defaults_beyond_candles_follow_the_theme_pair() {
             })
             .collect::<std::collections::HashSet<_>>()
     };
-    let dark = [rgb(DARK_MARKET_UP_RGB), rgb(DARK_MARKET_DOWN_RGB)];
-    let light = [rgb(LIGHT_MARKET_UP_RGB), rgb(LIGHT_MARKET_DOWN_RGB)];
+    let dark = [rgb(DARK_POSITIVE_RGB), rgb(DARK_NEGATIVE_RGB)];
+    let light = [rgb(LIGHT_POSITIVE_RGB), rgb(LIGHT_NEGATIVE_RGB)];
     assert!(hues(&chart).iter().all(|color| dark.contains(color)));
 
     chart.set_theme(ChartTheme::Light);
@@ -10025,9 +10025,10 @@ fn market_defaults_beyond_candles_follow_the_theme_pair() {
         "stored momentum colors recolor on a theme switch"
     );
     let style = chart.trading_style();
-    let primary = rgb(aeris_charts_core::style::DEFAULT_PRIMARY_RGB);
-    let gain = rgb(aeris_charts_core::style::LIGHT_POSITIVE_RGB);
-    let loss = rgb(aeris_charts_core::style::LIGHT_NEGATIVE_RGB);
+    let primary = rgb(aeris_charts_core::style::DEFAULT_ACCENT_RGB);
+    let gain_fill = rgb(aeris_charts_core::style::LIGHT_POSITIVE_RGB);
+    let loss_fill = rgb(aeris_charts_core::style::LIGHT_NEGATIVE_RGB);
+    let loss = rgb(aeris_charts_core::style::LIGHT_TEXT_NEGATIVE_RGB);
     assert_eq!(
         (style.buy, style.sell, style.take_profit),
         (primary, loss, primary),
@@ -10035,22 +10036,22 @@ fn market_defaults_beyond_candles_follow_the_theme_pair() {
     );
     assert_eq!(
         (style.profit, style.risk, style.stop_loss),
-        (gain, loss, loss)
+        (gain_fill, loss_fill, loss)
     );
-    assert_eq!(chart.gain_loss_colors(), (gain, loss));
+    assert_eq!(chart.gain_loss_colors(), (gain_fill, loss_fill));
     let market = chart.market_colors();
     let translucent_token = Color::rgba(
-        DARK_MARKET_UP_RGB.0,
-        DARK_MARKET_UP_RGB.1,
-        DARK_MARKET_UP_RGB.2,
+        DARK_POSITIVE_RGB.0,
+        DARK_POSITIVE_RGB.1,
+        DARK_POSITIVE_RGB.2,
         0x80,
     );
     assert_eq!(
         market.follow(translucent_token),
         Color::rgba(
-            LIGHT_MARKET_UP_RGB.0,
-            LIGHT_MARKET_UP_RGB.1,
-            LIGHT_MARKET_UP_RGB.2,
+            LIGHT_POSITIVE_RGB.0,
+            LIGHT_POSITIVE_RGB.1,
+            LIGHT_POSITIVE_RGB.2,
             0x80
         ),
         "stored defaults keep their alpha and take the theme hue"
@@ -10071,7 +10072,7 @@ fn market_defaults_beyond_candles_follow_the_theme_pair() {
         style,
         "trading chrome ignores the theme pair"
     );
-    assert_eq!(chart.gain_loss_colors(), (gain, loss));
+    assert_eq!(chart.gain_loss_colors(), (gain_fill, loss_fill));
 }
 
 // --- pane-local price scale geometry (issue #25) ------------------------------------------------

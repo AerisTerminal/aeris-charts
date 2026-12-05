@@ -428,7 +428,7 @@ test("rectangle tool uses official two-click preview, data-time snapping, and en
     let band_pixels = 0;
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     for (let index = 0; index < pixels.length; index += 4) {
-      if (Math.abs(pixels[index] - 191) <= 3 && Math.abs(pixels[index + 1] - 219) <= 3 && Math.abs(pixels[index + 2] - 247) <= 3 && pixels[index + 3] === 255) {
+      if (Math.abs(pixels[index] - 191) <= 3 && Math.abs(pixels[index + 1] - 217) <= 3 && Math.abs(pixels[index + 2] - 255) <= 3 && pixels[index + 3] === 255) {
         band_pixels += 1;
       }
     }
@@ -457,10 +457,10 @@ test("rectangle tool uses official two-click preview, data-time snapping, and en
     let band_pixels = 0;
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     for (let index = 0; index < pixels.length; index += 4) {
-      if (Math.abs(pixels[index]) <= 3 && Math.abs(pixels[index + 1] - 110) <= 3 && Math.abs(pixels[index + 2] - 221) <= 3 && pixels[index + 3] === 255) {
+      if (Math.abs(pixels[index]) <= 3 && Math.abs(pixels[index + 1] - 102) <= 3 && Math.abs(pixels[index + 2] - 255) <= 3 && pixels[index + 3] === 255) {
         label_pixels += 1;
       }
-      if (Math.abs(pixels[index] - 191) <= 3 && Math.abs(pixels[index + 1] - 219) <= 3 && Math.abs(pixels[index + 2] - 247) <= 3 && pixels[index + 3] === 255) {
+      if (Math.abs(pixels[index] - 191) <= 3 && Math.abs(pixels[index + 1] - 217) <= 3 && Math.abs(pixels[index + 2] - 255) <= 3 && pixels[index + 3] === 255) {
         band_pixels += 1;
       }
     }
@@ -709,8 +709,8 @@ test("tooltip presents themed OHLC market data with explicit volume", async ({ p
     { label: "Low", value: target.expected.low },
     { label: "Volume", value: target.expected.volume },
   ]);
-  // The platform tooltip: dark `--surface-secondary` (#232324) under dark default text (#c1c1c1).
-  expect(content.background).toBe("rgb(35, 35, 36)");
+  // The platform tooltip: dark `--surface-secondary` (#0c0c0c) under dark default text (#c1c1c1).
+  expect(content.background).toBe("rgb(12, 12, 12)");
   expect(content.color).toBe("rgb(193, 193, 193)");
   expect(content.borderRadius).toBe("6px");
   expect(content.shadow).toBe("none");
@@ -725,8 +725,8 @@ test("tooltip presents themed OHLC market data with explicit volume", async ({ p
     const api = await import("/dist/aeris_charts_financial.js");
     window.__chart.apply_options(api.theme_options("light"));
   });
-  await expect.poll(() => page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(250, 250, 250)");
-  expect(await page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(10, 10, 10)");
+  await expect.poll(() => page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(240, 242, 244)");
+  expect(await page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(38, 37, 33)");
 
   const after = await page.screenshot();
   expect(after.equals(before)).toBe(false);
@@ -933,10 +933,10 @@ test("brushable area keeps ordinary Area data/axes while pane drag is reserved f
   }));
   // The custom background is dark, so the tooltip uses the dark platform tooltip tokens rather
   // than the host's layout text and scale-border colors.
-  expect(count_near(tooltip_clip, [35, 35, 36], 1), "tooltip surface").toBeGreaterThan(100);
+  expect(count_near(tooltip_clip, [12, 12, 12], 1), "tooltip surface").toBeGreaterThan(100);
   expect(count_near(tooltip_clip, [193, 193, 193], 12), "tooltip default text").toBeGreaterThan(5);
-  expect(count_near(tooltip_clip, [138, 138, 138], 12), "tooltip secondary text").toBeGreaterThan(5);
-  expect(count_near(tooltip_clip, [64, 64, 64], 0), "tooltip border").toBeGreaterThan(10);
+  expect(count_near(tooltip_clip, [170, 170, 170], 12), "tooltip secondary text").toBeGreaterThan(5);
+  expect(count_near(tooltip_clip, [85, 85, 85], 0), "tooltip border").toBeGreaterThan(10);
   expect(count_near(tooltip_clip, [241, 226, 211], 12), "no layout text color").toBe(0);
   expect(await page.evaluate(() => window.__chart.chart_element().querySelectorAll(".aeris_charts-delta-tooltip").length)).toBe(0);
 

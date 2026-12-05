@@ -17,6 +17,15 @@ pub(crate) const DETAIL_ROW_PADDING: f64 = 2.0;
 const TEXT_HEIGHT: f64 = 1.05;
 /// Dense rows shrink cell numbers down to this size (CSS px) before numbers give way to cells.
 const MIN_CELL_FONT: f64 = 8.0;
+/// Fitted cell fonts step in this many CSS px. Row height follows autoscale continuously while
+/// panning; a continuous font size would make every printed number a new text run each frame,
+/// so rasterizing executors (WebGPU, GPUI) would re-rasterize the whole footprint per frame.
+const CELL_FONT_STEP: f64 = 0.5;
+
+/// Largest stepped font size whose printed number fits a `row_px`-tall row.
+fn fitted_cell_font(row_px: f64) -> f64 {
+    ((row_px - DETAIL_ROW_PADDING) / TEXT_HEIGHT / CELL_FONT_STEP).floor() * CELL_FONT_STEP
+}
 /// Display rows shorter than this (CSS px) merge when only cells draw.
 const CELLS_MIN_ROW: f64 = 3.0;
 /// Autoscale keeps a stored row at most this many font sizes tall, so a narrow-range bar stays a
@@ -261,7 +270,7 @@ impl ChartEngine {
             ..stored
         };
         let row_px = stored_row_px * f64::from(merge);
-        let cell_font = font_size.min((row_px - DETAIL_ROW_PADDING) / TEXT_HEIGHT);
+        let cell_font = font_size.min(fitted_cell_font(row_px));
         let mut lod = if wide && cell_font >= MIN_CELL_FONT.min(font_size) {
             FootprintLod::Detailed
         } else if spacing >= CELLS_MIN_SPACING && row_px * vpr >= 2.0 {
@@ -278,17 +287,17 @@ impl ChartEngine {
         let foreground = Color::parse_css(&layout.text_color).unwrap_or(Color::rgb(215, 219, 228));
         let fallback_text = visual.text_color.unwrap_or(foreground);
         let surface = Color::parse_css(&layout.background.color).unwrap_or(Color::rgb(
-            aeris_charts_core::style::DEFAULT_SURFACE_RGB.0,
-            aeris_charts_core::style::DEFAULT_SURFACE_RGB.1,
-            aeris_charts_core::style::DEFAULT_SURFACE_RGB.2,
+            aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.0,
+            aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.1,
+            aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.2,
         ));
         // Light cells use the raised tile tone: the secondary surface is too close to white to read
         // as a tile. Dark cells use `--surface-secondary`, already distinct from the chart.
         let cell_fill = visual.cell_color.unwrap_or_else(|| {
             let (r, g, b) = if surface.luminance() > 160.0 {
-                aeris_charts_core::style::LIGHT_RAISED_RGB
+                aeris_charts_core::style::LIGHT_SURFACE_SECONDARY_RGB
             } else {
-                aeris_charts_core::style::DARK_MUTED_RGB
+                aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB
             };
             Color::rgb(r, g, b)
         });
@@ -1564,6 +1573,25 @@ pub(super) fn compact_volume(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fitted_cell_fonts_hold_steady_while_row_height_drifts() {
+        // Autoscale moves the row height a fraction of a pixel per pan frame; the printed size,
+        // and with it every cached text raster, must not change with it.
+        let sizes: Vec<f64> = (0..20)
+            .map(|step| fitted_cell_font(11.0 + f64::from(step) * 0.02))
+            .collect();
+        assert!(sizes.iter().all(|size| *size == 8.5), "{sizes:?}");
+        assert_eq!(fitted_cell_font(10.0), 7.5);
+        for row in [9.0, 10.0, 11.7, 14.3, 20.0] {
+            let size = fitted_cell_font(row);
+            assert_eq!(size % CELL_FONT_STEP, 0.0);
+            assert!(
+                size * TEXT_HEIGHT + DETAIL_ROW_PADDING <= row,
+                "{row} -> {size}"
+            );
+        }
+    }
 
     #[test]
     fn compact_volume_never_rounds_a_traded_size_to_zero() {

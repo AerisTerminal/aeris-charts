@@ -316,14 +316,14 @@ fn recalculate_overlapping(
 
 impl ChartEngine {
     pub(crate) fn chart_surface_color(&self) -> Color {
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         Color::parse_css(&self.options.get().layout.background.color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
             .solid()
     }
 
     pub(crate) fn primary_text_color(&self) -> Color {
-        let fallback = aeris_charts_core::style::DEFAULT_FOREGROUND_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_TEXT_DEFAULT_RGB;
         Color::parse_css(&self.options.get().layout.text_color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
     }
@@ -1069,7 +1069,7 @@ impl ChartEngine {
         ) else {
             return;
         };
-        let stroke = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+        let stroke = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
         let fill = if preview {
             drawing
                 .preview_fill_color
@@ -1086,7 +1086,7 @@ impl ChartEngine {
             fill.b(),
             u16::from(fill.a()).div_ceil(2) as u8,
         );
-        let active_band_color = Color::rgba(PRIMARY.r(), PRIMARY.g(), PRIMARY.b(), 64);
+        let active_band_color = Color::rgba(ACCENT.r(), ACCENT.g(), ACCENT.b(), 64);
 
         if active || drawing.axis_bands_visible {
             let top = first.1.min(second.1).max(pane.top);
@@ -1162,7 +1162,7 @@ impl ChartEngine {
             .and_then(Color::parse_css)
             .unwrap_or_else(|| self.axis_label_text_color(drawing_label_background));
         let (price_label_background, price_label_text) = if active {
-            (PRIMARY, self.axis_label_text_color(PRIMARY))
+            (ACCENT, self.axis_label_text_color(ACCENT))
         } else {
             (drawing_label_background, drawing_label_text)
         };
@@ -2082,7 +2082,7 @@ impl ChartEngine {
         F: Fn(&str, bool) -> f64,
     {
         let metrics = self.axis_metrics();
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         let chip_fill = Color::parse_css(&self.options.get().layout.background.color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
             .solid();
@@ -2294,7 +2294,7 @@ impl ChartEngine {
                 };
                 // The label IS the line: background in the drawing's color (parsed per frame,
                 // so option changes track), with an explicit text override when configured.
-                let background = Color::parse_css(&drawing.color).unwrap_or(PRIMARY).solid();
+                let background = Color::parse_css(&drawing.color).unwrap_or(ACCENT).solid();
                 let text_color = drawing
                     .label_text_color
                     .as_deref()
@@ -2535,7 +2535,7 @@ impl ChartEngine {
                             crate::text::trading::BID.text(self.language),
                             chrome.bid,
                             chrome.bid_color.as_str(),
-                            PRIMARY,
+                            ACCENT,
                             1u32,
                         ),
                         (

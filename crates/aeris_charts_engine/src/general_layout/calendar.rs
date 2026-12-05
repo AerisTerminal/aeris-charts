@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use aeris_charts_core::scale::time_tick_marks::{civil_from_timestamp, days_from_civil};
-use aeris_charts_core::style::DEFAULT_BORDER_RGB;
+use aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB;
 use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{LineStyle, LineType, Prim, TextAlign};
 
@@ -471,9 +471,9 @@ impl ChartEngine {
         let options = self.options.get();
         let family = &options.layout.font_family;
         let fallback = Color::rgb(
-            DEFAULT_BORDER_RGB.0,
-            DEFAULT_BORDER_RGB.1,
-            DEFAULT_BORDER_RGB.2,
+            DEFAULT_BORDER_PRIMARY_RGB.0,
+            DEFAULT_BORDER_PRIMARY_RGB.1,
+            DEFAULT_BORDER_PRIMARY_RGB.2,
         );
         let border = Color::parse_css(&options.grid.horz_lines.color).unwrap_or(fallback);
         let surface = self.chart_surface_color();

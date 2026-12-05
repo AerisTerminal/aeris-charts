@@ -15,7 +15,7 @@ use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{IRect, ImageSampling, LineStyle, LineType, Prim, TextAlign};
 use std::fmt::Write;
 
-use super::{POSITION_ENTRY, PRIMARY};
+use super::{ACCENT, POSITION_ENTRY};
 use crate::ChartEngine;
 use crate::drawings::{
     Drawing, DrawingBodyGeometry, DrawingGeometryOptions, DrawingHandleMode, DrawingId,
@@ -35,9 +35,9 @@ const ANCHOR_RADIUS: f64 = 4.0;
 const ANCHOR_BORDER_WIDTH: f64 = 2.0;
 /// Square handles keep slightly rounded corners.
 const ANCHOR_SQUARE_RADIUS: f64 = 2.0;
-const ANCHOR_BORDER: Color = PRIMARY;
-const MARQUEE_FILL: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0x1F);
-const MARQUEE_EDGE: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0xB3);
+const ANCHOR_BORDER: Color = ACCENT;
+const MARQUEE_FILL: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x1F);
+const MARQUEE_EDGE: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0xB3);
 /// Opacity of a volume profile's box and spine over the chart text color.
 const PROFILE_FRAME_ALPHA: u8 = 80;
 const POSITION_ENTRY_WIDTH_CSS: f64 = 0.5;
@@ -48,9 +48,9 @@ const POSITION_ZONE_ALPHA: u8 = 70;
 const POSITION_PROGRESS_ALPHA: u8 = 96;
 /// The hover ring's dimmed variant of the focus border (the public reference shows the same border at
 /// roughly half strength until the drawing is actually selected).
-const HOVER_BORDER: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0x73);
+const HOVER_BORDER: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x73);
 /// The painted text selection: a translucent primary wash over the selected glyphs.
-pub(super) const TEXT_SELECTION: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0x59);
+pub(super) const TEXT_SELECTION: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x59);
 const LINE_TEXT_PLACEHOLDER_ALPHA: u8 = 0x99;
 
 fn point_on_segment(a: (f64, f64), b: (f64, f64), t: f64) -> (f64, f64) {
@@ -662,7 +662,7 @@ impl ChartEngine {
                     .collect();
                 if let Some(px) = px {
                     let drawing = &pending.drawing;
-                    let color = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+                    let color = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
                     if drawing.kind == DrawingKind::BarsPattern {
                         push_dashed_outline(px[0], px[1], color, vpr, out);
                     } else {
@@ -1154,7 +1154,7 @@ impl ChartEngine {
         {
             // The copied bars paint at the target; the source window the two range handles
             // edit only exists as this selection outline, so the handles sit on its corners.
-            let color = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+            let color = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
             push_dashed_outline(px[0], px[1], color, vpr, out);
         }
         match drawing.kind.spec().handles {
@@ -1269,7 +1269,7 @@ impl ChartEngine {
                 return;
             }
         }
-        let color = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+        let color = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
         let crisp_width = (drawing.width * vpr).round().max(1.0) as i32;
         let Some(pane) = self.panes.get(drawing.pane_index) else {
             return;
@@ -2884,7 +2884,7 @@ impl ChartEngine {
         out: &mut Vec<Prim>,
         points: &mut Vec<[f32; 2]>,
     ) {
-        let color = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+        let color = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
         let ghost = Color::rgba(color.r(), color.g(), color.b(), 160);
         let hpr = f64::from(pane_w_px) / self.pane_w.max(1.0);
         let tick = (self.time_scale.bar_spacing() * hpr * 0.25)
@@ -3139,7 +3139,7 @@ impl ChartEngine {
                         }
                     }
                 }
-                let color = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+                let color = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
                 super::series_geometry::push_line_stroke(
                     out,
                     points,
@@ -3183,7 +3183,7 @@ impl ChartEngine {
             })
             .or_else(|| Color::parse_css(&self.options.get().layout.text_color))
             .unwrap_or_else(|| {
-                let fallback = aeris_charts_core::style::DEFAULT_FOREGROUND_RGB;
+                let fallback = aeris_charts_core::style::DEFAULT_TEXT_DEFAULT_RGB;
                 Color::rgb(fallback.0, fallback.1, fallback.2)
             })
     }
@@ -3193,7 +3193,7 @@ impl ChartEngine {
     /// no single painted color is omitted: a position's labels contrast with each zone, and a box
     /// without a border color paints no border.
     pub(crate) fn drawing_painted_colors(&self, drawing: &Drawing) -> Vec<(String, Color)> {
-        let stroke = Color::parse_css(&drawing.color).unwrap_or(PRIMARY);
+        let stroke = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
         let area_stroke = if drawing.kind.is_measure() {
             self.measure_color(drawing)
         } else {
@@ -3679,7 +3679,7 @@ impl ChartEngine {
         if negative {
             self.market_colors().down
         } else {
-            Color::parse_css(&drawing.color).unwrap_or(PRIMARY)
+            Color::parse_css(&drawing.color).unwrap_or(ACCENT)
         }
     }
 
@@ -4191,7 +4191,7 @@ impl ChartEngine {
         .round();
         let card = (left as f32, top as f32, width as f32, height as f32);
         let ratio = hpr.min(vpr);
-        let radius = (aeris_charts_core::style::RADIUS_COMPACT * ratio).round() as f32;
+        let radius = (aeris_charts_core::style::RADIUS_XL * ratio).round() as f32;
         let border = aeris_charts_core::style::border_width_device_px(ratio) as f32;
         out.push(Prim::RoundRect {
             x: card.0,
@@ -5008,7 +5008,7 @@ impl ChartEngine {
     /// surface hosts actually show even when they restyle `layout` without `set_theme`. Host DOM
     /// chrome drawn over the chart (tooltips) selects its tokens from the same theme.
     pub fn surface_theme(&self) -> crate::ChartTheme {
-        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
         let background = Color::parse_css(&self.options.get().layout.background.color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2));
         if background.luminance() > 160.0 {
@@ -5103,18 +5103,18 @@ impl ChromeTokens {
         use aeris_charts_core::style::*;
         let (surface, accent, border, foreground, muted) = match theme {
             crate::ChartTheme::Light => (
-                LIGHT_SURFACE_RGB,
-                LIGHT_ACCENT_RGB,
-                LIGHT_BORDER_RGB,
-                LIGHT_FOREGROUND_RGB,
-                LIGHT_MUTED_FOREGROUND_RGB,
+                LIGHT_SURFACE_PRIMARY_RGB,
+                LIGHT_HOVER_BG_RGB,
+                LIGHT_BORDER_PRIMARY_RGB,
+                LIGHT_TEXT_DEFAULT_RGB,
+                LIGHT_TEXT_SECONDARY_RGB,
             ),
             crate::ChartTheme::Dark => (
-                DARK_SURFACE_RGB,
-                DARK_ACCENT_RGB,
-                DARK_BORDER_RGB,
-                DARK_FOREGROUND_RGB,
-                DARK_MUTED_FOREGROUND_RGB,
+                DARK_SURFACE_PRIMARY_RGB,
+                DARK_HOVER_BG_RGB,
+                DARK_BORDER_PRIMARY_RGB,
+                DARK_TEXT_DEFAULT_RGB,
+                DARK_TEXT_SECONDARY_RGB,
             ),
         };
         let rgb = |(r, g, b): (u8, u8, u8)| Color::rgb(r, g, b);

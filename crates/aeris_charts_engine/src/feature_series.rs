@@ -10,7 +10,7 @@ use aeris_charts_core::model::data_validation::{
     MAX_SAFE_VALUE, MIN_SAFE_VALUE, ValidationError, ValidationReport,
 };
 use aeris_charts_core::model::plot_list::MismatchDirection;
-use aeris_charts_core::style::{MARKET_DOWN_RGB, MARKET_UP_RGB};
+use aeris_charts_core::style::{DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB};
 use aeris_charts_render::color::Color;
 use std::mem::size_of;
 
@@ -322,11 +322,11 @@ impl Default for FeatureSeriesOptions {
             base_price: 0.0,
             cell_border_width: 1.0,
             cell_border_color: rgba(0, 0, 0, 0),
-            high_line_color: market_rgb(MARKET_UP_RGB),
-            low_line_color: market_rgb(MARKET_DOWN_RGB),
+            high_line_color: market_rgb(DEFAULT_POSITIVE_RGB),
+            low_line_color: market_rgb(DEFAULT_NEGATIVE_RGB),
             close_line_color: rgb(0x87, 0x89, 0x93),
-            area_top_color: market_rgba(MARKET_UP_RGB, 51),
-            area_bottom_color: market_rgba(MARKET_DOWN_RGB, 51),
+            area_top_color: market_rgba(DEFAULT_POSITIVE_RGB, 51),
+            area_bottom_color: market_rgba(DEFAULT_NEGATIVE_RGB, 51),
             high_line_width: 2.0,
             low_line_width: 2.0,
             close_line_width: 2.0,

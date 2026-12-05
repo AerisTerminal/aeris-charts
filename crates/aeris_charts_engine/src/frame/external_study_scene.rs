@@ -12,8 +12,9 @@ use crate::external_studies::{
     ExternalStudyLabelPlacement, ExternalStudyLabelShape, ExternalStudyLevel,
     ExternalStudyLineStyle, ExternalStudySceneBox, ExternalStudySceneCircle,
     ExternalStudySceneLabel, ExternalStudySceneLine, ExternalStudySceneLineFill,
-    ExternalStudySceneObject, ExternalStudyScenePolyline, ExternalStudySceneTable, ExternalStudyTablePosition, ExternalStudyTextAlign,
-    ExternalStudyTextOverflow, ExternalStudyTextVAlign,
+    ExternalStudySceneObject, ExternalStudyScenePolyline, ExternalStudySceneTable,
+    ExternalStudyTablePosition, ExternalStudyTextAlign, ExternalStudyTextOverflow,
+    ExternalStudyTextVAlign,
 };
 use crate::{ChartEngine, PriceScaleTarget, SeriesId};
 use aeris_charts_render::color::Color;

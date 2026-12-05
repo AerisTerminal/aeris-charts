@@ -13,15 +13,15 @@ use crate::{
     GeneralScaleType, GeneralSeries, GeneralSeriesKind, GeneralWaterfallMark,
 };
 
-use super::PRIMARY;
+use super::ACCENT;
 
-const GENERAL_HOVER: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0x73);
-const GENERAL_BRUSH: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0x28);
-const GENERAL_BRUSH_EDGE: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0x8F);
+const GENERAL_HOVER: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x73);
+const GENERAL_BRUSH: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x28);
+const GENERAL_BRUSH_EDGE: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x8F);
 /// Recharts `ReferenceArea` defaults: `fill="#ccc"` painted at `fillOpacity={0.5}`.
 const GENERAL_REFERENCE_REGION: Color = Color::rgb(0xcc, 0xcc, 0xcc);
 const GENERAL_REFERENCE_REGION_OPACITY: f64 = 0.5;
-const GENERAL_REFERENCE_MARK: Color = Color(PRIMARY.0 & 0xFFFF_FF00 | 0xCC);
+const GENERAL_REFERENCE_MARK: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0xCC);
 const MAX_GENERAL_DATA_LABELS_PER_PANE: usize = 512;
 const MAX_GENERAL_DATA_LABEL_ATTEMPTS_PER_PANE: usize = 4_096;
 fn opacity_alpha(opacity: f64) -> u8 {
@@ -605,7 +605,7 @@ impl ChartEngine {
                                         fill: Color::rgba(0, 0, 0, 0),
                                         stroke_width: (if selected { 2.0 } else { 1.0 })
                                             * vpr as f32,
-                                        stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                        stroke: if selected { ACCENT } else { GENERAL_HOVER },
                                     });
                                 }
                             }
@@ -792,7 +792,7 @@ impl ChartEngine {
                             let (hovered, selected, slot) =
                                 self.general_row_interaction(series.id(), geometry.row);
                             if hovered || selected {
-                                let stroke = if selected { PRIMARY } else { GENERAL_HOVER };
+                                let stroke = if selected { ACCENT } else { GENERAL_HOVER };
                                 interaction[slot] = Some(Prim::Circle {
                                     cx: (geometry.x * hpr) as f32,
                                     cy: (geometry.high_y * vpr) as f32,
@@ -894,7 +894,7 @@ impl ChartEngine {
                         let (hovered, selected, slot) =
                             self.general_row_interaction(series.id(), geometry.row);
                         if hovered || selected {
-                            let stroke = if selected { PRIMARY } else { GENERAL_HOVER };
+                            let stroke = if selected { ACCENT } else { GENERAL_HOVER };
                             interaction[slot] = Some(Prim::Circle {
                                 cx: (geometry.x * hpr) as f32,
                                 cy: (geometry.y * vpr) as f32,
@@ -983,7 +983,7 @@ impl ChartEngine {
                                         .round()
                                         .max(1.0)
                                         as i32,
-                                    color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    color: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                             return;
@@ -1022,7 +1022,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1130,7 +1130,7 @@ impl ChartEngine {
                         let (hovered, selected, slot) =
                             self.general_row_interaction(series.id(), geometry.row);
                         if hovered || selected {
-                            let stroke = if selected { PRIMARY } else { GENERAL_HOVER };
+                            let stroke = if selected { ACCENT } else { GENERAL_HOVER };
                             interaction[slot] = Some(Prim::Circle {
                                 cx: (geometry.x * hpr) as f32,
                                 cy: (((geometry.low_y + geometry.high_y) * 0.5) * vpr) as f32,
@@ -1240,7 +1240,7 @@ impl ChartEngine {
                                     * vpr) as f32,
                                 fill: Color::rgba(0, 0, 0, 0),
                                 stroke_width: (if selected { 2.0 } else { 1.0 }) * vpr as f32,
-                                stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                stroke: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1293,7 +1293,7 @@ impl ChartEngine {
                                         * vpr) as f32,
                                     fill: Color::rgba(0, 0, 0, 0),
                                     stroke_width: (if selected { 2.0 } else { 1.0 }) * vpr as f32,
-                                    stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    stroke: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                             return;
@@ -1353,7 +1353,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1403,7 +1403,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1451,7 +1451,7 @@ impl ChartEngine {
                                         * vpr) as f32,
                                     fill: Color::rgba(0, 0, 0, 0),
                                     stroke_width: (if selected { 2.0 } else { 1.0 }) * vpr as f32,
-                                    stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    stroke: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                             return;
@@ -1543,7 +1543,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1661,7 +1661,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1754,7 +1754,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -1868,7 +1868,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -2079,7 +2079,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -2138,7 +2138,7 @@ impl ChartEngine {
                                     fill: Color::rgba(0, 0, 0, 0),
                                     stroke_width: (if selected { 2.0 } else { 1.5 } * hpr.min(vpr))
                                         as f32,
-                                    stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    stroke: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                         }
@@ -2218,7 +2218,7 @@ impl ChartEngine {
                                         .round()
                                         .max(1.0)
                                         as i32,
-                                    color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    color: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                         }
@@ -2255,7 +2255,7 @@ impl ChartEngine {
                                 fill: Color::rgba(0, 0, 0, 0),
                                 stroke_width: (if selected { 2.0 } else { 1.5 } * hpr.min(vpr))
                                     as f32,
-                                stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                stroke: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -2294,7 +2294,7 @@ impl ChartEngine {
                                     fill: Color::rgba(0, 0, 0, 0),
                                     stroke_width: (if selected { 2.0 } else { 1.5 } * hpr.min(vpr))
                                         as f32,
-                                    stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    stroke: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                         }
@@ -2344,7 +2344,7 @@ impl ChartEngine {
                                     fill: Color::rgba(0, 0, 0, 0),
                                     stroke_width: (if selected { 2.0 } else { 1.5 } * hpr.min(vpr))
                                         as f32,
-                                    stroke: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    stroke: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                         }
@@ -2388,7 +2388,7 @@ impl ChartEngine {
                             interaction[slot] = Some(Prim::MeshFill {
                                 first_point,
                                 point_count: 18,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -2547,7 +2547,7 @@ impl ChartEngine {
                                     width: (2.0 * vpr).max(1.5) as f32,
                                     style: LineStyle::Solid,
                                     line_type: LineType::Simple,
-                                    color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                    color: if selected { ACCENT } else { GENERAL_HOVER },
                                 });
                             }
                         }
@@ -2691,7 +2691,7 @@ impl ChartEngine {
                                 border: ((if selected { 2.0 } else { 1.0 }) * hpr.min(vpr))
                                     .round()
                                     .max(1.0) as i32,
-                                color: if selected { PRIMARY } else { GENERAL_HOVER },
+                                color: if selected { ACCENT } else { GENERAL_HOVER },
                             });
                         }
                     });
@@ -2728,7 +2728,7 @@ impl ChartEngine {
                         let (hovered, selected, slot) =
                             self.general_row_interaction(series.id(), geometry.row);
                         if hovered || selected {
-                            let stroke = if selected { PRIMARY } else { GENERAL_HOVER };
+                            let stroke = if selected { ACCENT } else { GENERAL_HOVER };
                             interaction[slot] = Some(Prim::Circle {
                                 cx: (geometry.x * hpr) as f32,
                                 cy: (geometry.y * vpr) as f32,

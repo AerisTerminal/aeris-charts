@@ -564,13 +564,13 @@ mod tests {
         assert_eq!(falling.tone, FinancialLegendTone::Neutral);
         assert_eq!(
             falling.values[0].color,
-            hue(aeris_charts_core::style::MARKET_DOWN_RGB),
+            hue(aeris_charts_core::style::DEFAULT_NEGATIVE_RGB),
             "a falling bar's volume reads in the volume down hue, not the custom candle color"
         );
         let rising = volume_row(&chart, Some(0));
         assert_eq!(
             rising.values[0].color,
-            hue(aeris_charts_core::style::MARKET_UP_RGB)
+            hue(aeris_charts_core::style::DEFAULT_POSITIVE_RGB)
         );
 
         chart.series_entry_mut(volume).unwrap().histogram_updown = false;

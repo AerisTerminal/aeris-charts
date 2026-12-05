@@ -1280,7 +1280,7 @@ class PaneAccessibility {
       row.style.cssText = "display:flex;gap:10px;align-items:baseline;margin-top:3px";
       const key = document.createElement("kbd");
       key.textContent = keys;
-      key.style.cssText = "flex:0 0 auto;border:1px solid currentColor;border-radius:3px;padding:0 5px;font-family:monospace;white-space:nowrap";
+      key.style.cssText = "flex:0 0 auto;border:1px solid currentColor;border-radius:var(--radius-md,3px);padding:0 5px;font-family:var(--font-mono,monospace);white-space:nowrap";
       const text = document.createElement("span");
       text.textContent = action;
       row.append(key, text);

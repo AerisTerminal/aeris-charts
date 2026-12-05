@@ -11,7 +11,7 @@ import { PNG } from "pngjs";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/d1/candles.json", import.meta.url), "utf8"));
 const PR = fixture.pixel_ratio;
-const BLUE = [0, 110, 221]; // semantic primary #006edd — anchor border and drawing default
+const BLUE = [0, 102, 255]; // semantic accent #0066ff — anchor border and drawing default
 const PURPLE = [123, 31, 162]; // #7b1fa2 — text label color (collides with no fixture pixel)
 
 test.beforeEach(async ({ page }) => {
@@ -1469,7 +1469,7 @@ test("Ctrl magnets the crosshair to the hovered bar's OHLC", async ({ page }) =>
   await page.evaluate(() => window.__chart.apply_options({
     crosshair: { vertLine: { style: 0 }, horzLine: { style: 0 } },
   }));
-  const CROSS = [206, 206, 206]; // light crosshair #cecece (light `--border`) over the white pane
+  const CROSS = [207, 211, 214]; // light crosshair #cfd3d6 (light `--border-divider-strong`) over the white pane
   const crosshair_row = async () => {
     const png = await capture(page);
     const pane_bottom = Math.round((fixture.css_height - fixture.time_axis_height) * PR);
