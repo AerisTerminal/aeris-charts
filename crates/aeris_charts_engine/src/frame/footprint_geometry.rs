@@ -38,8 +38,6 @@ const CLUSTER_WIDTH: f64 = 0.9;
 const CANDLE_WIDTH: f64 = 5.0;
 /// Gap (CSS px) between the candle and the value columns.
 const CANDLE_GAP: f64 = 2.0;
-/// Gap (CSS px) between footprint rows.
-const ROW_GAP: f64 = 2.0;
 /// Width (CSS px) of the point-of-control edge badges at `poc_width` 1; each extra width unit adds
 /// one CSS px.
 const POC_BADGE_WIDTH: f64 = 3.0;
@@ -980,12 +978,9 @@ fn row_cell(
     let top = (upper.min(lower) * vpr).round() as i32;
     let bottom = (upper.max(lower) * vpr).round() as i32;
     let full_height = (bottom - top).max(1);
-    // A 2 CSS px gap separates rows (platform-CSS.md "Shared bars"); rows too short to spare it
-    // keep a 1 device px gap, and the thinnest rows none.
-    let gap = (ROW_GAP * vpr).round().max(1.0) as i32;
-    let height = if full_height > 2 * gap {
-        full_height - gap
-    } else if full_height > 2 {
+    // Rows keep a 1 device px gap (tighter than the order book's 2 px, so dense footprint rows
+    // keep their bar height); the thinnest rows none.
+    let height = if full_height > 2 {
         full_height - 1
     } else {
         full_height

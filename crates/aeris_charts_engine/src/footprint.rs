@@ -5437,7 +5437,7 @@ mod tests {
             "no light sell bar keeps the dark `--negative`"
         );
         // Every volume bar is a square, flat 0.8 fill inside a full-opacity 1 CSS px border, and
-        // rows leave a 2 CSS px gap.
+        // rows leave a 1 device px gap.
         let frame = chart.build_frame();
         let segment = chart
             .frame_series_segments(0)
@@ -5474,8 +5474,8 @@ mod tests {
             assert!(
                 bars.iter()
                     .filter(|(top, _)| *top == pair[0])
-                    .all(|(top, height)| top + height + 2 == pair[1]),
-                "a 2 px gap to the next row: {bars:?}"
+                    .all(|(top, height)| top + height + 1 == pair[1]),
+                "a 1 px gap to the next row: {bars:?}"
             );
         }
 

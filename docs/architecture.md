@@ -1767,7 +1767,7 @@ markers use the trade tokens (buy, take-profit, and executed buys `--accent`, se
 design system's gain/loss fills `--positive` / `--negative`. Footprint volume bars follow the
 platform order-book bar style: buy bars in `--positive` and sell bars in the order-book negative (`#ffacbf` in
 light, `--negative` in dark), each a flat fill at 0.8 opacity inside a full-opacity 1 CSS px border
-with square corners, no fade, a 2 CSS px row gap, and every number in `--text-primary`; the cluster
+with square corners, no fade, a 1 device px row gap, and every number in `--text-primary`; the cluster
 candle keeps `--negative` for bearish bars. A raw
 `applyOptions` color patch for any of these canvas roles pins it the same way until a style reset. Native hosts consume and apply the typed financial appearance transaction
 and must not infer provenance by comparing resolved CSS strings, create dummy engines for defaults,
