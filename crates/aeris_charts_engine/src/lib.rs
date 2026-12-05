@@ -11,10 +11,8 @@
 mod alerts;
 mod axis_metrics;
 mod axis_primitives;
-mod big_trades;
 mod chart_input;
 mod custom_studies;
-mod depth;
 mod domains;
 mod drawing_contract;
 mod drawing_text_edit;
@@ -97,22 +95,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::num::NonZeroU32;
 use std::ops::{Deref, DerefMut};
 
-pub use aeris_charts_indicators::study_annotations::{
-    SessionSpan, StudyAnnotations, StudyMarker, StudyMarkerKind,
-};
-pub use aeris_charts_indicators::{PivotKind, VwapReset};
-mod auction_markers;
 pub use alerts::{
     AlertCondition, AlertCreateRequest, AlertFrequency, AlertHit, AlertHitPart, AlertId, AlertLine,
     AlertLineStatus, AlertPriceScale, AlertRemoveRequest, AlertSnapshot, MAX_ALERT_LINES,
-};
-pub use auction_markers::{
-    AuctionMark, AuctionMarkKind, AuctionMarkerOptions, AuctionSide, MAX_AUCTION_MARKERS,
-};
-pub use big_trades::{
-    BigTrade, BigTradesFilter, BigTradesIntensity, BigTradesOptions, BigTradesSize,
-    BigTradesSnapshot, MAX_BIG_TRADES_BUBBLES, MAX_BIG_TRADES_GROUPING_WINDOW_MICROS,
-    MAX_BIG_TRADES_INDICATORS,
 };
 pub use chart_input::{
     CHART_KEY_BINDINGS, CLICK_SLOP_MANHATTAN, ChartContextMenu, ChartCursor, ChartFocusTarget,
@@ -125,16 +110,6 @@ pub use custom_studies::{
     CustomStudyInput, CustomStudyOutput, CustomStudyPane, CustomStudyParams, CustomStudyPlot,
     CustomStudyRuntime, CustomStudyStats, MAX_CUSTOM_STUDY_BINDINGS, MAX_CUSTOM_STUDY_FAULTS,
     MAX_CUSTOM_STUDY_OUTPUTS, MAX_CUSTOM_STUDY_TYPES,
-};
-pub use depth::{
-    DepthBook, DepthBucket, DepthError, DepthEventCluster, DepthEventKind, DepthEventLayerOptions,
-    DepthHeatmapOptions, DepthLadderRow, DepthLevel, DepthMicrostructureEvent, DepthOptions,
-    DepthProfileOptions, DepthReplayStats, DepthResyncRequest, DepthSide, DepthSnapshot,
-    DepthStudySnapshot, DepthUpdate, MAX_DEPTH_BATCH_UPDATES, MAX_DEPTH_EVENT_LABEL_BYTES,
-    MAX_DEPTH_EVENT_LAYERS, MAX_DEPTH_EVENT_MARKERS, MAX_DEPTH_HEATMAP_ROWS, MAX_DEPTH_HEATMAPS,
-    MAX_DEPTH_HISTORY_BUCKETS, MAX_DEPTH_HISTORY_CELLS, MAX_DEPTH_LEVELS_PER_SIDE,
-    MAX_DEPTH_PROFILE_LEVELS_PER_SIDE, MAX_DEPTH_PROFILES, MAX_DEPTH_REPLAY_UPDATES,
-    MAX_DEPTH_STREAM_KEY_BYTES, MAX_DEPTH_STREAMS,
 };
 pub use domains::{
     CategoryScaleType, ContinuousScaleType, HorizontalDomain, MAX_GENERAL_HORIZONTAL_DOMAINS,
@@ -172,11 +147,10 @@ pub use external_studies::{
     ExternalStudySceneLine, ExternalStudySceneLineFill, ExternalStudySceneObject,
     ExternalStudyScenePolyline, ExternalStudySceneTable, ExternalStudySceneTableCell,
     ExternalStudyTablePosition, ExternalStudyTextAlign, ExternalStudyTextOverflow,
-    ExternalStudyTextSize, ExternalStudyTextVAlign, ExternalStudyThresholdRegion, LiquidationBar,
-    LiquidationOptions, LiquidationStyle, MAX_EXTERNAL_STUDY_FILLS, MAX_EXTERNAL_STUDY_LEVELS,
-    MAX_EXTERNAL_STUDY_OUTPUTS, MAX_EXTERNAL_STUDY_POLYLINE_POINTS,
-    MAX_EXTERNAL_STUDY_SCENE_OBJECTS, MAX_EXTERNAL_STUDY_TABLE_CELLS, OpenInterestBar,
-    OpenInterestOptions, OpenInterestStyle,
+    ExternalStudyTextSize, ExternalStudyTextVAlign, ExternalStudyThresholdRegion,
+    MAX_EXTERNAL_STUDY_FILLS, MAX_EXTERNAL_STUDY_LEVELS, MAX_EXTERNAL_STUDY_OUTPUTS,
+    MAX_EXTERNAL_STUDY_POLYLINE_POINTS, MAX_EXTERNAL_STUDY_SCENE_OBJECTS,
+    MAX_EXTERNAL_STUDY_TABLE_CELLS,
 };
 pub use feature_series::{
     FeatureDataPoint, FeatureSeriesKind, FeatureSeriesOptionsPatch, FeatureValue, HeatmapCell,
@@ -190,15 +164,14 @@ pub use financial_legend::{
     FinancialLegendValue, HostLegendSeries,
 };
 pub use footprint::{
-    AggressorSide, BarSequence, BarSequenceMapping, BarSequencePoint, CumulativeDeltaReset,
-    CumulativeDeltaStyle, FOOTPRINT_BAR_SPACING, FootprintAggregationOptions, FootprintAggregator,
-    FootprintBar, FootprintBarAggregation, FootprintCellMode, FootprintError,
-    FootprintImbalanceOptions, FootprintLevel, FootprintSeriesOptions, FootprintTrade,
-    FootprintUpdateKind, FootprintVisualOptions, FootprintWorkStats, HistoryPrefixStats,
-    MAX_TIME_AND_SALES_ROWS, MAX_TRADE_STREAM_KEY_BYTES, MAX_TRADE_STREAMS,
-    ORDER_FLOW_MAX_RETAINED_SESSIONS, ORDER_FLOW_MAX_RETAINED_TRADES, ORDER_FLOW_MAX_STREAM_BYTES,
-    OrderFlowPresentation, OrderFlowPresentationOptions, ReplayClockStats, ReplaySeekStats,
-    TimeAndSalesOptions, TimeAndSalesRow, TradeStreamStats, TradeStudyKind, TradeStudyOptions,
+    AggressorSide, BarSequence, BarSequenceMapping, BarSequencePoint, FOOTPRINT_BAR_SPACING,
+    FootprintAggregationOptions, FootprintAggregator, FootprintBar, FootprintBarAggregation,
+    FootprintCellMode, FootprintError, FootprintImbalanceOptions, FootprintLevel,
+    FootprintSeriesOptions, FootprintTrade, FootprintUpdateKind, FootprintVisualOptions,
+    FootprintWorkStats, HistoryPrefixStats, MAX_TIME_AND_SALES_ROWS, MAX_TRADE_STREAM_KEY_BYTES,
+    MAX_TRADE_STREAMS, ORDER_FLOW_MAX_RETAINED_SESSIONS, ORDER_FLOW_MAX_RETAINED_TRADES,
+    ORDER_FLOW_MAX_STREAM_BYTES, OrderFlowPresentation, OrderFlowPresentationOptions,
+    ReplayClockStats, ReplaySeekStats, TimeAndSalesOptions, TimeAndSalesRow, TradeStreamStats,
     footprint_row_merge,
 };
 pub use frame::{
@@ -274,8 +247,7 @@ pub use host_layout::{
 pub use indicators::{
     INDICATOR_SCHEMA_REVISION, IndicatorBindingInfo, IndicatorChromeOptions, IndicatorInputSource,
     IndicatorKind, IndicatorOutputDescriptor, IndicatorOutputStyle, IndicatorPane,
-    IndicatorParameterDescriptor, IndicatorParameterType, IndicatorSchema, PreviousPeriod,
-    StudyCalendarPolicy, indicator_output_label,
+    IndicatorParameterDescriptor, IndicatorParameterType, IndicatorSchema, indicator_output_label,
 };
 pub(crate) use indicators::{IndicatorBinding, IndicatorChange};
 pub use interaction::{
@@ -344,7 +316,7 @@ use aeris_charts_core::format::price_formatter::PriceFormatter;
 use aeris_charts_core::format::time_formatter::{DEFAULT_DATE_FORMAT, MonthNames};
 pub use aeris_charts_core::language::ChartLanguage;
 use aeris_charts_core::model::data_layer::{
-    DataLayer, DataLayerMemoryUsage, MergedTimeMapping, PointColorChannel, SeriesId, SeriesIdError,
+    DataLayer, DataLayerMemoryUsage, MergedTimeMapping, SeriesId, SeriesIdError,
 };
 use aeris_charts_core::model::data_validation::{
     ValidationError, ValidationReport, sanitize_ohlc, sanitize_ohlc_styled, sanitize_point,
@@ -396,7 +368,6 @@ pub struct EngineMemoryUsage {
     pub footprint_capacity_bytes: usize,
     /// TPO series sessions and their cached profiles.
     pub tpo_capacity_bytes: usize,
-    pub depth_capacity_bytes: usize,
     pub resampling_capacity_bytes: usize,
     pub native_primitive_capacity_bytes: usize,
     pub trading_capacity_bytes: usize,
@@ -426,7 +397,6 @@ impl EngineMemoryUsage {
             + self.feature_series_capacity_bytes
             + self.footprint_capacity_bytes
             + self.tpo_capacity_bytes
-            + self.depth_capacity_bytes
             + self.resampling_capacity_bytes
             + self.native_primitive_capacity_bytes
             + self.trading_capacity_bytes
@@ -1069,13 +1039,6 @@ pub(crate) struct AreaBrushState {
     pub ranges: Vec<BrushRange>,
 }
 
-/// The market side an engine-owned output stands for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MarketTone {
-    Up,
-    Down,
-}
-
 /// Theme-aware default stroke color for an engine-owned series output when no explicit
 /// user `line_color` is set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1159,10 +1122,7 @@ pub struct SeriesEntry {
     /// (`up_color`/`down_color`, else the theme's bullish/bearish tokens), columns are half the
     /// bar spacing wide over a zero baseline, and the scale is symmetric around zero.
     pub(crate) delta_histogram: bool,
-    /// Engine-owned outputs that stand for one market side: with no explicit color the series
-    /// paints the painted bullish or bearish color, so it follows theme switches.
-    pub(crate) market_tone: Option<MarketTone>,
-    /// Semantic engine-owned default color when `line_color` is unset and `market_tone` is `None`.
+    /// Semantic engine-owned default color when `line_color` is unset.
     pub(crate) default_line_color: Option<SeriesDefaultColor>,
     /// Marker glyph shape when `point_markers` is true (`Circle` default, `Cross` for SAR/dots).
     pub(crate) point_marker_shape: PointMarkerShape,
@@ -1353,7 +1313,6 @@ impl SeriesEntry {
             reference_lines: [None; MAX_SERIES_REFERENCE_LINES],
             histogram_updown: false,
             delta_histogram: false,
-            market_tone: None,
             default_line_color: None,
             point_marker_shape: PointMarkerShape::Circle,
             line_break_mode: LineBreakMode::Continuous,
@@ -2076,20 +2035,8 @@ pub struct ChartEngine {
     sequence_points: Option<Vec<BarSequencePoint>>,
     synthetic_series: HashMap<SeriesId, SyntheticBarAggregator>,
     resampled_series: HashMap<SeriesId, resampling::ResampleBinding>,
-    /// Host-supplied study sessions; runtime-only, never included in workspace persistence.
-    study_calendar: Vec<ResampleBoundary>,
-    study_calendar_spans: Vec<aeris_charts_indicators::SessionSpan>,
     /// User-customizable trading sessions / killzones (persisted in V3 state).
     session_zones: Option<SessionZonesConfig>,
-    depth_streams: HashMap<u64, DepthBook>,
-    depth_stream_keys: HashMap<String, u64>,
-    next_depth_stream_id: u64,
-    depth_heatmaps: HashMap<u64, depth::DepthHeatmap>,
-    next_depth_heatmap_id: u64,
-    depth_event_layers: HashMap<u64, depth::DepthEventLayer>,
-    next_depth_event_layer_id: u64,
-    depth_profiles: HashMap<u64, depth::DepthProfile>,
-    next_depth_profile_id: u64,
     /// Host-registered volume series per OHLC price series (price, volume).
     series_volume_sources: Vec<(SeriesId, SeriesId)>,
     /// Canonical tape of each installed order-flow presentation (primary series, stream).
@@ -2242,9 +2189,6 @@ pub struct ChartEngine {
     trade_streams: HashMap<u64, footprint::FootprintAggregator>,
     trade_stream_keys: HashMap<String, u64>,
     trade_bar_dependents: HashMap<u64, Vec<footprint::TradeBarDependent>>,
-    trade_dependents: HashMap<u64, Vec<footprint::TradeStudyDependent>>,
-    big_trades: HashMap<u64, Vec<big_trades::BigTradesIndicator>>,
-    auction_markers: HashMap<u64, Vec<auction_markers::AuctionMarkerIndicator>>,
     next_trade_stream_id: u64,
     synced_points_len: usize,
     synced_time_points_generation: u64,
@@ -2284,8 +2228,6 @@ pub struct ChartEngine {
     selected_volume_profile: Option<NativePrimitiveId>,
     /// Depth profiles are chart-level layers; their hover and selection exclude the series and
     /// volume-profile selection the same way. Depth heatmaps are never hovered or selected.
-    hovered_depth_profile: Option<u64>,
-    selected_depth_profile: Option<u64>,
     /// Series-primitive autoscale contributions for the current frame build (Phase C-b).
     /// Hosts clear and re-record them per frame, before any layout/autoscale pass runs;
     /// `autoscale_for_frame` unions them into the owning scales.
@@ -2435,18 +2377,7 @@ impl ChartEngine {
             sequence_points: None,
             synthetic_series: HashMap::new(),
             resampled_series: HashMap::new(),
-            study_calendar: Vec::new(),
-            study_calendar_spans: Vec::new(),
             session_zones: None,
-            depth_streams: HashMap::new(),
-            depth_stream_keys: HashMap::new(),
-            next_depth_stream_id: 1,
-            depth_heatmaps: HashMap::new(),
-            next_depth_heatmap_id: 1,
-            depth_event_layers: HashMap::new(),
-            next_depth_event_layer_id: 1,
-            depth_profiles: HashMap::new(),
-            next_depth_profile_id: 1,
             series_volume_sources: Vec::new(),
             order_flow_tapes: Vec::new(),
             profile_drawing_cache: Vec::new(),
@@ -2535,9 +2466,6 @@ impl ChartEngine {
             trade_streams: HashMap::new(),
             trade_stream_keys: HashMap::new(),
             trade_bar_dependents: HashMap::new(),
-            trade_dependents: HashMap::new(),
-            big_trades: HashMap::new(),
-            auction_markers: HashMap::new(),
             next_trade_stream_id: 1,
             synced_points_len: 0,
             synced_time_points_generation: 0,
@@ -2552,8 +2480,6 @@ impl ChartEngine {
             selection: None,
             hovered_volume_profile: None,
             selected_volume_profile: None,
-            hovered_depth_profile: None,
-            selected_depth_profile: None,
             primitive_autoscale: Vec::new(),
             drawings: Vec::new(),
             drawing_runtime: RefCell::new(DrawingRuntime::default()),
@@ -2720,7 +2646,6 @@ impl ChartEngine {
             feature_series_capacity_bytes: self.feature_series_capacity_bytes(),
             footprint_capacity_bytes: self.footprint_capacity_bytes(),
             tpo_capacity_bytes: self.tpo_capacity_bytes(),
-            depth_capacity_bytes: self.depth_capacity_bytes(),
             resampling_capacity_bytes: self.resampling_capacity_bytes(),
             native_primitive_capacity_bytes: self.native_primitive_capacity_bytes(),
             trading_capacity_bytes: self.trading_state.estimated_bytes(),
@@ -3605,87 +3530,6 @@ impl ChartEngine {
                 }
             }
         }
-        for dependent in self.trade_dependents.values().flatten() {
-            if dependent.kind != footprint::TradeStudyKind::DeltaHistogram {
-                continue;
-            }
-            if let Some(entry) = self.series_entry(dependent.series_id)
-                && entry.title == text::legend::DELTA.text(previous)
-            {
-                retitle.push((
-                    dependent.series_id,
-                    text::legend::DELTA.text(language).to_string(),
-                ));
-            }
-        }
-        let mut studies: Vec<u64> = self
-            .external_study_outputs
-            .iter()
-            .filter(|(_, state)| state.options_volume)
-            .map(|(&(study_id, _), _)| study_id)
-            .collect();
-        studies.sort_unstable();
-        studies.dedup();
-        for study_id in studies {
-            let Some(series) = self.options_volume_series(study_id) else {
-                continue;
-            };
-            for (index, id) in series.into_iter().enumerate() {
-                let phrase = [text::legend::CALLS, text::legend::PUTS][index];
-                if let Some(entry) = self.series_entry(id)
-                    && entry.title == phrase.text(previous)
-                {
-                    retitle.push((id, phrase.text(language).to_string()));
-                }
-                if let Some(state) = self.external_study_outputs.get_mut(&(study_id, index))
-                    && state.legend_label.as_deref() == Some(phrase.text(previous))
-                {
-                    state.legend_label = Some(phrase.text(language).to_string());
-                }
-            }
-        }
-        let mut oi_studies: Vec<u64> = self
-            .external_study_outputs
-            .iter()
-            .filter(|(_, state)| state.open_interest)
-            .map(|(&(study_id, _), _)| study_id)
-            .collect();
-        oi_studies.sort_unstable();
-        oi_studies.dedup();
-        for study_id in oi_studies {
-            if let Some(id) = self.open_interest_series(study_id)
-                && let Some(entry) = self.series_entry(id)
-                && entry.title == text::legend::OPEN_INTEREST.text(previous)
-            {
-                retitle.push((id, text::legend::OPEN_INTEREST.text(language).to_string()));
-            }
-        }
-        let mut liq_studies: Vec<u64> = self
-            .external_study_outputs
-            .iter()
-            .filter(|(_, state)| state.liquidations)
-            .map(|(&(study_id, _), _)| study_id)
-            .collect();
-        liq_studies.sort_unstable();
-        liq_studies.dedup();
-        for study_id in liq_studies {
-            let Some(series) = self.liquidation_series(study_id) else {
-                continue;
-            };
-            for (index, id) in series.into_iter().enumerate() {
-                let phrase = [text::legend::SHORTS, text::legend::LONGS][index];
-                if let Some(entry) = self.series_entry(id)
-                    && entry.title == phrase.text(previous)
-                {
-                    retitle.push((id, phrase.text(language).to_string()));
-                }
-                if let Some(state) = self.external_study_outputs.get_mut(&(study_id, index))
-                    && state.legend_label.as_deref() == Some(phrase.text(previous))
-                {
-                    state.legend_label = Some(phrase.text(language).to_string());
-                }
-            }
-        }
         for (id, title) in retitle {
             if let Some(entry) = self.series_entry_mut(id) {
                 entry.title = title;
@@ -3876,18 +3720,6 @@ impl ChartEngine {
                     .volume_target
                     .is_none_or(|target| !tombstones.contains(&target))
         });
-        // Big-trades indicators leave with their series before liveness is computed, so a stream
-        // they alone kept alive is released in the same sweep.
-        for indicators in self.big_trades.values_mut() {
-            indicators.retain(|indicator| !tombstones.contains(&indicator.series_id));
-        }
-        self.big_trades
-            .retain(|_, indicators| !indicators.is_empty());
-        for indicators in self.auction_markers.values_mut() {
-            indicators.retain(|indicator| !tombstones.contains(&indicator.series_id));
-        }
-        self.auction_markers
-            .retain(|_, indicators| !indicators.is_empty());
         let mut live_streams = self
             .series
             .iter()
@@ -3895,9 +3727,6 @@ impl ChartEngine {
             .collect::<std::collections::HashSet<_>>();
         live_streams.extend(self.trade_stream_keys.values().copied());
         live_streams.extend(self.trade_bar_dependents.keys().copied());
-        live_streams.extend(self.trade_dependents.keys().copied());
-        live_streams.extend(self.big_trades.keys().copied());
-        live_streams.extend(self.auction_markers.keys().copied());
         self.trade_streams
             .retain(|stream_id, _| live_streams.contains(stream_id));
         self.trade_stream_keys
@@ -3906,12 +3735,6 @@ impl ChartEngine {
             dependents.retain(|dependent| !tombstones.contains(&dependent.series_id));
         }
         self.trade_bar_dependents.retain(|stream_id, dependents| {
-            live_streams.contains(stream_id) && !dependents.is_empty()
-        });
-        for dependents in self.trade_dependents.values_mut() {
-            dependents.retain(|dependent| !tombstones.contains(&dependent.series_id));
-        }
-        self.trade_dependents.retain(|stream_id, dependents| {
             live_streams.contains(stream_id) && !dependents.is_empty()
         });
         self.forget_removed_external_study_outputs(&tombstones);
@@ -4136,8 +3959,6 @@ impl ChartEngine {
                 pane
             }
         };
-        self.remap_depth_panes(remap);
-        self.prune_depth_interaction();
         self.remove_trading_pane(index);
         self.remove_alert_pane(index);
         self.drawing_runtime
@@ -4181,7 +4002,6 @@ impl ChartEngine {
                 pane
             }
         };
-        self.remap_depth_panes(remap);
         self.swap_trading_panes(first, second);
         self.swap_alert_panes(first, second);
         self.drawing_runtime
@@ -4246,7 +4066,6 @@ impl ChartEngine {
                 pane
             }
         };
-        self.remap_depth_panes(remap);
         self.move_trading_pane(from, to);
         self.move_alert_pane(from, to);
         self.drawing_runtime
@@ -6968,13 +6787,7 @@ impl ChartEngine {
                         && self.trade_stream(*stream_id).is_some_and(|stream| {
                             !matches!(stream.options().bars, FootprintBarAggregation::Time { .. })
                         })
-                })
-            || self.trade_dependents.iter().any(|(stream_id, dependents)| {
-                !dependents.is_empty()
-                    && self.trade_stream(*stream_id).is_some_and(|stream| {
-                        !matches!(stream.options().bars, FootprintBarAggregation::Time { .. })
-                    })
-            });
+                });
         if !has_sequence_series && self.sequence_points.take().is_some() {
             // The data-layer generation does not change when the sidecar is retired. Force one
             // ordinary sync so tick weights and axis endpoints stop referring to sequence labels.

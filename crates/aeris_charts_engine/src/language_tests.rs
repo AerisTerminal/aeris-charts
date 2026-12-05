@@ -18,59 +18,6 @@ fn settled_chart() -> ChartEngine {
 }
 
 #[test]
-fn language_switch_retitles_engine_generated_indicator_titles() {
-    let mut chart = settled_chart();
-    let supertrend = chart.add_supertrend(0, 10, 3.0).unwrap();
-    assert_eq!(
-        chart.series_entry(supertrend).unwrap().title,
-        "SuperTrend 10 3"
-    );
-    chart.set_language(ChartLanguage::Russian);
-    assert_eq!(
-        chart.series_entry(supertrend).unwrap().title,
-        "Супертренд 10 3"
-    );
-    chart.set_language(ChartLanguage::English);
-    assert_eq!(
-        chart.series_entry(supertrend).unwrap().title,
-        "SuperTrend 10 3"
-    );
-}
-
-#[test]
-fn host_overridden_indicator_title_survives_language_switches() {
-    let mut chart = settled_chart();
-    let supertrend = chart.add_supertrend(0, 10, 3.0).unwrap();
-    chart.series_entry_mut(supertrend).unwrap().title = "My study".to_string();
-    chart.set_language(ChartLanguage::Russian);
-    assert_eq!(chart.series_entry(supertrend).unwrap().title, "My study");
-    chart.set_language(ChartLanguage::English);
-    assert_eq!(chart.series_entry(supertrend).unwrap().title, "My study");
-}
-
-#[test]
-fn multi_output_indicator_titles_and_labels_follow_the_language() {
-    let mut chart = settled_chart();
-    let outputs = chart.add_bollinger(0, 20, 2.0);
-    assert_eq!(outputs.len(), 3);
-    let english = chart.indicator_info(outputs[0]).unwrap();
-    // English keeps the persisted output identifier as the display label.
-    assert_eq!(english.output_label, english.output_name);
-    chart.set_language(ChartLanguage::Russian);
-    let russian = chart.indicator_info(outputs[0]).unwrap();
-    assert_eq!(russian.output_label, "Верхняя");
-    assert_eq!(russian.output_name, english.output_name);
-    assert_eq!(
-        chart.series_entry(outputs[0]).unwrap().title,
-        "Полосы Боллинджера 20 2"
-    );
-    assert_eq!(
-        chart.series_entry(outputs[1]).unwrap().title,
-        "Полосы Боллинджера 20 2"
-    );
-}
-
-#[test]
 fn language_switch_installs_builtin_month_tables_and_repeating_it_is_a_noop() {
     let mut chart = settled_chart();
     assert_eq!(chart.month_names.short[0], "Jan");
@@ -130,21 +77,6 @@ fn drawing_schema_labels_come_in_the_requested_language() {
     // Anchor labels localize; property names stay the persisted identifiers.
     assert_eq!(russian.anchors[0].label, "Точка 1");
     assert_eq!(english.anchors[0].label, "Point 1");
-}
-
-#[test]
-fn restored_indicator_titles_follow_the_target_charts_language() {
-    let mut source = settled_chart();
-    source.add_supertrend(0, 10, 3.0);
-    let document = source.export_state_json().unwrap();
-    let mut restored = settled_chart();
-    restored.set_language(ChartLanguage::Russian);
-    restored.import_state_json(&document).unwrap();
-    let binding = &restored.indicator_bindings()[0];
-    assert_eq!(
-        restored.series_entry(binding.outputs[0]).unwrap().title,
-        "Супертренд 10 3"
-    );
 }
 
 #[cfg(feature = "complete")]

@@ -10,12 +10,3 @@ more_rows[many] = ещё {count}
 # The fallback title of an untitled general series.
 series_fallback = Серия {number}
 asset = Актив
-options_volume = Объём опционов
-calls = Коллы
-puts = Путы
-delta = Дельта
-open_interest = Открытый интерес
-liquidations = Ликвидации
-longs = Лонг
-shorts = Шорт
-net = Нетто

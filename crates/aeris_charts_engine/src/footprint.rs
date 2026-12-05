@@ -33,61 +33,6 @@ pub const ORDER_FLOW_MAX_STREAM_BYTES: usize = 384 * 1024 * 1024;
 /// Footprint bar spacing in CSS px that fits `bid x ask` numbers at the default font size.
 pub const FOOTPRINT_BAR_SPACING: f64 = 104.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TradeStudyKind {
-    CumulativeDelta,
-    DeltaHistogram,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CumulativeDeltaReset {
-    #[default]
-    Session,
-    Continuous,
-    Anchored,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TradeStudyOptions {
-    pub cumulative_delta_reset: CumulativeDeltaReset,
-    pub anchor_timestamp_micros: Option<i64>,
-    pub style: CumulativeDeltaStyle,
-    /// CVD line color; `None` keeps the series' default line color.
-    pub line_color: Option<Color>,
-    /// Rising CVD candles and positive delta bars; `None` follows the order-flow buy color
-    /// for delta and the chart's up color for candles.
-    pub up_color: Option<Color>,
-    /// Falling CVD candles and negative delta bars; `None` follows the order-flow sell color
-    /// for delta and the chart's down color for candles.
-    pub down_color: Option<Color>,
-}
-
-impl TradeStudyOptions {
-    /// An anchored reset needs its anchor.
-    #[must_use]
-    pub const fn valid(&self) -> bool {
-        !matches!(self.cumulative_delta_reset, CumulativeDeltaReset::Anchored)
-            || self.anchor_timestamp_micros.is_some()
-    }
-}
-
-/// How a CVD series draws: one candle per bar spanning its opening value, running intrabar
-/// extremes and close (the default), or one line through each bar's closing value.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CumulativeDeltaStyle {
-    Line,
-    #[default]
-    Candles,
-}
-
-impl CumulativeDeltaStyle {
-    const fn series_kind(self) -> SeriesKind {
-        match self {
-            Self::Line => SeriesKind::Line,
-            Self::Candles => SeriesKind::Candlestick,
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TradeStreamStats {
     pub revision: u64,
@@ -111,12 +56,9 @@ pub struct ReplayClockStats {
     pub previous_clock_micros: Option<i64>,
     pub clock_micros: Option<i64>,
     pub stream_count: usize,
-    pub depth_stream_count: usize,
     pub visible_trades: usize,
     pub rebuilt_trades: usize,
     pub incremental_trades: usize,
-    pub visible_depth_events: usize,
-    pub rebuilt_depth_events: usize,
 }
 
 /// Which side initiated a trade. Unknown trades remain in total volume but never manufacture bid
@@ -423,14 +365,6 @@ pub struct OrderFlowPresentationOptions {
     pub aggregation: FootprintAggregationOptions,
     pub visual: FootprintVisualOptions,
     pub show_footprint: bool,
-    pub show_cumulative_delta: bool,
-    pub show_delta_histogram: bool,
-    /// Reset, style and colors of the CVD series while it is shown.
-    pub cumulative_delta: TradeStudyOptions,
-    /// Bar colors of the delta histogram while it is shown; its reset and style are unused.
-    pub delta_histogram: TradeStudyOptions,
-    /// Big-trades bubbles over the primary price series.
-    pub big_trades: Option<crate::BigTradesOptions>,
 }
 
 /// Engine-issued identities for one order-flow presentation graph.
@@ -438,9 +372,6 @@ pub struct OrderFlowPresentationOptions {
 pub struct OrderFlowPresentation {
     trade_stream: u64,
     footprint_series: Option<SeriesId>,
-    cumulative_delta_series: Option<SeriesId>,
-    delta_series: Option<SeriesId>,
-    big_trades: Option<crate::NativePrimitiveId>,
     ticks_per_row: u32,
     primary_series: SeriesId,
 }
@@ -454,21 +385,6 @@ impl OrderFlowPresentation {
     #[must_use]
     pub const fn footprint_series(self) -> Option<SeriesId> {
         self.footprint_series
-    }
-
-    #[must_use]
-    pub const fn cumulative_delta_series(self) -> Option<SeriesId> {
-        self.cumulative_delta_series
-    }
-
-    #[must_use]
-    pub const fn delta_series(self) -> Option<SeriesId> {
-        self.delta_series
-    }
-
-    #[must_use]
-    pub const fn big_trades(self) -> Option<crate::NativePrimitiveId> {
-        self.big_trades
     }
 
     #[must_use]
@@ -784,16 +700,8 @@ pub enum FootprintError {
     SequenceDomainInUse,
     ProjectionTimeCollision,
     UnsupportedTradeBarSeries(SeriesId),
-    UnsupportedBigTradesSeries(SeriesId),
-    InvalidBigTradesOptions,
-    BigTradesCapacity,
-    UnknownBigTrades(crate::NativePrimitiveId),
-    InvalidAuctionMarkerOptions,
-    AuctionMarkerCapacity,
-    UnknownAuctionMarkers(crate::NativePrimitiveId),
     UnknownSeries(SeriesId),
     StaleSeries(SeriesId),
-    Depth(crate::DepthError),
 }
 
 impl core::fmt::Display for FootprintError {
@@ -834,19 +742,8 @@ impl core::fmt::Display for FootprintError {
                 f,
                 "series {id} must be a candlestick or OHLC bar presentation"
             ),
-            Self::UnsupportedBigTradesSeries(id) => write!(
-                f,
-                "series {id} must be a candlestick, bar, line, area, baseline, or footprint series"
-            ),
-            Self::InvalidBigTradesOptions => write!(f, "big-trades options are invalid"),
-            Self::BigTradesCapacity => write!(f, "big-trades indicator capacity is exhausted"),
-            Self::UnknownBigTrades(id) => write!(f, "unknown big-trades indicator {id}"),
-            Self::InvalidAuctionMarkerOptions => write!(f, "auction-marker options are invalid"),
-            Self::AuctionMarkerCapacity => write!(f, "auction-marker capacity is exhausted"),
-            Self::UnknownAuctionMarkers(id) => write!(f, "unknown auction markers {id}"),
             Self::UnknownSeries(id) => write!(f, "unknown series id {id}"),
             Self::StaleSeries(id) => write!(f, "stale series id {id}"),
-            Self::Depth(error) => write!(f, "depth replay failed: {error}"),
         }
     }
 }
@@ -930,16 +827,6 @@ pub(crate) struct FootprintSeriesState {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TradeStudyDependent {
-    pub series_id: SeriesId,
-    pub kind: TradeStudyKind,
-    pub options: TradeStudyOptions,
-    pub applied_revision: u64,
-    pub rebuilds: u64,
-    pub incremental_updates: u64,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub(crate) struct TradeBarDependent {
     pub series_id: SeriesId,
     pub applied_revision: u64,
@@ -990,22 +877,6 @@ impl FootprintAggregator {
     /// [`Self::presented_bar`] for rows grouped by `ticks_per_row`.
     pub fn bars(&self) -> &[FootprintBar] {
         &self.bars[..self.visible_bar_count()]
-    }
-
-    /// Time bars restart at the bucket containing the changed timestamp. Non-time bars can
-    /// split equal-timestamp prints across many bars; the last bar starting strictly before
-    /// the change may also contain one, even when later bars start at that same timestamp.
-    /// Earlier bars cannot contain changed prints because trades are ordered by timestamp.
-    fn auction_repair_from(&self, earliest_trade: i64) -> usize {
-        if matches!(self.options.bars, FootprintBarAggregation::Time { .. }) {
-            self.bars()
-                .partition_point(|bar| bar.start_timestamp_micros <= earliest_trade)
-                .saturating_sub(1)
-        } else {
-            self.bars()
-                .partition_point(|bar| bar.start_timestamp_micros < earliest_trade)
-                .saturating_sub(1)
-        }
     }
 
     /// One stored bar with its levels grouped into `ticks_per_row` display rows.
@@ -1060,18 +931,6 @@ impl FootprintAggregator {
         !self.history_truncated
     }
 
-    pub(crate) fn released_trades(&self) -> u64 {
-        self.released_trades
-    }
-
-    pub(crate) fn bar_origin(&self) -> i64 {
-        self.bar_origin
-    }
-
-    pub(crate) fn tape_epoch(&self) -> u64 {
-        self.tape_epoch
-    }
-
     /// Logical bar positions and their full-resolution temporal bounds. This is the boundary that
     /// future non-time axes and drawing rebasing consume; the existing whole-second projection is
     /// deliberately kept separate until that axis is chart-integrated.
@@ -1099,12 +958,6 @@ impl FootprintAggregator {
         self.trades[from.min(end)..end]
             .iter()
             .map(|trade| (&trade.event, trade.classified_side))
-    }
-
-    pub(crate) fn trade_at(&self, index: usize) -> Option<&FootprintTrade> {
-        self.trades[..self.visible_trade_count()]
-            .get(index)
-            .map(|trade| &trade.event)
     }
 
     pub fn work_stats(&self) -> FootprintWorkStats {
@@ -1567,7 +1420,7 @@ impl FootprintAggregator {
     pub(crate) fn prepend_history(
         &mut self,
         input: Vec<FootprintTrade>,
-    ) -> Result<(HistoryPrefixStats, Option<FootprintAggregator>), FootprintError> {
+    ) -> Result<HistoryPrefixStats, FootprintError> {
         validate_trade_batch(self.options, &input)?;
         let total = input.len();
         if self.history_truncated {
@@ -1576,7 +1429,7 @@ impl FootprintAggregator {
                 skipped_trades: total,
                 history_full: true,
             };
-            return Ok((stats, None));
+            return Ok(stats);
         }
         let start = self.history_start_micros();
         let prefix = input
@@ -1594,9 +1447,8 @@ impl FootprintAggregator {
             history_full: false,
         };
         if prefix.is_empty() {
-            return Ok((stats, None));
+            return Ok(stats);
         }
-        let mut sealed_page = None;
         if self.sealed_bars == 0 {
             let base = self.next_input_order;
             let mut trades = prefix
@@ -1615,21 +1467,19 @@ impl FootprintAggregator {
             self.reindex_trade_ids();
             self.rebuild();
         } else {
-            let (dropped, page) = self.prepend_sealed_history(prefix)?;
+            let dropped = self.prepend_sealed_history(prefix)?;
             stats.accepted_trades -= dropped;
             stats.skipped_trades += dropped;
-            sealed_page = Some(page);
         }
         self.revision = self.revision.saturating_add(1);
-        Ok((stats, sealed_page))
+        Ok(stats)
     }
 
-    /// Returns the prefix trades dropped because their bar collides with a different session,
-    /// and the page aggregated on its own.
+    /// Returns the prefix trades dropped because their bar collides with a different session.
     fn prepend_sealed_history(
         &mut self,
         prefix: Vec<FootprintTrade>,
-    ) -> Result<(usize, FootprintAggregator), FootprintError> {
+    ) -> Result<usize, FootprintError> {
         let mut page = FootprintAggregator::new(self.options)?;
         page.set_trades(prefix)?;
         let page_start = page
@@ -1674,7 +1524,7 @@ impl FootprintAggregator {
         self.sealed_bars += added;
         self.bar_origin = self.bar_origin.saturating_sub(added as i64);
         self.sealed_start_micros = page_start;
-        Ok((dropped, page))
+        Ok(dropped)
     }
 
     /// Carry an older page's closing session delta into the leading bars of the same session,
@@ -2228,30 +2078,6 @@ impl ChartEngine {
             .unwrap_or(series)
     }
 
-    pub(crate) fn apply_indicator_chrome_to_trade_studies(
-        &mut self,
-        options: crate::IndicatorChromeOptions,
-    ) -> bool {
-        let ids = self
-            .trade_dependents
-            .values()
-            .flatten()
-            .map(|dependent| dependent.series_id)
-            .collect::<Vec<_>>();
-        let mut changed = false;
-        for id in ids {
-            if let Some(series) = self.series_entry_mut(id) {
-                changed |= series.title_visible != options.name_labels_visible
-                    || series.last_value_visible != options.value_labels_visible
-                    || series.price_line_visible != options.price_lines_visible;
-                series.title_visible = options.name_labels_visible;
-                series.last_value_visible = options.value_labels_visible;
-                series.price_line_visible = options.price_lines_visible;
-            }
-        }
-        changed
-    }
-
     pub fn replay_clock_micros(&self) -> Option<i64> {
         self.replay_clock_micros
     }
@@ -2283,7 +2109,6 @@ impl ChartEngine {
                 previous_clock_micros,
                 clock_micros,
                 stream_count: self.trade_streams.len(),
-                depth_stream_count: self.depth_streams.len(),
                 ..ReplayClockStats::default()
             });
         }
@@ -2294,7 +2119,6 @@ impl ChartEngine {
             previous_clock_micros,
             clock_micros,
             stream_count: stream_ids.len(),
-            depth_stream_count: self.depth_streams.len(),
             ..ReplayClockStats::default()
         };
         for stream_id in &stream_ids {
@@ -2310,22 +2134,9 @@ impl ChartEngine {
                 .saturating_add(seek.incremental_trades);
         }
         for stream_id in stream_ids {
-            self.refresh_trade_dependents(stream_id)?;
+            self.refresh_trade_bar_dependents_from(stream_id, None)?;
             self.refresh_footprint_series_from_stream(stream_id, None)?;
         }
-        for book in self.depth_streams.values_mut() {
-            let depth = book
-                .set_replay_clock_micros(clock_micros)
-                .map_err(FootprintError::Depth)?;
-            stats.visible_depth_events = stats
-                .visible_depth_events
-                .saturating_add(depth.visible_events);
-            stats.rebuilt_depth_events = stats
-                .rebuilt_depth_events
-                .saturating_add(depth.rebuilt_events);
-        }
-        self.refresh_all_depth_heatmaps()
-            .map_err(FootprintError::Depth)?;
         self.replay_clock_micros = clock_micros;
         self.refresh_synthetic_replay_projections()
             .map_err(|_| FootprintError::InvalidAggregation)?;
@@ -2404,7 +2215,7 @@ impl ChartEngine {
             .set_replay_clock_micros(clock_micros)?;
         if stats.previous_clock_micros != stats.clock_micros {
             self.invalidate_profile_drawings_using_stream(stream_id);
-            self.refresh_trade_dependents(stream_id)?;
+            self.refresh_trade_bar_dependents_from(stream_id, None)?;
             self.refresh_footprint_series_from_stream(stream_id, None)?;
         }
         Ok(stats)
@@ -2412,35 +2223,21 @@ impl ChartEngine {
 
     pub fn trade_stream_stats(&self, stream_id: u64) -> Option<TradeStreamStats> {
         let stream = self.trade_stream(stream_id)?;
-        let dependents = self.trade_dependents.get(&stream_id);
         let bar_dependents = self.trade_bar_dependents.get(&stream_id);
         Some(TradeStreamStats {
             revision: stream.revision(),
             stream_capacity_bytes: stream.capacity_bytes(),
-            dependent_count: dependents.map_or(0, Vec::len)
-                + bar_dependents.map_or(0, Vec::len)
-                + self.big_trades_count(stream_id)
-                + self.auction_markers_count(stream_id),
-            dependent_rebuilds: dependents
+            dependent_count: bar_dependents.map_or(0, Vec::len),
+            dependent_rebuilds: bar_dependents
                 .into_iter()
                 .flatten()
                 .map(|dependent| dependent.rebuilds)
-                .sum::<u64>()
-                + bar_dependents
-                    .into_iter()
-                    .flatten()
-                    .map(|dependent| dependent.rebuilds)
-                    .sum::<u64>(),
-            dependent_incremental_updates: dependents
+                .sum::<u64>(),
+            dependent_incremental_updates: bar_dependents
                 .into_iter()
                 .flatten()
                 .map(|dependent| dependent.incremental_updates)
-                .sum::<u64>()
-                + bar_dependents
-                    .into_iter()
-                    .flatten()
-                    .map(|dependent| dependent.incremental_updates)
-                    .sum::<u64>(),
+                .sum::<u64>(),
         })
     }
 
@@ -2495,12 +2292,6 @@ impl ChartEngine {
                 .trade_bar_dependents
                 .get(&stream_id)
                 .is_some_and(|dependents| !dependents.is_empty())
-            || self
-                .trade_dependents
-                .get(&stream_id)
-                .is_some_and(|dependents| !dependents.is_empty())
-            || self.big_trades_count(stream_id) > 0
-            || self.auction_markers_count(stream_id) > 0
         {
             return Err(FootprintError::TradeStreamInUse(stream_id));
         }
@@ -2606,65 +2397,6 @@ impl ChartEngine {
         self.refresh_trade_bar_dependents_from(stream_id, None)
     }
 
-    pub fn add_cvd_series(
-        &mut self,
-        stream_id: u64,
-        pane_index: usize,
-        options: TradeStudyOptions,
-    ) -> Result<SeriesId, FootprintError> {
-        self.trade_stream(stream_id)
-            .ok_or(FootprintError::UnknownTradeStream(stream_id))?;
-        if !options.valid() {
-            return Err(FootprintError::InvalidAggregation);
-        }
-        let id = self.add_series(options.style.series_kind());
-        self.set_series_pane(id, pane_index, None);
-        if let Some(series) = self.series_entry_mut(id) {
-            series.title = "CVD".to_string();
-            series.price_format = trade_quantity_format();
-        }
-        self.apply_trade_study_colors(id, options);
-        self.register_trade_dependent(stream_id, TradeStudyKind::CumulativeDelta, id, options);
-        if let Err(error) = self.refresh_trade_dependents(stream_id) {
-            self.remove_series(id);
-            return Err(error);
-        }
-        Ok(id)
-    }
-
-    pub fn add_delta_series(
-        &mut self,
-        stream_id: u64,
-        pane_index: usize,
-    ) -> Result<SeriesId, FootprintError> {
-        self.add_delta_series_with(stream_id, pane_index, TradeStudyOptions::default())
-    }
-
-    fn add_delta_series_with(
-        &mut self,
-        stream_id: u64,
-        pane_index: usize,
-        options: TradeStudyOptions,
-    ) -> Result<SeriesId, FootprintError> {
-        self.trade_stream(stream_id)
-            .ok_or(FootprintError::UnknownTradeStream(stream_id))?;
-        let id = self.add_series(SeriesKind::Histogram);
-        self.set_series_pane(id, pane_index, None);
-        let language = self.language;
-        if let Some(series) = self.series_entry_mut(id) {
-            series.title = crate::text::legend::DELTA.text(language).to_string();
-            series.delta_histogram = true;
-            series.price_format = trade_quantity_format();
-        }
-        self.apply_trade_study_colors(id, options);
-        self.register_trade_dependent(stream_id, TradeStudyKind::DeltaHistogram, id, options);
-        if let Err(error) = self.refresh_trade_dependents(stream_id) {
-            self.remove_series(id);
-            return Err(error);
-        }
-        Ok(id)
-    }
-
     /// Create the complete series/pane graph for one shared order-flow stream.
     ///
     /// `ticks_per_row == 0` selects automatic rows: levels are kept at the instrument tick and
@@ -2692,9 +2424,6 @@ impl ChartEngine {
         let mut presentation = OrderFlowPresentation {
             trade_stream: stream,
             footprint_series: None,
-            cumulative_delta_series: None,
-            delta_series: None,
-            big_trades: None,
             ticks_per_row: options.aggregation.ticks_per_row,
             primary_series,
         };
@@ -2706,24 +2435,6 @@ impl ChartEngine {
                 })?;
                 self.bind_footprint_series_to_stream(series, stream)?;
                 presentation.footprint_series = Some(series);
-            }
-            if options.show_cumulative_delta {
-                presentation.cumulative_delta_series = Some(self.add_order_flow_study(
-                    stream,
-                    TradeStudyKind::CumulativeDelta,
-                    options.cumulative_delta,
-                )?);
-            }
-            if options.show_delta_histogram {
-                presentation.delta_series = Some(self.add_order_flow_study(
-                    stream,
-                    TradeStudyKind::DeltaHistogram,
-                    options.delta_histogram,
-                )?);
-            }
-            if let Some(big_trades) = options.big_trades.take() {
-                let host = presentation.footprint_series.unwrap_or(primary_series);
-                presentation.big_trades = Some(self.add_big_trades(stream, host, big_trades)?);
             }
             Ok(())
         })();
@@ -2753,12 +2464,6 @@ impl ChartEngine {
         }
         validate_chart_projection(options.aggregation)?;
         validate_visual_options(&options.visual)?;
-        if options.big_trades.as_ref().is_some_and(|big| !big.valid()) {
-            return Err(FootprintError::InvalidBigTradesOptions);
-        }
-        if !options.cumulative_delta.valid() {
-            return Err(FootprintError::InvalidAggregation);
-        }
         let current = self
             .trade_stream(stream_id)
             .ok_or(FootprintError::UnknownTradeStream(stream_id))?
@@ -2786,10 +2491,6 @@ impl ChartEngine {
                 self.invalidate_frame_series(series);
             }
             (Some(series), false) => {
-                // The footprint's bubbles move to the price series instead of leaving with it.
-                if let Some(id) = presentation.big_trades {
-                    self.rehost_big_trades(id, presentation.primary_series);
-                }
                 self.remove_series(series);
                 presentation.footprint_series = None;
             }
@@ -2803,83 +2504,11 @@ impl ChartEngine {
                     return Err(error);
                 }
                 presentation.footprint_series = Some(series);
-                if let Some(id) = presentation.big_trades {
-                    self.rehost_big_trades(id, series);
-                }
             }
             (None, false) => {}
         }
 
-        for (kind, show, study) in [
-            (
-                TradeStudyKind::CumulativeDelta,
-                options.show_cumulative_delta,
-                options.cumulative_delta,
-            ),
-            (
-                TradeStudyKind::DeltaHistogram,
-                options.show_delta_histogram,
-                options.delta_histogram,
-            ),
-        ] {
-            let slot = match kind {
-                TradeStudyKind::CumulativeDelta => &mut presentation.cumulative_delta_series,
-                TradeStudyKind::DeltaHistogram => &mut presentation.delta_series,
-            };
-            match (*slot, show) {
-                (Some(series), false) => {
-                    *slot = None;
-                    self.remove_series(series);
-                }
-                (None, true) => {
-                    *slot = Some(self.add_order_flow_study(stream_id, kind, study)?);
-                }
-                (Some(series), true) => {
-                    self.set_trade_study_options(stream_id, series, study)?;
-                }
-                (None, false) => {}
-            }
-        }
-
-        let host = presentation
-            .footprint_series
-            .unwrap_or(presentation.primary_series);
-        match (presentation.big_trades, options.big_trades) {
-            (Some(id), Some(next)) => self.set_big_trades_options(id, next)?,
-            (Some(id), None) => {
-                presentation.big_trades = None;
-                self.remove_big_trades(id);
-            }
-            (None, Some(next)) => {
-                presentation.big_trades = Some(self.add_big_trades(stream_id, host, next)?);
-            }
-            (None, None) => {}
-        }
         Ok(())
-    }
-
-    /// One tape study in its own indicator pane, labelled with the chart's indicator chrome.
-    fn add_order_flow_study(
-        &mut self,
-        stream_id: u64,
-        kind: TradeStudyKind,
-        options: TradeStudyOptions,
-    ) -> Result<SeriesId, FootprintError> {
-        let pane = self
-            .add_pane(false)
-            .ok_or(FootprintError::InvalidAggregation)?;
-        self.panes[pane].stretch_factor = self.separate_pane_stretch();
-        let id = match kind {
-            TradeStudyKind::CumulativeDelta => self.add_cvd_series(stream_id, pane, options),
-            TradeStudyKind::DeltaHistogram => self.add_delta_series_with(stream_id, pane, options),
-        }?;
-        let chrome = self.indicator_chrome;
-        if let Some(series) = self.series_entry_mut(id) {
-            series.title_visible = chrome.name_labels_visible;
-            series.last_value_visible = chrome.value_labels_visible;
-            series.price_line_visible = chrome.price_lines_visible;
-        }
-        Ok(id)
     }
 
     /// Replace or append canonical tape data and atomically advance every dependent presentation.
@@ -2921,13 +2550,6 @@ impl ChartEngine {
             .trade_stream(stream_id)
             .ok_or(FootprintError::UnknownTradeStream(stream_id))?;
         let previous_bar_count = stream.bars().len();
-        // Auction detection reads finished bars, not tape checkpoints. Include the bar whose
-        // start precedes the window even when its last old print precedes the window too.
-        let auction_from = trades
-            .iter()
-            .map(|trade| trade.timestamp_micros)
-            .min()
-            .map(|from| stream.auction_repair_from(from));
         let Some(first_bar) = self
             .trade_streams
             .get_mut(&stream_id)
@@ -2942,9 +2564,7 @@ impl ChartEngine {
             .is_some_and(|stream| stream.bars().len() >= previous_bar_count)
             .then_some(first_bar);
         self.invalidate_profile_drawings_using_stream(stream_id);
-        // The bar projector may need a full install when the window shrinks, but
-        // auction marks retain their unchanged prefix and only replay the rewritten bars.
-        self.refresh_trade_dependents_from(stream_id, incremental_from, false, auction_from)?;
+        self.refresh_trade_bar_dependents_from(stream_id, incremental_from)?;
         self.refresh_footprint_series_from_stream(stream_id, incremental_from)?;
         self.enforce_order_flow_retention(presentation);
         Ok(())
@@ -2959,17 +2579,14 @@ impl ChartEngine {
         trades: Vec<FootprintTrade>,
     ) -> Result<HistoryPrefixStats, FootprintError> {
         let stream_id = presentation.trade_stream;
-        let (mut stats, sealed_page) = self
+        let mut stats = self
             .trade_streams
             .get_mut(&stream_id)
             .ok_or(FootprintError::UnknownTradeStream(stream_id))?
             .prepend_history(trades)?;
-        if let Some(page) = &sealed_page {
-            self.prepend_big_trades_page(stream_id, page);
-        }
         if stats.accepted_trades > 0 {
             self.invalidate_profile_drawings_using_stream(stream_id);
-            self.refresh_trade_dependents(stream_id)?;
+            self.refresh_trade_bar_dependents_from(stream_id, None)?;
             self.refresh_footprint_series_from_stream(stream_id, None)?;
             self.enforce_order_flow_retention(presentation);
         }
@@ -3008,13 +2625,11 @@ impl ChartEngine {
         }
     }
 
-    /// Seal the oldest `count` raw bars of a stream. Big-trades indicators first absorb the
-    /// released trades, so their bubbles survive the release and later replays.
+    /// Seal the oldest `count` raw bars of a stream.
     fn seal_trade_stream_bars(&mut self, stream_id: u64, count: usize) {
         if count == 0 {
             return;
         }
-        self.absorb_sealed_trades_into_big_trades(stream_id, count);
         let Some(stream) = self.trade_streams.get_mut(&stream_id) else {
             return;
         };
@@ -3022,24 +2637,13 @@ impl ChartEngine {
             return;
         }
         self.invalidate_profile_drawings_using_stream(stream_id);
-        self.refresh_big_trades(stream_id, true);
     }
 
     /// Tear down a complete order-flow graph and release its fixed aggregation stream.
     pub fn remove_order_flow_presentation(&mut self, presentation: OrderFlowPresentation) -> bool {
         let mut changed = presentation
-            .big_trades
-            .is_some_and(|id| self.remove_big_trades(id));
-        for series in [
-            presentation.cumulative_delta_series,
-            presentation.delta_series,
-            presentation.footprint_series,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            changed |= self.remove_series(series);
-        }
+            .footprint_series
+            .is_some_and(|series| self.remove_series(series));
         if self.remove_trade_stream(presentation.trade_stream).is_ok() {
             changed = true;
         }
@@ -3187,10 +2791,7 @@ impl ChartEngine {
                         .as_ref()
                         .is_some_and(|state| state.trade_stream_id == stream_id)
             })
-            .count()
-            + self.trade_dependents.get(&stream_id).map_or(0, Vec::len)
-            + self.big_trades_count(stream_id)
-            + self.auction_markers_count(stream_id);
+            .count();
         if dependent_count > 1 {
             return Err(FootprintError::TradeStreamInUse(stream_id));
         }
@@ -3281,7 +2882,7 @@ impl ChartEngine {
         next.set_trades(trades)?;
         self.trade_streams.insert(stream_id, next);
         self.invalidate_profile_drawings_using_stream(stream_id);
-        self.refresh_trade_dependents(stream_id)?;
+        self.refresh_trade_bar_dependents_from(stream_id, None)?;
         self.refresh_footprint_series_from_stream(stream_id, None)
     }
 
@@ -3345,20 +2946,6 @@ impl ChartEngine {
         let historical = !stream.batch_is_tip(&trades);
         let previous_bar_count = stream.bars().len();
         if historical {
-            let earliest_trade = trades
-                .iter()
-                .flat_map(|trade| {
-                    let original = trade
-                        .trade_id
-                        .and_then(|id| stream.trade_ids.get(&id))
-                        .map(|&position| stream.trades[position].event.timestamp_micros);
-                    [Some(trade.timestamp_micros), original]
-                        .into_iter()
-                        .flatten()
-                })
-                .min()
-                .unwrap();
-            let auction_from = stream.auction_repair_from(earliest_trade);
             // The batch is validated above, so the in-place merge cannot fail part-way.
             let (result, first_bar) = self
                 .trade_streams
@@ -3370,12 +2957,7 @@ impl ChartEngine {
                 return Ok(FootprintUpdateKind::Historical);
             }
             self.invalidate_profile_drawings_using_stream(stream_id);
-            self.refresh_trade_dependents_from(
-                stream_id,
-                Some(first_bar),
-                false,
-                Some(auction_from),
-            )?;
+            self.refresh_trade_bar_dependents_from(stream_id, Some(first_bar))?;
             self.refresh_footprint_series_from_stream(stream_id, Some(first_bar))?;
             return Ok(FootprintUpdateKind::Historical);
         }
@@ -3394,7 +2976,7 @@ impl ChartEngine {
         }
         self.invalidate_profile_drawings_using_stream(stream_id);
         let from = previous_bar_count.saturating_sub(1);
-        self.refresh_trade_dependents_from(stream_id, Some(from), true, Some(from))?;
+        self.refresh_trade_bar_dependents_from(stream_id, Some(from))?;
         self.refresh_footprint_series_from_stream(stream_id, Some(from))?;
         Ok(result)
     }
@@ -3502,11 +3084,6 @@ impl ChartEngine {
         if let Some(stream) = self.trade_streams.get_mut(&stream_id) {
             stream.evict_sealed_bars(evict);
         }
-        if let Some(dependents) = self.trade_dependents.get(&stream_id).cloned() {
-            for dependent in dependents {
-                self.data.trim_front(dependent.series_id, keep);
-            }
-        }
         if let Some(dependents) = self.trade_bar_dependents.get(&stream_id).cloned() {
             for dependent in dependents {
                 self.data.trim_front(dependent.series_id, keep);
@@ -3524,8 +3101,6 @@ impl ChartEngine {
             }
             self.sync_sequence_axis_times();
         }
-        self.refresh_big_trades(stream_id, true);
-        self.refresh_auction_markers(stream_id, None);
     }
 
     fn trade_stream_bars(&self, stream_id: u64) -> Result<&[FootprintBar], FootprintError> {
@@ -3557,172 +3132,10 @@ impl ChartEngine {
             || self
                 .trade_bar_dependents
                 .get(&stream_id)
-                .is_some_and(|dependents| !dependents.is_empty())
-            || self
-                .trade_dependents
-                .get(&stream_id)
-                .is_some_and(|dependents| !dependents.is_empty())
-            || self.big_trades_count(stream_id) > 0
-            || self.auction_markers_count(stream_id) > 0;
+                .is_some_and(|dependents| !dependents.is_empty());
         if !used {
             self.trade_streams.remove(&stream_id);
         }
-    }
-
-    fn register_trade_dependent(
-        &mut self,
-        stream_id: u64,
-        kind: TradeStudyKind,
-        series_id: SeriesId,
-        options: TradeStudyOptions,
-    ) {
-        let dependents = self.trade_dependents.entry(stream_id).or_default();
-        dependents.retain(|dependent| dependent.series_id != series_id);
-        dependents.push(TradeStudyDependent {
-            series_id,
-            kind,
-            options,
-            applied_revision: 0,
-            rebuilds: 0,
-            incremental_updates: 0,
-        });
-    }
-
-    /// Brings an existing tape study to `options` in place, keeping its pane and history. A CVD
-    /// switching between line and candles is redrawn as the other series kind.
-    fn set_trade_study_options(
-        &mut self,
-        stream_id: u64,
-        series: SeriesId,
-        options: TradeStudyOptions,
-    ) -> Result<(), FootprintError> {
-        let dependent = self
-            .trade_dependents
-            .get_mut(&stream_id)
-            .and_then(|dependents| {
-                dependents
-                    .iter_mut()
-                    .find(|dependent| dependent.series_id == series)
-            })
-            .ok_or(FootprintError::UnknownSeries(series))?;
-        if dependent.options == options {
-            return Ok(());
-        }
-        let kind = dependent.kind;
-        let restyled = dependent.options.style != options.style;
-        dependent.options = options;
-        if kind == TradeStudyKind::CumulativeDelta && restyled {
-            self.convert_series_kind(series, options.style.series_kind());
-        }
-        self.apply_trade_study_colors(series, options);
-        self.refresh_trade_dependents(stream_id)
-    }
-
-    /// Pins the study's explicit colors; an unset color follows the painted theme at frame time.
-    fn apply_trade_study_colors(&mut self, series: SeriesId, options: TradeStudyOptions) {
-        if let Some(entry) = self.series_entry_mut(series) {
-            entry.line_color = options.line_color.map(|color| color.to_css());
-            entry.up_color = options.up_color.map(|color| color.to_css());
-            entry.down_color = options.down_color.map(|color| color.to_css());
-        }
-        self.invalidate_frame_series(series);
-    }
-
-    fn refresh_trade_dependents(&mut self, stream_id: u64) -> Result<(), FootprintError> {
-        self.refresh_trade_dependents_from(stream_id, None, false, None)
-    }
-
-    /// Re-project every dependent from bar `incremental_from` onward (all bars when `None`).
-    /// `tip_append` is true only when the tape grew at its tip, which lets tape-replaying
-    /// dependents continue instead of replaying.
-    fn refresh_trade_dependents_from(
-        &mut self,
-        stream_id: u64,
-        incremental_from: Option<usize>,
-        tip_append: bool,
-        auction_from: Option<usize>,
-    ) -> Result<(), FootprintError> {
-        let stream = self
-            .trade_stream(stream_id)
-            .ok_or(FootprintError::UnknownTradeStream(stream_id))?;
-        // Borrowed, not copied: every dependent column is computed before any series mutation.
-        let bars = stream.bars();
-        let revision = stream.revision();
-        let sequence_axis = !matches!(stream.options().bars, FootprintBarAggregation::Time { .. });
-        let dependents = self
-            .trade_dependents
-            .get(&stream_id)
-            .cloned()
-            .unwrap_or_default();
-        let mut updates = Vec::with_capacity(dependents.len());
-        for dependent in &dependents {
-            let times = if sequence_axis {
-                (0..bars.len())
-                    .map(|index| index as i64)
-                    .collect::<Vec<_>>()
-            } else {
-                bars.iter()
-                    .map(|bar| bar.start_timestamp_micros.div_euclid(MICROS_PER_SECOND))
-                    .collect::<Vec<_>>()
-            };
-            let columns = match dependent.kind {
-                TradeStudyKind::CumulativeDelta => {
-                    let [open, high, low, close] =
-                        cumulative_delta_columns(bars, dependent.options);
-                    (times, open, high, low, close)
-                }
-                // Column colors come from each value's sign at frame time, so a theme switch
-                // retokenizes them without touching the data.
-                TradeStudyKind::DeltaHistogram => {
-                    let values = bars.iter().map(|bar| bar.delta).collect::<Vec<_>>();
-                    let open = vec![0.0; values.len()];
-                    let high = values.iter().map(|value| value.max(0.0)).collect();
-                    let low = values.iter().map(|value| value.min(0.0)).collect();
-                    (times, open, high, low, values)
-                }
-            };
-            updates.push((dependent.series_id, columns));
-        }
-        for (series_id, (times, open, high, low, close)) in updates {
-            let from = incremental_from.unwrap_or(0).min(times.len());
-            let incremental_accepted = if incremental_from.is_some() {
-                self.update_series_bars_sanitized(
-                    series_id,
-                    times[from..].to_vec(),
-                    open[from..].to_vec(),
-                    high[from..].to_vec(),
-                    low[from..].to_vec(),
-                    close[from..].to_vec(),
-                )
-            } else {
-                0
-            };
-            let installed = if incremental_accepted > 0 {
-                true
-            } else {
-                self.install_series_data(series_id, times, open, high, low, close)
-            };
-            if !installed {
-                return Err(FootprintError::UnknownSeries(series_id));
-            }
-        }
-        if let Some(dependents) = self.trade_dependents.get_mut(&stream_id) {
-            for dependent in dependents {
-                if dependent.applied_revision != revision {
-                    dependent.applied_revision = revision;
-                    if incremental_from.is_some() {
-                        dependent.incremental_updates =
-                            dependent.incremental_updates.saturating_add(1);
-                    } else {
-                        dependent.rebuilds = dependent.rebuilds.saturating_add(1);
-                    }
-                }
-            }
-        }
-        self.refresh_trade_bar_dependents_from(stream_id, incremental_from)?;
-        self.refresh_big_trades(stream_id, tip_append);
-        self.refresh_auction_markers(stream_id, auction_from);
-        Ok(())
     }
 
     fn refresh_trade_bar_dependents_from(
@@ -3958,41 +3371,6 @@ fn joined_footprint_bar(
     joined
 }
 
-/// Per-bar CVD columns `[open, high, low, close]`. Candles open at the cumulative value before
-/// the bar and reach its running intrabar delta extremes; a line repeats the close in every
-/// column, and an anchored CVD stays flat at zero before its anchor.
-fn cumulative_delta_columns(bars: &[FootprintBar], options: TradeStudyOptions) -> [Vec<f64>; 4] {
-    let mut cumulative = 0.0;
-    let mut anchor_base = None;
-    let mut columns: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(bars.len()));
-    for bar in bars {
-        cumulative += bar.delta;
-        let before_anchor = options.cumulative_delta_reset == CumulativeDeltaReset::Anchored
-            && options
-                .anchor_timestamp_micros
-                .is_some_and(|anchor| bar.end_timestamp_micros < anchor);
-        let close = match options.cumulative_delta_reset {
-            CumulativeDeltaReset::Session => bar.session_delta,
-            CumulativeDeltaReset::Continuous => cumulative,
-            CumulativeDeltaReset::Anchored if before_anchor => 0.0,
-            CumulativeDeltaReset::Anchored => {
-                let base = *anchor_base.get_or_insert(cumulative - bar.delta);
-                cumulative - base
-            }
-        };
-        let [open, high, low] = if options.style == CumulativeDeltaStyle::Line || before_anchor {
-            [close; 3]
-        } else {
-            let open = close - bar.delta;
-            [open, open + bar.max_delta, open + bar.min_delta]
-        };
-        for (column, value) in columns.iter_mut().zip([open, high, low, close]) {
-            column.push(value);
-        }
-    }
-    columns
-}
-
 fn validate_chart_projection(options: FootprintAggregationOptions) -> Result<(), FootprintError> {
     match options.bars {
         FootprintBarAggregation::Time {
@@ -4068,15 +3446,6 @@ fn validate_visual_options(options: &FootprintVisualOptions) -> Result<(), Footp
         Ok(())
     } else {
         Err(FootprintError::InvalidVisualOptions)
-    }
-}
-
-/// CVD and delta are signed traded quantities, so their scales, last values and legend read in
-/// the compact volume format instead of falling back to the chart's price format.
-fn trade_quantity_format() -> SeriesPriceFormat {
-    SeriesPriceFormat {
-        kind: PriceFormatKind::Volume,
-        ..SeriesPriceFormat::default()
     }
 }
 
@@ -4422,7 +3791,7 @@ fn mark_stacks(levels: &mut [FootprintLevel], minimum: usize, ask: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DrawingKind, DrawingPoint, PriceScaleTarget};
+    use crate::{DrawingKind, DrawingPoint};
     use aeris_charts_render::draw_list::{LineStyle, Prim, TextAlign};
 
     fn trade(
@@ -4720,130 +4089,6 @@ mod tests {
             },
             ..FootprintAggregationOptions::default()
         }
-    }
-
-    #[test]
-    fn late_prints_and_corrections_rebuild_only_from_the_nearest_checkpoint() {
-        let tape = late_test_tape(20_000);
-        let mut live = FootprintAggregator::new(late_test_options()).unwrap();
-        live.set_trades(tape.clone()).unwrap();
-        let before = live.work_stats();
-
-        // One print a bar and a half behind the tip, plus a correction of a recent print.
-        let mut late = trade(19_985_500_000, 104.0, 9.0, AggressorSide::Unknown);
-        late.sequence = Some(19_985);
-        late.trade_id = Some(1_000_000);
-        let mut correction = tape[19_990].clone();
-        correction.volume += 3.0;
-        correction.aggressor = AggressorSide::Sell;
-        let (kind, first_bar) = live
-            .apply_trades(vec![late.clone(), correction.clone()])
-            .unwrap();
-        assert_eq!(kind, FootprintUpdateKind::Historical);
-        let rebuilt = live.work_stats().rebuilt_ticks - before.rebuilt_ticks;
-        assert!(
-            rebuilt <= REPLAY_CHECKPOINT_INTERVAL + 32,
-            "a late print near the tip replays at most one checkpoint interval, not {rebuilt}"
-        );
-        // Ten prints a bar: the rebuilt suffix spans at most one checkpoint interval of bars.
-        assert!(live.bars().len() - first_bar <= REPLAY_CHECKPOINT_INTERVAL / 10 + 2);
-
-        let mut expected_tape = tape;
-        expected_tape[19_990] = correction;
-        expected_tape.push(late);
-        let mut expected = FootprintAggregator::new(late_test_options()).unwrap();
-        expected.set_trades(expected_tape).unwrap();
-        assert_eq!(live.bars(), expected.bars());
-        assert_eq!(live.bars()[..first_bar], expected.bars()[..first_bar]);
-        assert_eq!(
-            live.classified_trades()
-                .map(|(trade, side)| (trade.timestamp_micros, trade.trade_id, side))
-                .collect::<Vec<_>>(),
-            expected
-                .classified_trades()
-                .map(|(trade, side)| (trade.timestamp_micros, trade.trade_id, side))
-                .collect::<Vec<_>>()
-        );
-
-        // Corrections still resolve through the incrementally re-indexed trade ids.
-        let mut recorrected = expected.trade_at(19_995).unwrap().clone();
-        recorrected.volume = 1.0;
-        live.update_trades(vec![recorrected.clone()]).unwrap();
-        expected.update_trades(vec![recorrected]).unwrap();
-        assert_eq!(live.bars(), expected.bars());
-    }
-
-    #[test]
-    fn late_print_projects_dependents_like_a_full_reinstall() {
-        let presentation = |chart: &mut ChartEngine| {
-            chart
-                .add_order_flow_presentation(
-                    "CME:ES",
-                    0,
-                    OrderFlowPresentationOptions {
-                        aggregation: late_test_options(),
-                        visual: FootprintVisualOptions::default(),
-                        show_footprint: true,
-                        show_cumulative_delta: true,
-                        show_delta_histogram: true,
-                        cumulative_delta: TradeStudyOptions::default(),
-                        delta_histogram: TradeStudyOptions::default(),
-                        big_trades: Some(crate::BigTradesOptions::default()),
-                    },
-                )
-                .unwrap()
-        };
-        let tape = late_test_tape(5_000);
-        let mut late = trade(4_975_500_000, 101.0, 40.0, AggressorSide::Sell);
-        late.sequence = Some(4_975);
-        late.trade_id = Some(9_999_999);
-
-        let mut live = ChartEngine::new(800.0, 400.0, 1.0);
-        let live_flow = presentation(&mut live);
-        live.update_order_flow_presentation(live_flow, tape.clone(), false)
-            .unwrap();
-        let kind = live
-            .update_order_flow_presentation(live_flow, vec![late.clone()], true)
-            .unwrap();
-        assert_eq!(kind, FootprintUpdateKind::Historical);
-
-        let mut reinstalled = ChartEngine::new(800.0, 400.0, 1.0);
-        let full_flow = presentation(&mut reinstalled);
-        let mut full_tape = tape;
-        full_tape.push(late);
-        reinstalled
-            .update_order_flow_presentation(full_flow, full_tape, false)
-            .unwrap();
-
-        let series = |flow: OrderFlowPresentation| {
-            [
-                flow.footprint_series().unwrap(),
-                flow.cumulative_delta_series().unwrap(),
-                flow.delta_series().unwrap(),
-            ]
-        };
-        assert_eq!(
-            live.footprint_bars(live_flow.footprint_series().unwrap()),
-            reinstalled.footprint_bars(full_flow.footprint_series().unwrap())
-        );
-        for (live_id, full_id) in series(live_flow).into_iter().zip(series(full_flow)) {
-            let (live_times, live_values) = live.data_layer().series_data(live_id).unwrap();
-            let (full_times, full_values) = reinstalled.data_layer().series_data(full_id).unwrap();
-            assert_eq!(live_times, full_times);
-            assert_eq!(live_values, full_values);
-        }
-        let delta = live_flow.delta_series().unwrap();
-        let rows = live.data_layer().series_data(delta).unwrap().0.len();
-        for row in 0..rows {
-            assert_eq!(
-                delta_color(&live, delta, row),
-                delta_color(&reinstalled, full_flow.delta_series().unwrap(), row)
-            );
-        }
-        assert_eq!(
-            live.big_trades_snapshot(live_flow.big_trades().unwrap()),
-            reinstalled.big_trades_snapshot(full_flow.big_trades().unwrap())
-        );
     }
 
     #[test]
@@ -5464,53 +4709,6 @@ mod tests {
     }
 
     #[test]
-    fn non_time_tip_updates_reuse_sequence_rows_for_derived_studies() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let footprint = chart
-            .add_footprint_series(FootprintSeriesOptions {
-                aggregation: FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    ticks_per_row: 1,
-                    bars: FootprintBarAggregation::Trades { trades_per_bar: 2 },
-                    ..FootprintAggregationOptions::default()
-                },
-                ..FootprintSeriesOptions::default()
-            })
-            .unwrap();
-        chart
-            .set_footprint_trades(
-                footprint,
-                vec![
-                    trade(1_000_001, 100.0, 1.0, AggressorSide::Buy),
-                    trade(1_000_002, 101.0, 1.0, AggressorSide::Sell),
-                ],
-            )
-            .unwrap();
-        let stream_id = chart
-            .series_entry(footprint)
-            .unwrap()
-            .footprint
-            .as_ref()
-            .unwrap()
-            .trade_stream_id;
-        let delta = chart.add_delta_series(stream_id, 0).unwrap();
-        assert_eq!(chart.data_layer().series_data(delta).unwrap().0, &[0]);
-
-        assert_eq!(
-            chart
-                .update_footprint_trade(footprint, trade(1_000_003, 102.0, 1.0, AggressorSide::Buy))
-                .unwrap(),
-            FootprintUpdateKind::Tip
-        );
-        assert_eq!(
-            chart.data_layer().series_data(footprint).unwrap().0,
-            &[0, 1]
-        );
-        assert_eq!(chart.data_layer().series_data(delta).unwrap().0, &[0, 1]);
-        assert_eq!(chart.sequence_points().unwrap().len(), 2);
-    }
-
-    #[test]
     fn non_time_sequence_indices_remain_chart_local_after_retention_trims_absolute_bars() {
         let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
         let id = chart
@@ -5546,64 +4744,6 @@ mod tests {
         );
         assert_eq!(sequence[0].open_timestamp_micros, 2_000_001);
         assert_eq!(sequence[1].open_timestamp_micros, 3_000_001);
-    }
-
-    #[test]
-    fn non_time_big_trades_use_logical_bar_indices() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let footprint = chart
-            .add_footprint_series(FootprintSeriesOptions {
-                aggregation: FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    ticks_per_row: 1,
-                    bars: FootprintBarAggregation::Trades { trades_per_bar: 2 },
-                    ..FootprintAggregationOptions::default()
-                },
-                ..FootprintSeriesOptions::default()
-            })
-            .unwrap();
-        chart
-            .set_footprint_trades(
-                footprint,
-                vec![
-                    trade(1_000_001, 100.0, 1.0, AggressorSide::Buy),
-                    trade(1_000_002, 101.0, 1.0, AggressorSide::Sell),
-                ],
-            )
-            .unwrap();
-        let stream_id = chart
-            .series_entry(footprint)
-            .unwrap()
-            .footprint
-            .as_ref()
-            .unwrap()
-            .trade_stream_id;
-        let big_trades = chart
-            .add_big_trades(
-                stream_id,
-                footprint,
-                crate::BigTradesOptions {
-                    filter: crate::BigTradesFilter::Fixed {
-                        minimum_volume: 1.0,
-                    },
-                    ..crate::BigTradesOptions::default()
-                },
-            )
-            .unwrap();
-        let bar_times = |chart: &ChartEngine| {
-            chart
-                .big_trades_snapshot(big_trades)
-                .unwrap()
-                .bubbles
-                .iter()
-                .map(|order| order.bar_time)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(bar_times(&chart), vec![0, 0]);
-        chart
-            .update_footprint_trade(footprint, trade(1_000_003, 102.0, 1.0, AggressorSide::Buy))
-            .unwrap();
-        assert_eq!(bar_times(&chart), vec![0, 0, 1]);
     }
 
     #[test]
@@ -5793,93 +4933,6 @@ mod tests {
     }
 
     #[test]
-    fn replay_clock_masks_future_tape_from_every_trade_stream_dependent() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream(
-                "CME:ES:replay",
-                FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    ticks_per_row: 1,
-                    bars: FootprintBarAggregation::Trades { trades_per_bar: 1 },
-                    ..FootprintAggregationOptions::default()
-                },
-            )
-            .unwrap();
-        let footprint = chart.add_series(SeriesKind::Footprint);
-        chart
-            .configure_footprint_series(footprint, FootprintSeriesOptions::default())
-            .unwrap();
-        chart
-            .bind_footprint_series_to_stream(footprint, stream)
-            .unwrap();
-        let candles = chart.add_series(SeriesKind::Candlestick);
-        chart
-            .bind_trade_bar_series_to_stream(candles, stream)
-            .unwrap();
-        let delta = chart.add_delta_series(stream, 1).unwrap();
-        let big_trades = chart
-            .add_big_trades(
-                stream,
-                footprint,
-                crate::BigTradesOptions {
-                    filter: crate::BigTradesFilter::Fixed {
-                        minimum_volume: 1.0,
-                    },
-                    grouping_window_micros: 0,
-                    ..crate::BigTradesOptions::default()
-                },
-            )
-            .unwrap();
-        let bubbles =
-            |chart: &ChartEngine| chart.big_trades_snapshot(big_trades).unwrap().bubbles.len();
-        chart
-            .set_trade_stream_trades(
-                stream,
-                (1..=3)
-                    .map(|timestamp| {
-                        trade(timestamp, 99.0 + timestamp as f64, 1.0, AggressorSide::Buy)
-                    })
-                    .collect(),
-            )
-            .unwrap();
-
-        let seek = chart.set_replay_clock_micros(Some(2)).unwrap();
-        assert_eq!(seek.stream_count, 1);
-        assert_eq!(seek.visible_trades, 2);
-        assert_eq!(seek.rebuilt_trades, 2);
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 2);
-        assert_eq!(chart.data_layer().series_data(candles).unwrap().0.len(), 2);
-        assert_eq!(chart.data_layer().series_data(delta).unwrap().0.len(), 2);
-        assert_eq!(bubbles(&chart), 2);
-
-        let before_future = chart.trade_stream_stats(stream).unwrap();
-        chart
-            .update_trade_stream_trade(stream, trade(4, 103.0, 1.0, AggressorSide::Buy))
-            .unwrap();
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 2);
-        let after_future = chart.trade_stream_stats(stream).unwrap();
-        assert_eq!(
-            after_future.dependent_rebuilds,
-            before_future.dependent_rebuilds
-        );
-        assert_eq!(
-            after_future.dependent_incremental_updates,
-            before_future.dependent_incremental_updates
-        );
-        let forward = chart.set_replay_clock_micros(Some(4)).unwrap();
-        assert_eq!(forward.visible_trades, 4);
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 4);
-        assert_eq!(bubbles(&chart), 4);
-        let backward = chart.set_replay_clock_micros(Some(1)).unwrap();
-        assert_eq!(backward.visible_trades, 1);
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 1);
-        assert_eq!(bubbles(&chart), 1);
-        chart.set_replay_clock_micros(None).unwrap();
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 4);
-    }
-
-    #[test]
     fn chart_replay_clock_masks_ordinary_rows_without_discarding_future_updates() {
         let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
         chart
@@ -5931,186 +4984,6 @@ mod tests {
         assert_eq!(chart.data_layer().series_data(sma).unwrap().0, &[2, 3, 4]);
         chart.set_replay_clock_micros(None).unwrap();
         assert_eq!(chart.data_layer().merged_times(), &[1, 2, 3, 4]);
-    }
-
-    #[test]
-    fn cvd_and_delta_dependents_follow_late_corrections_and_report_the_update() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream("CME:NQ", FootprintAggregationOptions::default())
-            .unwrap();
-        let footprint = chart.add_series(SeriesKind::Footprint);
-        chart
-            .configure_footprint_series(footprint, FootprintSeriesOptions::default())
-            .unwrap();
-        chart
-            .bind_footprint_series_to_stream(footprint, stream)
-            .unwrap();
-        let cvd = chart
-            .add_cvd_series(stream, 1, TradeStudyOptions::default())
-            .unwrap();
-        let delta = chart.add_delta_series(stream, 1).unwrap();
-        let mut initial_sell = trade(2_000_000, 100.0, 3.0, AggressorSide::Sell);
-        initial_sell.trade_id = Some(2);
-        chart
-            .set_footprint_trades(
-                footprint,
-                vec![
-                    trade(1_000_000, 100.0, 4.0, AggressorSide::Buy),
-                    initial_sell,
-                ],
-            )
-            .unwrap();
-        let cvd_values = chart.data_layer().series_data(cvd).unwrap().1[3];
-        let delta_values = chart.data_layer().series_data(delta).unwrap().1[3];
-        assert_eq!(cvd_values.last().copied(), Some(1.0));
-        assert_eq!(delta_values.last().copied(), Some(1.0));
-        let layout = &chart.options.get().layout;
-        let bullish = Color::parse_css(&layout.bullish_color).unwrap();
-        let bearish = Color::parse_css(&layout.bearish_color).unwrap();
-        assert_eq!(
-            delta_color(&chart, delta, 0),
-            bullish,
-            "positive delta uses the theme's bullish token"
-        );
-        let before = chart.trade_stream_stats(stream).unwrap();
-        let mut correction = trade(2_000_000, 100.0, 8.0, AggressorSide::Sell);
-        correction.trade_id = Some(2);
-        chart.update_footprint_trade(footprint, correction).unwrap();
-        let after = chart.trade_stream_stats(stream).unwrap();
-        assert!(after.revision > before.revision);
-        // A correction re-projects dependents from its first affected bar, not from scratch.
-        assert!(after.dependent_incremental_updates > before.dependent_incremental_updates);
-        assert_eq!(after.dependent_rebuilds, before.dependent_rebuilds);
-        assert_eq!(
-            chart.data_layer().series_data(cvd).unwrap().1[3]
-                .last()
-                .copied(),
-            Some(-4.0)
-        );
-        assert_eq!(
-            chart.data_layer().series_data(delta).unwrap().1[3]
-                .last()
-                .copied(),
-            Some(-4.0)
-        );
-        assert_eq!(
-            delta_color(&chart, delta, 0),
-            bearish,
-            "corrected negative delta uses the theme's bearish token"
-        );
-    }
-
-    #[test]
-    fn cvd_and_delta_read_as_compact_trade_quantities() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream("CME:NQ", FootprintAggregationOptions::default())
-            .unwrap();
-        let cvd = chart
-            .add_cvd_series(stream, 1, TradeStudyOptions::default())
-            .unwrap();
-        let delta = chart.add_delta_series(stream, 2).unwrap();
-        for id in [cvd, delta] {
-            assert_eq!(
-                chart.series_entry(id).unwrap().price_format.kind,
-                PriceFormatKind::Volume
-            );
-        }
-        assert_eq!(
-            chart.series_format_price(cvd, -3_330.05).as_deref(),
-            Some("-3.33K")
-        );
-        assert_eq!(
-            chart.series_format_price(delta, -1_578.0).as_deref(),
-            Some("-1.58K")
-        );
-        assert_eq!(
-            chart.series_format_price(delta, 0.49).as_deref(),
-            Some("0.49")
-        );
-        chart
-            .set_trade_study_options(
-                stream,
-                cvd,
-                TradeStudyOptions {
-                    style: CumulativeDeltaStyle::Line,
-                    ..TradeStudyOptions::default()
-                },
-            )
-            .unwrap();
-        assert_eq!(chart.series_kind(cvd), Some(SeriesKind::Line));
-        assert_eq!(
-            chart.series_format_price(cvd, 12_500_000.0).as_deref(),
-            Some("12.5M"),
-            "a restyled CVD keeps its quantity format"
-        );
-    }
-
-    #[test]
-    fn cvd_session_continuous_and_anchored_resets_share_one_tape() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream(
-                "CME:ES",
-                FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    ticks_per_row: 1,
-                    bars: FootprintBarAggregation::Time {
-                        interval_micros: 1_000_000,
-                        anchor_micros: 0,
-                    },
-                    ..FootprintAggregationOptions::default()
-                },
-            )
-            .unwrap();
-        let cvd = |chart: &mut ChartEngine, reset, anchor| {
-            chart
-                .add_cvd_series(
-                    stream,
-                    1,
-                    TradeStudyOptions {
-                        cumulative_delta_reset: reset,
-                        anchor_timestamp_micros: anchor,
-                        style: CumulativeDeltaStyle::Line,
-                        ..TradeStudyOptions::default()
-                    },
-                )
-                .unwrap()
-        };
-        let session = cvd(&mut chart, CumulativeDeltaReset::Session, None);
-        let continuous = cvd(&mut chart, CumulativeDeltaReset::Continuous, None);
-        let anchored = cvd(&mut chart, CumulativeDeltaReset::Anchored, Some(3_000_000));
-        assert_eq!(
-            chart.add_cvd_series(
-                stream,
-                1,
-                TradeStudyOptions {
-                    cumulative_delta_reset: CumulativeDeltaReset::Anchored,
-                    anchor_timestamp_micros: None,
-                    style: CumulativeDeltaStyle::Line,
-                    ..TradeStudyOptions::default()
-                },
-            ),
-            Err(FootprintError::InvalidAggregation),
-            "an anchored reset needs its anchor"
-        );
-        let mut tape = vec![
-            trade(1_500_000, 100.0, 5.0, AggressorSide::Buy),
-            trade(2_500_000, 100.0, 2.0, AggressorSide::Sell),
-            trade(3_500_000, 100.0, 4.0, AggressorSide::Buy),
-            trade(4_500_000, 100.0, 1.0, AggressorSide::Sell),
-        ];
-        tape[2].session_id = Some(2);
-        tape[3].session_id = Some(2);
-        chart.set_trade_stream_trades(stream, tape).unwrap();
-        let closes =
-            |chart: &ChartEngine, id| chart.data_layer().series_data(id).unwrap().1[3].to_vec();
-        assert_eq!(closes(&chart, session), vec![5.0, 3.0, 4.0, 3.0]);
-        assert_eq!(closes(&chart, continuous), vec![5.0, 3.0, 7.0, 6.0]);
-        assert_eq!(closes(&chart, anchored), vec![0.0, 0.0, 4.0, 3.0]);
-        let stats = chart.trade_stream_stats(stream).unwrap();
-        assert_eq!(stats.dependent_count, 3);
     }
 
     #[test]
@@ -6181,43 +5054,6 @@ mod tests {
             })
             .is_err()
         );
-    }
-
-    #[test]
-    fn footprint_retention_evicts_shared_studies_with_the_same_bar_boundary() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream("CME:YM", FootprintAggregationOptions::default())
-            .unwrap();
-        let footprint = chart.add_series(SeriesKind::Footprint);
-        chart
-            .configure_footprint_series(footprint, FootprintSeriesOptions::default())
-            .unwrap();
-        chart
-            .bind_footprint_series_to_stream(footprint, stream)
-            .unwrap();
-        let cvd = chart
-            .add_cvd_series(stream, 1, TradeStudyOptions::default())
-            .unwrap();
-        let candles = chart.add_series(SeriesKind::Candlestick);
-        chart
-            .bind_trade_bar_series_to_stream(candles, stream)
-            .unwrap();
-        chart.set_series_max_points(footprint, Some(1));
-        chart
-            .set_footprint_trades(
-                footprint,
-                vec![
-                    trade(1_000_000, 100.0, 1.0, AggressorSide::Buy),
-                    trade(61_000_000, 101.0, 2.0, AggressorSide::Buy),
-                ],
-            )
-            .unwrap();
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 1);
-        assert_eq!(chart.data_layer().series_data(cvd).unwrap().0.len(), 1);
-        assert_eq!(chart.data_layer().series_data(candles).unwrap().0.len(), 1);
-        // Install, then sealing the evicted bar's trades, then evicting the sealed bar.
-        assert_eq!(chart.trade_stream_stats(stream).unwrap().revision, 4);
     }
 
     #[test]
@@ -7572,974 +6408,6 @@ mod tests {
     }
 
     #[test]
-    fn trade_studies_open_at_the_same_small_height_as_other_indicators() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let stream = chart
-            .add_trade_stream("pane-sizing", FootprintAggregationOptions::default())
-            .unwrap();
-        let cvd = chart
-            .add_cvd_series(stream, 1, TradeStudyOptions::default())
-            .unwrap();
-        let delta = chart.add_delta_series(stream, 2).unwrap();
-        assert_eq!(chart.series_entry(cvd).unwrap().pane_index, 1);
-        assert_eq!(chart.series_entry(delta).unwrap().pane_index, 2);
-        assert_eq!(
-            chart.panes[1].stretch_factor,
-            crate::SEPARATE_INDICATOR_PANE_STRETCH
-        );
-        assert_eq!(
-            chart.panes[2].stretch_factor,
-            crate::SEPARATE_INDICATOR_PANE_STRETCH
-        );
-
-        chart.layout_panes(400.0);
-        assert_eq!(chart.panes[1].height, chart.panes[2].height);
-        assert!(chart.panes[1].height < chart.panes[0].height);
-
-        let custom_pane = chart.add_pane(true).unwrap();
-        chart.panes[custom_pane].stretch_factor = 0.8;
-        chart
-            .add_cvd_series(stream, custom_pane, TradeStudyOptions::default())
-            .unwrap();
-        assert_eq!(chart.panes[custom_pane].stretch_factor, 0.8);
-    }
-
-    #[test]
-    fn order_flow_presentation_is_atomic_and_the_footprint_shows_the_primary_price_chrome() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation(
-                "BTC:provider-generation-7",
-                0,
-                OrderFlowPresentationOptions {
-                    aggregation: FootprintAggregationOptions {
-                        tick_size: 0.25,
-                        ticks_per_row: 0,
-                        ..FootprintAggregationOptions::default()
-                    },
-                    visual: FootprintVisualOptions::default(),
-                    show_footprint: true,
-                    show_cumulative_delta: true,
-                    show_delta_histogram: true,
-                    cumulative_delta: TradeStudyOptions::default(),
-                    delta_histogram: TradeStudyOptions::default(),
-                    big_trades: Some(crate::BigTradesOptions::default()),
-                },
-            )
-            .unwrap();
-        // Automatic rows keep tick truth and merge for display.
-        assert_eq!(presentation.ticks_per_row(), 1);
-        let footprint = presentation.footprint_series().unwrap();
-        assert!(
-            chart
-                .footprint_series_options(footprint)
-                .unwrap()
-                .visual
-                .adaptive_rows
-        );
-        assert!(presentation.cumulative_delta_series().is_some());
-        assert!(presentation.delta_series().is_some());
-        let big_trades = presentation.big_trades().unwrap();
-        assert_eq!(
-            chart.panes[1].stretch_factor,
-            crate::SEPARATE_INDICATOR_PANE_STRETCH
-        );
-        assert_eq!(
-            chart.panes[2].stretch_factor,
-            crate::SEPARATE_INDICATOR_PANE_STRETCH
-        );
-        let entry = chart.series_entry(footprint).unwrap();
-        assert_eq!(chart.price_chrome_source(entry).id, 0);
-        // The primary is never cut over: the host supplies it as whitespace instead.
-        assert_eq!(chart.series_entry(0).unwrap().render_before_time, None);
-
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![trade(60_000_000, 100.0, 2.0, AggressorSide::Buy)],
-                false,
-            )
-            .unwrap();
-        assert!(chart.remove_order_flow_presentation(presentation));
-        assert_eq!(chart.big_trades_options(big_trades), None);
-        assert!(chart.trade_stream(presentation.trade_stream()).is_none());
-    }
-
-    #[test]
-    fn footprints_joining_a_scale_adopt_its_selected_price_format() {
-        let quarter_tick = |show_footprint| OrderFlowPresentationOptions {
-            aggregation: FootprintAggregationOptions {
-                tick_size: 0.25,
-                ticks_per_row: 1,
-                ..FootprintAggregationOptions::default()
-            },
-            show_cumulative_delta: false,
-            ..order_flow_options(show_footprint)
-        };
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        assert!(chart.set_price_format_for_scale(0, crate::PriceScaleTarget::Right, 0, 1.0));
-        let presentation = chart
-            .add_order_flow_presentation("CME:NQ", 0, quarter_tick(true))
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        let format = &chart.series_entry(footprint).unwrap().price_format;
-        assert_eq!((format.precision, format.min_move), (0, 1.0));
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![
-                    trade(1_000_000, 31_443.75, 2.0, AggressorSide::Buy),
-                    trade(61_000_000, 31_444.25, 1.0, AggressorSide::Sell),
-                ],
-                false,
-            )
-            .unwrap();
-        chart.time_scale.set_width(600.0);
-        chart.fit_content();
-        chart.build_frame();
-        let axis = chart.build_axis_frame(
-            100.0,
-            |text, _bold| text.len() as f64 * 7.0,
-            |text, _bold| text.len() as f64 * 6.0,
-        );
-        assert!(axis.labels.iter().any(|label| label.text == "31,444"));
-        assert!(
-            axis.labels
-                .iter()
-                .filter(|label| label.background.is_some())
-                .all(|label| !label.text.contains('.'))
-        );
-
-        // Switching to the footprint later rebuilds the series on the same scale.
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        assert!(chart.set_price_format_for_scale(0, crate::PriceScaleTarget::Right, 0, 1.0));
-        let mut presentation = chart
-            .add_order_flow_presentation("CME:NQ", 0, quarter_tick(false))
-            .unwrap();
-        chart
-            .reconfigure_order_flow_presentation(&mut presentation, quarter_tick(true))
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        assert_eq!(
-            chart
-                .series_entry(footprint)
-                .unwrap()
-                .price_format
-                .precision,
-            0
-        );
-    }
-
-    #[test]
-    fn the_primary_price_axis_toggles_drive_its_footprint_stand_in() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        if let Some(primary) = chart.series_entry_mut(0) {
-            primary.title = "NQ".to_string();
-            primary.title_visible = true;
-            primary.last_value_visible = true;
-        }
-        let presentation = chart
-            .add_order_flow_presentation(
-                "CME:NQ",
-                0,
-                OrderFlowPresentationOptions {
-                    show_cumulative_delta: false,
-                    ..order_flow_options(true)
-                },
-            )
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        // The footprint's own chrome is not what the price axis shows.
-        if let Some(entry) = chart.series_entry_mut(footprint) {
-            entry.title_visible = false;
-            entry.last_value_visible = false;
-        }
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![
-                    trade(1_000_000, 100.0, 2.0, AggressorSide::Buy),
-                    trade(61_000_000, 101.0, 1.0, AggressorSide::Sell),
-                ],
-                false,
-            )
-            .unwrap();
-        chart.time_scale.set_width(600.0);
-        chart.fit_content();
-        let axis_texts = |chart: &mut ChartEngine| {
-            chart.build_frame();
-            chart
-                .build_axis_frame(
-                    100.0,
-                    |text, _bold| text.len() as f64 * 7.0,
-                    |text, _bold| text.len() as f64 * 6.0,
-                )
-                .labels
-                .into_iter()
-                .filter(|label| label.background.is_some())
-                .map(|label| label.text)
-                .collect::<Vec<_>>()
-        };
-        let texts = axis_texts(&mut chart);
-        assert!(texts.iter().any(|text| text == "NQ"), "{texts:?}");
-        assert!(texts.iter().any(|text| text == "101"), "{texts:?}");
-
-        assert!(chart.toggle_series_chrome(0, crate::SeriesChromeFlag::Title));
-        let texts = axis_texts(&mut chart);
-        assert!(!texts.iter().any(|text| text == "NQ"), "{texts:?}");
-        assert!(texts.iter().any(|text| text == "101"), "{texts:?}");
-
-        assert!(chart.toggle_series_chrome(0, crate::SeriesChromeFlag::Title));
-        assert!(chart.toggle_series_chrome(0, crate::SeriesChromeFlag::LastValue));
-        let texts = axis_texts(&mut chart);
-        assert!(texts.iter().any(|text| text == "NQ"), "{texts:?}");
-        assert!(!texts.iter().any(|text| text == "101"), "{texts:?}");
-    }
-
-    fn order_flow_options(show_footprint: bool) -> OrderFlowPresentationOptions {
-        OrderFlowPresentationOptions {
-            aggregation: FootprintAggregationOptions {
-                tick_size: 1.0,
-                ticks_per_row: 1,
-                ..FootprintAggregationOptions::default()
-            },
-            visual: FootprintVisualOptions::default(),
-            show_footprint,
-            show_cumulative_delta: true,
-            show_delta_histogram: false,
-            cumulative_delta: TradeStudyOptions::default(),
-            delta_histogram: TradeStudyOptions::default(),
-            big_trades: None,
-        }
-    }
-
-    /// One-second bars: the first runs +10, -5 and ends at +1; the second ends at -4.
-    fn cvd_candle_tape() -> Vec<FootprintTrade> {
-        vec![
-            trade(1_100_000, 100.0, 10.0, AggressorSide::Buy),
-            trade(1_200_000, 100.0, 15.0, AggressorSide::Sell),
-            trade(1_300_000, 100.0, 6.0, AggressorSide::Buy),
-            trade(2_500_000, 100.0, 4.0, AggressorSide::Sell),
-        ]
-    }
-
-    /// The color the chart resolves for a delta column, as its last-value label and legend see it.
-    fn delta_color(chart: &ChartEngine, id: SeriesId, row: usize) -> Color {
-        chart.series_bar_color(chart.series_entry(id).unwrap(), row, None)
-    }
-
-    fn ohlc(chart: &ChartEngine, id: SeriesId) -> [Vec<f64>; 4] {
-        let columns = chart.data_layer().series_data(id).unwrap().1;
-        std::array::from_fn(|index| columns[index].to_vec())
-    }
-
-    #[test]
-    fn cvd_candles_span_each_bars_running_intrabar_delta() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream(
-                "CME:ES",
-                FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    ticks_per_row: 1,
-                    bars: FootprintBarAggregation::Time {
-                        interval_micros: 1_000_000,
-                        anchor_micros: 0,
-                    },
-                    ..FootprintAggregationOptions::default()
-                },
-            )
-            .unwrap();
-        let candles = |chart: &mut ChartEngine, reset, anchor| {
-            chart
-                .add_cvd_series(
-                    stream,
-                    1,
-                    TradeStudyOptions {
-                        cumulative_delta_reset: reset,
-                        anchor_timestamp_micros: anchor,
-                        style: CumulativeDeltaStyle::Candles,
-                        ..TradeStudyOptions::default()
-                    },
-                )
-                .unwrap()
-        };
-        let continuous = candles(&mut chart, CumulativeDeltaReset::Continuous, None);
-        let anchored = candles(&mut chart, CumulativeDeltaReset::Anchored, Some(2_000_000));
-        chart
-            .set_trade_stream_trades(stream, cvd_candle_tape())
-            .unwrap();
-
-        assert_eq!(
-            chart.series_entry(continuous).unwrap().kind,
-            SeriesKind::Candlestick
-        );
-        assert_eq!(
-            ohlc(&chart, continuous),
-            [
-                vec![0.0, 1.0],
-                vec![10.0, 1.0],
-                vec![-5.0, -3.0],
-                vec![1.0, -3.0]
-            ]
-        );
-        // Before its anchor an anchored CVD stays flat at zero; the anchor bar opens at zero.
-        assert_eq!(
-            ohlc(&chart, anchored),
-            [
-                vec![0.0, 0.0],
-                vec![0.0, 0.0],
-                vec![0.0, -4.0],
-                vec![0.0, -4.0]
-            ]
-        );
-    }
-
-    #[test]
-    fn cvd_draws_as_candles_by_default() {
-        assert_eq!(
-            TradeStudyOptions::default().style,
-            CumulativeDeltaStyle::Candles
-        );
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream("CME:ES", FootprintAggregationOptions::default())
-            .unwrap();
-        let cvd = chart
-            .add_cvd_series(stream, 1, TradeStudyOptions::default())
-            .unwrap();
-        assert_eq!(
-            chart.series_entry(cvd).unwrap().kind,
-            SeriesKind::Candlestick
-        );
-    }
-
-    #[test]
-    fn reconfiguring_the_cvd_style_redraws_the_same_series_in_place() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let options = |style| OrderFlowPresentationOptions {
-            aggregation: FootprintAggregationOptions {
-                tick_size: 1.0,
-                ticks_per_row: 1,
-                bars: FootprintBarAggregation::Time {
-                    interval_micros: 1_000_000,
-                    anchor_micros: 0,
-                },
-                ..FootprintAggregationOptions::default()
-            },
-            cumulative_delta: TradeStudyOptions {
-                style,
-                ..TradeStudyOptions::default()
-            },
-            ..order_flow_options(false)
-        };
-        let mut presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, options(CumulativeDeltaStyle::Line))
-            .unwrap();
-        chart
-            .update_order_flow_presentation(presentation, cvd_candle_tape(), false)
-            .unwrap();
-        let series = presentation.cumulative_delta_series().unwrap();
-        let pane = chart.series_entry(series).unwrap().pane_index;
-        let panes = chart.panes.len();
-        assert_eq!(
-            ohlc(&chart, series)[1],
-            vec![1.0, -3.0],
-            "a line repeats the close"
-        );
-
-        chart
-            .reconfigure_order_flow_presentation(
-                &mut presentation,
-                options(CumulativeDeltaStyle::Candles),
-            )
-            .unwrap();
-        assert_eq!(presentation.cumulative_delta_series(), Some(series));
-        let entry = chart.series_entry(series).unwrap();
-        assert_eq!(entry.kind, SeriesKind::Candlestick);
-        assert_eq!(entry.pane_index, pane);
-        assert_eq!(chart.panes.len(), panes);
-        assert_eq!(
-            ohlc(&chart, series),
-            [
-                vec![0.0, 1.0],
-                vec![10.0, 1.0],
-                vec![-5.0, -3.0],
-                vec![1.0, -3.0]
-            ]
-        );
-
-        chart
-            .reconfigure_order_flow_presentation(
-                &mut presentation,
-                options(CumulativeDeltaStyle::Line),
-            )
-            .unwrap();
-        assert_eq!(chart.series_entry(series).unwrap().kind, SeriesKind::Line);
-        assert_eq!(ohlc(&chart, series)[0], vec![1.0, -3.0]);
-    }
-
-    #[test]
-    fn reconfiguring_tape_study_reset_and_colors_keeps_the_same_series() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let options = |cumulative_delta, delta_histogram| OrderFlowPresentationOptions {
-            aggregation: FootprintAggregationOptions {
-                tick_size: 1.0,
-                ticks_per_row: 1,
-                bars: FootprintBarAggregation::Time {
-                    interval_micros: 1_000_000,
-                    anchor_micros: 0,
-                },
-                ..FootprintAggregationOptions::default()
-            },
-            show_delta_histogram: true,
-            cumulative_delta,
-            delta_histogram,
-            ..order_flow_options(false)
-        };
-        let mut presentation = chart
-            .add_order_flow_presentation(
-                "CME:ES",
-                0,
-                options(TradeStudyOptions::default(), TradeStudyOptions::default()),
-            )
-            .unwrap();
-        chart
-            .update_order_flow_presentation(presentation, cvd_candle_tape(), false)
-            .unwrap();
-        let cvd = presentation.cumulative_delta_series().unwrap();
-        let delta = presentation.delta_series().unwrap();
-        let session = ohlc(&chart, cvd)[3].clone();
-
-        let (line, up, down) = (
-            Color::rgb(1, 2, 3),
-            Color::rgb(10, 200, 30),
-            Color::rgb(200, 10, 30),
-        );
-        chart
-            .reconfigure_order_flow_presentation(
-                &mut presentation,
-                options(
-                    TradeStudyOptions {
-                        cumulative_delta_reset: CumulativeDeltaReset::Continuous,
-                        line_color: Some(line),
-                        up_color: Some(up),
-                        down_color: Some(down),
-                        ..TradeStudyOptions::default()
-                    },
-                    TradeStudyOptions {
-                        up_color: Some(up),
-                        down_color: Some(down),
-                        ..TradeStudyOptions::default()
-                    },
-                ),
-            )
-            .unwrap();
-        assert_eq!(presentation.cumulative_delta_series(), Some(cvd));
-        assert_eq!(presentation.delta_series(), Some(delta));
-        let entry = chart.series_entry(cvd).unwrap();
-        assert_eq!(entry.line_color.as_deref(), Some(line.to_css().as_str()));
-        assert_eq!(entry.up_color.as_deref(), Some(up.to_css().as_str()));
-        assert_eq!(entry.down_color.as_deref(), Some(down.to_css().as_str()));
-        let continuous = ohlc(&chart, cvd)[3].clone();
-        let mut running = 0.0;
-        let expected = chart
-            .trade_stream(presentation.trade_stream())
-            .unwrap()
-            .bars()
-            .iter()
-            .map(|bar| {
-                running += bar.delta;
-                running
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(continuous, expected, "continuous CVD never resets");
-        assert_eq!(session.len(), continuous.len());
-
-        let deltas = ohlc(&chart, delta)[3].clone();
-        assert!(
-            deltas.iter().any(|value| *value >= 0.0) && deltas.iter().any(|value| *value < 0.0)
-        );
-        for (index, value) in deltas.iter().enumerate() {
-            assert_eq!(
-                delta_color(&chart, delta, index),
-                if *value >= 0.0 { up } else { down }
-            );
-        }
-        chart.set_theme(crate::ChartTheme::Light);
-        for (index, value) in deltas.iter().enumerate() {
-            assert_eq!(
-                delta_color(&chart, delta, index),
-                if *value >= 0.0 { up } else { down },
-                "explicit delta colors stay pinned across a theme switch"
-            );
-        }
-
-        assert_eq!(
-            chart.reconfigure_order_flow_presentation(
-                &mut presentation,
-                options(
-                    TradeStudyOptions {
-                        cumulative_delta_reset: CumulativeDeltaReset::Anchored,
-                        ..TradeStudyOptions::default()
-                    },
-                    TradeStudyOptions::default(),
-                ),
-            ),
-            Err(FootprintError::InvalidAggregation),
-            "an anchored reset without its anchor is rejected before any change"
-        );
-        assert_eq!(
-            chart.series_entry(cvd).unwrap().up_color.as_deref(),
-            Some(up.to_css().as_str())
-        );
-    }
-
-    #[test]
-    fn delta_histogram_draws_theme_signed_thin_columns_over_a_centered_zero_line() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation(
-                "CME:ES",
-                0,
-                OrderFlowPresentationOptions {
-                    aggregation: FootprintAggregationOptions {
-                        tick_size: 1.0,
-                        ticks_per_row: 1,
-                        bars: FootprintBarAggregation::Time {
-                            interval_micros: 1_000_000,
-                            anchor_micros: 0,
-                        },
-                        ..FootprintAggregationOptions::default()
-                    },
-                    show_cumulative_delta: false,
-                    show_delta_histogram: true,
-                    ..order_flow_options(false)
-                },
-            )
-            .unwrap();
-        let tape = (0..12_i64)
-            .map(|bar| {
-                let side = if bar % 3 == 0 {
-                    AggressorSide::Sell
-                } else {
-                    AggressorSide::Buy
-                };
-                let volume = if side == AggressorSide::Sell {
-                    9.0 + bar as f64 * 3.0
-                } else {
-                    1.0 + bar as f64
-                };
-                trade((bar + 1) * 1_000_000 + 100_000, 100.0, volume, side)
-            })
-            .collect();
-        chart
-            .update_order_flow_presentation(presentation, tape, false)
-            .unwrap();
-        let delta = presentation.delta_series().unwrap();
-        let pane = chart.series_entry(delta).unwrap().pane_index;
-        let values = ohlc(&chart, delta)[3].clone();
-        assert_eq!(values.len(), 12);
-        assert!(values.iter().any(|value| *value > 0.0) && values.iter().any(|value| *value < 0.0));
-        chart.time_scale.set_width(600.0);
-        chart.fit_content();
-        chart.set_bar_spacing(11.0);
-
-        let check = |chart: &mut ChartEngine, up: Color, down: Color| {
-            let frame = chart.build_frame();
-            let prims = &frame.panes[pane].main;
-            let zero = chart.delta_zero_line_color();
-            let zero_line = prims
-                .iter()
-                .position(|prim| matches!(prim, Prim::Rect { rect, color } if *color == zero && rect.w >= 500))
-                .expect("a full-width zero line");
-            let Prim::Rect { rect: line, .. } = prims[zero_line] else {
-                unreachable!()
-            };
-            let columns = prims
-                .iter()
-                .enumerate()
-                .filter_map(|(index, prim)| match prim {
-                    Prim::Rect { rect, color } if *color == up || *color == down => {
-                        Some((index, *rect, *color))
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(columns.len(), values.len(), "{prims:?}");
-            assert!(
-                columns.iter().all(|(index, ..)| *index > zero_line),
-                "the zero line paints beneath the columns"
-            );
-            let spacing = chart.time_scale.bar_spacing();
-            for ((_, rect, color), value) in columns.iter().zip(&values) {
-                assert_eq!(*color, if *value >= 0.0 { up } else { down });
-                assert_eq!(rect.w % 2, 1, "odd widths center on the bar pixel");
-                assert!(
-                    f64::from(rect.w) <= spacing * 0.5 + 1.0,
-                    "{rect:?} at {spacing}"
-                );
-            }
-            for pair in columns.windows(2) {
-                assert!(pair[1].1.x - (pair[0].1.x + pair[0].1.w) >= 2, "{pair:?}");
-            }
-            let scale = chart.panes[pane].scale(PriceScaleTarget::Right).unwrap();
-            let range = scale.price_range().copied().unwrap();
-            assert!(
-                (range.min_value() + range.max_value()).abs() < 1e-9 * range.max_value().abs(),
-                "the delta scale is symmetric around zero: {range:?}"
-            );
-            let (top, height) = aeris_charts_render::histogram::histogram_base_band(
-                scale.price_to_coordinate(0.0, 0.0),
-                1.0,
-            );
-            assert_eq!((line.y, line.h), (top, height), "the line sits at value 0");
-        };
-
-        chart.set_theme(crate::ChartTheme::Dark);
-        let dark = |css| Color::parse_css(css).unwrap();
-        check(
-            &mut chart,
-            dark(aeris_charts_core::style::DARK_POSITIVE_CSS),
-            dark(aeris_charts_core::style::DARK_NEGATIVE_CSS),
-        );
-        chart.set_theme(crate::ChartTheme::Light);
-        check(
-            &mut chart,
-            dark(aeris_charts_core::style::LIGHT_POSITIVE_CSS),
-            dark(aeris_charts_core::style::LIGHT_NEGATIVE_CSS),
-        );
-        chart
-            .apply_options(r##"{"layout":{"bullishColor":"#123456","bearishColor":"#654321"}}"##)
-            .unwrap();
-        check(
-            &mut chart,
-            Color::rgb(0x12, 0x34, 0x56),
-            Color::rgb(0x65, 0x43, 0x21),
-        );
-        assert_eq!(delta_color(&chart, delta, 0), Color::rgb(0x65, 0x43, 0x21));
-    }
-
-    #[test]
-    fn order_flow_studies_without_a_footprint_keep_the_primary_candles() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, order_flow_options(false))
-            .unwrap();
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![trade(60_000_000, 100.0, 2.0, AggressorSide::Buy)],
-                false,
-            )
-            .unwrap();
-        assert_eq!(chart.series_entry(0).unwrap().render_before_time, None);
-    }
-
-    #[test]
-    fn appended_suffixes_keep_bars_whose_trades_the_host_evicted() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, order_flow_options(true))
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![
-                    trade(1_000_000, 100.0, 3.0, AggressorSide::Buy),
-                    trade(61_000_000, 101.0, 1.0, AggressorSide::Sell),
-                ],
-                false,
-            )
-            .unwrap();
-        // The host's sliding window has since dropped both trades and sends only its new suffix.
-        let update = chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![trade(121_000_000, 102.0, 2.0, AggressorSide::Buy)],
-                true,
-            )
-            .unwrap();
-        assert_eq!(update, FootprintUpdateKind::Tip);
-        let bars = chart.footprint_bars(footprint).unwrap();
-        assert_eq!(bars.len(), 3);
-        assert_eq!(bars[0].start_timestamp_micros, 0);
-        assert_eq!(
-            (bars[0].delta, bars[1].delta, bars[2].session_delta),
-            (3.0, -1.0, 4.0)
-        );
-        assert_eq!(
-            chart.data_layer().series_data(footprint).unwrap().0.len(),
-            3
-        );
-    }
-
-    #[test]
-    fn a_rewritten_window_replaces_only_the_span_it_covers() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, order_flow_options(true))
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        let cvd = presentation.cumulative_delta_series().unwrap();
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                vec![
-                    trade(1_000_000, 100.0, 3.0, AggressorSide::Buy),
-                    trade(61_000_000, 101.0, 1.0, AggressorSide::Sell),
-                    trade(121_000_000, 102.0, 2.0, AggressorSide::Buy),
-                    trade(125_000_000, 102.0, 4.0, AggressorSide::Buy),
-                ],
-                false,
-            )
-            .unwrap();
-        // The host's window no longer holds the first two bars' trades. It corrected the print
-        // at 121 s, cancelled the one at 125 s and gained a new bar.
-        chart
-            .replace_order_flow_window(
-                presentation,
-                vec![
-                    trade(121_000_000, 102.0, 5.0, AggressorSide::Sell),
-                    trade(181_000_000, 103.0, 2.0, AggressorSide::Buy),
-                ],
-            )
-            .unwrap();
-        let bars = chart.footprint_bars(footprint).unwrap();
-        let deltas = bars.iter().map(|bar| bar.delta).collect::<Vec<_>>();
-        assert_eq!(deltas, [3.0, -1.0, -5.0, 2.0]);
-        assert_eq!(bars[3].session_delta, -1.0);
-        assert_eq!(
-            chart.data_layer().series_data(footprint).unwrap().0.len(),
-            4
-        );
-        assert_eq!(
-            chart.data_layer().series_data(cvd).unwrap().1[3]
-                .last()
-                .copied(),
-            Some(-1.0)
-        );
-
-        // A restarted window that removes the newest bars shrinks every dependent with them.
-        chart
-            .replace_order_flow_window(
-                presentation,
-                vec![trade(61_000_000, 101.0, 2.0, AggressorSide::Buy)],
-            )
-            .unwrap();
-        let bars = chart.footprint_bars(footprint).unwrap();
-        let deltas = bars.iter().map(|bar| bar.delta).collect::<Vec<_>>();
-        assert_eq!(deltas, [3.0, 2.0]);
-        assert_eq!(
-            chart.data_layer().series_data(footprint).unwrap().0.len(),
-            2
-        );
-        assert_eq!(chart.data_layer().series_data(cvd).unwrap().0.len(), 2);
-
-        // An empty window covers no span, so it keeps every bar.
-        chart
-            .replace_order_flow_window(presentation, Vec::new())
-            .unwrap();
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 2);
-    }
-
-    #[test]
-    fn order_flow_raw_tape_is_bounded_by_sealing_whole_oldest_bars() {
-        const TRADES_PER_BAR: usize = 16_384;
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, order_flow_options(true))
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        let cvd = presentation.cumulative_delta_series().unwrap();
-        // Every bar is one rapid buy sweep, so each retained bar holds exactly one big order.
-        let big_trades = chart
-            .add_big_trades(
-                presentation.trade_stream(),
-                0,
-                crate::BigTradesOptions {
-                    filter: crate::BigTradesFilter::Fixed {
-                        minimum_volume: 1.0,
-                    },
-                    ..crate::BigTradesOptions::default()
-                },
-            )
-            .unwrap();
-        let bar_trades = |bar: usize| {
-            (0..TRADES_PER_BAR).map(move |index| {
-                trade(
-                    (bar as i64) * 60_000_000 + index as i64,
-                    100.0,
-                    1.0,
-                    AggressorSide::Buy,
-                )
-            })
-        };
-        let full_bars = ORDER_FLOW_MAX_RETAINED_TRADES / TRADES_PER_BAR;
-        chart
-            .update_order_flow_presentation(
-                presentation,
-                (0..full_bars).flat_map(bar_trades).collect(),
-                false,
-            )
-            .unwrap();
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), full_bars);
-
-        chart
-            .update_order_flow_presentation(presentation, bar_trades(full_bars).collect(), true)
-            .unwrap();
-        let stream = chart.trade_stream(presentation.trade_stream()).unwrap();
-        let budget = ORDER_FLOW_MAX_RETAINED_TRADES
-            - ORDER_FLOW_MAX_RETAINED_TRADES / crate::CAP_TRIM_MARGIN_DIVISOR;
-        assert!(stream.trades().len() <= budget);
-        let bars = chart.footprint_bars(footprint).unwrap();
-        assert_eq!(bars.len(), full_bars + 1, "sealed bars stay as history");
-        let sealed = stream.sealed_bar_count();
-        assert!(sealed > 0);
-        assert_eq!(
-            (bars.len() - sealed) * TRADES_PER_BAR,
-            stream.trades().len()
-        );
-        assert_eq!(bars[0].start_timestamp_micros, 0);
-        assert_eq!(
-            bars.last().unwrap().start_timestamp_micros,
-            full_bars as i64 * 60_000_000
-        );
-        assert_eq!(
-            chart.data_layer().series_data(footprint).unwrap().0.len(),
-            bars.len()
-        );
-        assert_eq!(
-            chart.data_layer().series_data(cvd).unwrap().0.len(),
-            bars.len()
-        );
-        assert_eq!(
-            bars.last().unwrap().session_delta,
-            ((full_bars + 1) * TRADES_PER_BAR) as f64
-        );
-        let bubbles = chart.big_trades_snapshot(big_trades).unwrap().bubbles;
-        assert_eq!(bubbles.len(), bars.len(), "sealed bars keep their orders");
-        assert_eq!(bubbles[0].bar_time, 0);
-        assert_eq!(bubbles[0].volume, TRADES_PER_BAR as f64);
-
-        // A late print inside the raw tape replays from the sealed state, keeping sealed orders.
-        let late = trade(
-            full_bars as i64 * 60_000_000 - 1_000_000,
-            100.0,
-            1.0,
-            AggressorSide::Sell,
-        );
-        assert_eq!(
-            chart
-                .update_order_flow_presentation(presentation, vec![late], true)
-                .unwrap(),
-            FootprintUpdateKind::Historical
-        );
-        let bubbles = chart.big_trades_snapshot(big_trades).unwrap().bubbles;
-        assert_eq!(
-            bubbles.len(),
-            bars.len() + 1,
-            "the late sell is one more order"
-        );
-        assert_eq!(bubbles[0].bar_time, 0);
-
-        // A print older than the raw tape would rewrite final history and is skipped.
-        let skipped = trade(30_000_000, 100.0, 1.0, AggressorSide::Sell);
-        chart
-            .update_order_flow_presentation(presentation, vec![skipped], true)
-            .unwrap();
-        let stream = chart.trade_stream(presentation.trade_stream()).unwrap();
-        assert_eq!(stream.work_stats().skipped_sealed_trades, 1);
-        assert_eq!(chart.footprint_bars(footprint).unwrap()[0], bars[0]);
-    }
-
-    /// Consecutive one-minute bars; session `i` spans `sessions[i].0` minutes of
-    /// `sessions[i].1` trades each.
-    fn session_tape(sessions: &[(usize, usize)]) -> Vec<FootprintTrade> {
-        let mut minute = 0_i64;
-        let mut tape = Vec::new();
-        for (session, &(minutes, minute_trades)) in sessions.iter().enumerate() {
-            for _ in 0..minutes {
-                for index in 0..minute_trades {
-                    let mut print = trade(
-                        minute * 60_000_000 + index as i64,
-                        100.0 + (index % 4) as f64,
-                        1.0,
-                        if index % 2 == 0 {
-                            AggressorSide::Buy
-                        } else {
-                            AggressorSide::Sell
-                        },
-                    );
-                    print.session_id = Some(session as u64);
-                    tape.push(print);
-                }
-                minute += 1;
-            }
-        }
-        tape
-    }
-
-    #[test]
-    fn sealed_history_keeps_at_most_the_session_budget() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, order_flow_options(true))
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        let cvd = presentation.cumulative_delta_series().unwrap();
-        // Six small sessions, then a seventh large enough to push them all out of the raw tape.
-        let large = ORDER_FLOW_MAX_RETAINED_TRADES / 50_000 + 1;
-        let mut sessions = vec![(1, 10); 6];
-        sessions.push((large, 50_000));
-        let tape = session_tape(&sessions);
-        chart
-            .update_order_flow_presentation(presentation, tape, false)
-            .unwrap();
-        // Seven bars were sealed: the six small sessions and the large session's first minute.
-        // The two oldest sessions then exceed the session budget.
-        let stream = chart.trade_stream(presentation.trade_stream()).unwrap();
-        assert_eq!(stream.sealed_bar_count(), 5);
-        let bars = chart.footprint_bars(footprint).unwrap();
-        let sessions = bars
-            .iter()
-            .map(|bar| bar.session_id)
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(sessions.len(), ORDER_FLOW_MAX_RETAINED_SESSIONS);
-        assert_eq!(
-            bars[0].session_id,
-            Some(2),
-            "the two oldest sessions were evicted"
-        );
-        assert_eq!(bars.len(), 4 + large);
-        assert_eq!(bars[0].logical_index, 0);
-        assert_eq!(
-            chart.data_layer().series_data(footprint).unwrap().0.len(),
-            bars.len()
-        );
-        assert_eq!(
-            chart.data_layer().series_data(cvd).unwrap().0.len(),
-            bars.len()
-        );
-        // Evicted history cannot be extended further back.
-        let stats = chart
-            .prepend_order_flow_history(
-                presentation,
-                vec![trade(0, 100.0, 1.0, AggressorSide::Buy)],
-            )
-            .unwrap();
-        assert_eq!(
-            stats,
-            HistoryPrefixStats {
-                accepted_trades: 0,
-                skipped_trades: 1,
-                history_full: true,
-            }
-        );
-    }
-
-    #[test]
     fn sealed_history_stays_within_the_memory_budget() {
         let mut aggregator = FootprintAggregator::new(late_test_options()).unwrap();
         aggregator.set_trades(late_test_tape(20_000)).unwrap();
@@ -8591,147 +6459,6 @@ mod tests {
     }
 
     #[test]
-    fn prepended_history_matches_one_aggregation_of_the_whole_tape() {
-        let tape = classified_tape(4_000);
-        let mut whole = FootprintAggregator::new(late_test_options()).unwrap();
-        whole.set_trades(tape.clone()).unwrap();
-
-        // Into the raw tape: rebuilt exactly.
-        let mut raw = FootprintAggregator::new(late_test_options()).unwrap();
-        raw.set_trades(tape[1_500..].to_vec()).unwrap();
-        let (stats, page) = raw.prepend_history(tape.clone()).unwrap();
-        assert!(page.is_none());
-        assert_eq!(
-            stats,
-            HistoryPrefixStats {
-                accepted_trades: 1_500,
-                skipped_trades: 2_500,
-                history_full: false,
-            }
-        );
-        assert_eq!(raw.bars(), whole.bars());
-
-        // Into sealed history, across a time bar the page shares with the old front.
-        let mut sealed = FootprintAggregator::new(late_test_options()).unwrap();
-        sealed.set_trades(tape[1_505..].to_vec()).unwrap();
-        sealed.seal_bars(100);
-        let (stats, page) = sealed.prepend_history(tape[..1_505].to_vec()).unwrap();
-        assert_eq!(stats.accepted_trades, 1_505);
-        assert!(page.is_some());
-        assert_eq!(sealed.bars().len(), whole.bars().len());
-        for (joined, expected) in sealed.bars().iter().zip(whole.bars()) {
-            assert_eq!(joined.levels, expected.levels);
-            assert_eq!(
-                (joined.delta, joined.session_delta, joined.trade_count),
-                (expected.delta, expected.session_delta, expected.trade_count)
-            );
-            assert_eq!(
-                (joined.max_delta, joined.min_delta, joined.logical_index),
-                (
-                    expected.max_delta,
-                    expected.min_delta,
-                    expected.logical_index
-                )
-            );
-        }
-        // The raw tape keeps aggregating exactly after the joined history.
-        let next = classified_tape(4_010)[4_000..].to_vec();
-        sealed.update_trades(next.clone()).unwrap();
-        whole.update_trades(next).unwrap();
-        assert_eq!(sealed.bars().last(), whole.bars().last());
-    }
-
-    #[test]
-    fn prepended_pages_add_their_big_orders_in_front_of_sealed_history() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let mut options = order_flow_options(true);
-        options.big_trades = Some(crate::BigTradesOptions {
-            filter: crate::BigTradesFilter::Fixed {
-                minimum_volume: 40.0,
-            },
-            ..crate::BigTradesOptions::default()
-        });
-        let presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, options)
-            .unwrap();
-        let big_trades = presentation.big_trades().unwrap();
-        let block = |minute: i64| trade(minute * 60_000_000, 100.0, 50.0, AggressorSide::Buy);
-        chart
-            .update_order_flow_presentation(presentation, vec![block(10), block(11)], false)
-            .unwrap();
-        let stream_id = presentation.trade_stream();
-        chart.seal_trade_stream_bars(stream_id, 1);
-        assert_eq!(chart.trade_stream(stream_id).unwrap().sealed_bar_count(), 1);
-        let stats = chart
-            .prepend_order_flow_history(presentation, vec![block(2), block(5)])
-            .unwrap();
-        assert_eq!(stats.accepted_trades, 2);
-        let footprint = presentation.footprint_series().unwrap();
-        let bars = chart.footprint_bars(footprint).unwrap();
-        assert_eq!(bars.len(), 4);
-        assert_eq!(bars[0].start_timestamp_micros, 120_000_000);
-        let times = chart
-            .big_trades_snapshot(big_trades)
-            .unwrap()
-            .bubbles
-            .iter()
-            .map(|order| order.bar_time)
-            .collect::<Vec<_>>();
-        assert_eq!(times, vec![120, 300, 600, 660]);
-    }
-
-    #[test]
-    fn evicting_sequence_bars_renumbers_their_big_orders() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let stream = chart
-            .add_trade_stream(
-                "CME:ES",
-                FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    bars: FootprintBarAggregation::Trades { trades_per_bar: 1 },
-                    ..FootprintAggregationOptions::default()
-                },
-            )
-            .unwrap();
-        let id = chart
-            .add_big_trades(
-                stream,
-                0,
-                crate::BigTradesOptions {
-                    filter: crate::BigTradesFilter::Fixed {
-                        minimum_volume: 1.0,
-                    },
-                    ..crate::BigTradesOptions::default()
-                },
-            )
-            .unwrap();
-        chart
-            .set_trade_stream_trades(
-                stream,
-                (0..5)
-                    .map(|second| trade(second * 1_000_000, 100.0, 1.0, AggressorSide::Buy))
-                    .collect(),
-            )
-            .unwrap();
-        let positions = |chart: &ChartEngine| {
-            chart
-                .big_trades_snapshot(id)
-                .unwrap()
-                .bubbles
-                .iter()
-                .map(|order| (order.bar_time, order.start_timestamp_micros))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(positions(&chart)[0], (0, 0));
-        chart.trim_trade_stream_front(stream, 3);
-        assert_eq!(
-            positions(&chart),
-            vec![(0, 2_000_000), (1, 3_000_000), (2, 4_000_000)]
-        );
-        assert_eq!(chart.trade_stream(stream).unwrap().bars().len(), 3);
-    }
-
-    #[test]
     fn row_and_imbalance_changes_regroup_sealed_history_in_place() {
         let tape = classified_tape(3_000);
         let mut live = FootprintAggregator::new(late_test_options()).unwrap();
@@ -8763,185 +6490,6 @@ mod tests {
         assert_eq!(
             merged_poc_price(&live.bars()[7], 2, 2.0),
             live.presented_bar(&live.bars()[7]).poc_price
-        );
-    }
-
-    #[test]
-    fn reconfiguring_a_presentation_keeps_its_stream_history_and_orders() {
-        let mut chart = ChartEngine::new(600.0, 400.0, 1.0);
-        let mut options = order_flow_options(false);
-        options.show_cumulative_delta = false;
-        let mut presentation = chart
-            .add_order_flow_presentation("CME:ES", 0, options.clone())
-            .unwrap();
-        let stream_id = presentation.trade_stream();
-        let block = |minute: i64| trade(minute * 60_000_000, 100.0, 50.0, AggressorSide::Buy);
-        chart
-            .update_order_flow_presentation(presentation, vec![block(1), block(2)], false)
-            .unwrap();
-        let revision = chart.trade_stream(stream_id).unwrap().revision();
-
-        let mut next = options.clone();
-        next.show_footprint = true;
-        next.show_cumulative_delta = true;
-        next.show_delta_histogram = true;
-        next.aggregation.ticks_per_row = 4;
-        next.big_trades = Some(crate::BigTradesOptions {
-            filter: crate::BigTradesFilter::Fixed {
-                minimum_volume: 40.0,
-            },
-            ..crate::BigTradesOptions::default()
-        });
-        chart
-            .reconfigure_order_flow_presentation(&mut presentation, next.clone())
-            .unwrap();
-        assert_eq!(presentation.trade_stream(), stream_id);
-        assert_eq!(presentation.ticks_per_row(), 4);
-        let footprint = presentation.footprint_series().unwrap();
-        assert_eq!(chart.footprint_bars(footprint).unwrap().len(), 2);
-        let cvd = presentation.cumulative_delta_series().unwrap();
-        assert_eq!(chart.data_layer().series_data(cvd).unwrap().0.len(), 2);
-        assert!(presentation.delta_series().is_some());
-        let big_trades = presentation.big_trades().unwrap();
-        assert_eq!(
-            chart.big_trades_snapshot(big_trades).unwrap().bubbles.len(),
-            2
-        );
-        assert_eq!(
-            chart.trade_stream(stream_id).unwrap().revision(),
-            revision + 1,
-            "only the row change touched the stream"
-        );
-
-        // Hiding the footprint moves its orders to the price series instead of dropping them.
-        let mut hidden = next.clone();
-        hidden.show_footprint = false;
-        hidden.show_delta_histogram = false;
-        chart
-            .reconfigure_order_flow_presentation(&mut presentation, hidden)
-            .unwrap();
-        assert_eq!(presentation.footprint_series(), None);
-        assert_eq!(presentation.delta_series(), None);
-        assert_eq!(presentation.big_trades(), Some(big_trades));
-        assert_eq!(
-            chart.big_trades_snapshot(big_trades).unwrap().bubbles.len(),
-            2
-        );
-        assert!(
-            !chart
-                .series_entry(footprint)
-                .is_some_and(|entry| !entry.removed)
-        );
-
-        let mut regridded = next;
-        regridded.aggregation.tick_size = 0.5;
-        assert_eq!(
-            chart.reconfigure_order_flow_presentation(&mut presentation, regridded),
-            Err(FootprintError::InvalidAggregation)
-        );
-        assert!(chart.remove_order_flow_presentation(presentation));
-        assert!(chart.trade_stream(stream_id).is_none());
-    }
-
-    #[test]
-    fn whitespace_primary_draws_only_tape_covered_footprints_at_a_legible_zoom() {
-        let mut chart = ChartEngine::new(1200.0, 600.0, 1.0);
-        // Ten one-minute slots; the tape only covers the last two.
-        let times = (0..10)
-            .map(|index| f64::from(index) * 60.0)
-            .collect::<Vec<_>>();
-        let nan = vec![f64::NAN; times.len()];
-        chart
-            .set_series_data(0, &times, &nan, &nan, &nan, &nan)
-            .unwrap();
-        let presentation = chart
-            .add_order_flow_presentation(
-                "BTC",
-                0,
-                OrderFlowPresentationOptions {
-                    aggregation: FootprintAggregationOptions {
-                        tick_size: 1.0,
-                        ticks_per_row: 0,
-                        ..FootprintAggregationOptions::default()
-                    },
-                    visual: FootprintVisualOptions::default(),
-                    show_footprint: true,
-                    show_cumulative_delta: false,
-                    show_delta_histogram: false,
-                    cumulative_delta: TradeStudyOptions::default(),
-                    delta_histogram: TradeStudyOptions::default(),
-                    big_trades: None,
-                },
-            )
-            .unwrap();
-        let footprint = presentation.footprint_series().unwrap();
-        let tape = (0..200)
-            .map(|index| {
-                let minute = 8 + index / 100;
-                let side = if index % 3 == 0 {
-                    AggressorSide::Sell
-                } else {
-                    AggressorSide::Buy
-                };
-                trade(
-                    i64::from(minute) * 60_000_000 + i64::from(index),
-                    100.0 + f64::from(index % 40),
-                    1.0,
-                    side,
-                )
-            })
-            .collect();
-        chart
-            .update_order_flow_presentation(presentation, tape, false)
-            .unwrap();
-        // A user who scaled the price axis by hand gets the clusters back in view.
-        chart.set_price_scale_auto_scale_for(0, PriceScaleTarget::Right, false);
-        chart.fit_footprint_viewport();
-        assert_eq!(chart.time_scale.bar_spacing(), FOOTPRINT_BAR_SPACING);
-        assert_eq!(
-            chart.price_scale_auto_scale_for(0, PriceScaleTarget::Right),
-            Some(true)
-        );
-
-        let frame = chart.build_frame();
-        let primary = chart
-            .frame_series_segments(0)
-            .iter()
-            .filter(|segment| segment.series_id == Some(0))
-            .map(|segment| segment.end - segment.start)
-            .sum::<usize>();
-        assert_eq!(primary, 0, "a whitespace primary draws no candles");
-        let segment = chart
-            .frame_series_segments(0)
-            .iter()
-            .find(|segment| segment.series_id == Some(footprint))
-            .unwrap();
-        let prims = &frame.panes[0].main[segment.start..segment.end];
-        // One POC outline per drawn cluster.
-        let row_heights = prims
-            .iter()
-            .filter_map(|primitive| match primitive {
-                Prim::RoundRect { h, .. } => Some(*h),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            row_heights.len(),
-            2,
-            "only the two tape-covered bars draw clusters"
-        );
-        let font = FootprintVisualOptions::default().font_size;
-        for height in row_heights {
-            assert!(
-                f64::from(height) + 1.0 >= font + crate::frame::DETAIL_ROW_PADDING,
-                "adaptive rows stay legible, got {height}px"
-            );
-        }
-        assert!(
-            prims
-                .iter()
-                .any(|primitive| matches!(primitive, Prim::Text { weight: 500, .. })),
-            "merged rows print their numbers"
         );
     }
 

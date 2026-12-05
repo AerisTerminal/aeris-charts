@@ -1,73 +1,13 @@
 # インジケーターのタイトル。ホストが独自のタイトルを設定しない限り、チャートの言語で生成されます。
 # 略語のタイトルはどの言語でも略語のままにできます。
-swing_points = スイング高値・安値 {left} {right}
-session_levels = セッション高値・安値
-previous_day_levels = 前日高値・安値
-previous_week_levels = 前週高値・安値
-previous_month_levels = 前月高値・安値
-opening_range = オープニングレンジ {seconds}秒
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = ストキャスティクス RSI {rsi_period} {stochastic_period}
-donchian = ドンチャン・チャネル {period}
-pivot_points_standard = ピボットポイント（スタンダード）
-pivot_points_fibonacci = ピボットポイント（フィボナッチ）
-pivot_points_camarilla = ピボットポイント（カマリラ）
-pivot_points_woodie = ピボットポイント（ウッディ）
-pivot_points_demark = ピボットポイント（デマーク）
-keltner = ケルトナー・チャネル {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = パラボリック SAR
-supertrend = スーパートレンド {period} {multiplier}
-ichimoku = 一目均衡表
-bollinger = ボリンジャーバンド {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = ストキャスティクス {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = 相対出来高 {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = 出来高
-vwap_bands = VWAP バンド
 
 # 個々の出力系列のタイトル。
 # `{average}` は SMA または EMA の略語です。
 volume_average = 出来高 {average} {period}
 
 # 凡例とホスト設定に表示する出力ラベル。
-output_swing_high = スイング高値
-output_swing_low = スイング安値
-output_high = 高値
-output_low = 安値
-output_close = 終値
-output_mid = 中央値
-output_upper = 上限
-output_basis = 中心線
-output_lower = 下限
-output_pivot = ピボット
-output_conversion = 転換線
-output_base = 基準線
-output_leading_a = 先行スパン A
-output_leading_b = 先行スパン B
-output_lagging = 遅行スパン
-output_signal = シグナル
-output_histogram = ヒストグラム
 output_volume = 出来高
-output_std_upper = 標準偏差 上限
-output_std_lower = 標準偏差 下限
-output_percent_upper = % 上限
-output_percent_lower = % 下限
-output_stoch_rsi = ストキャスティクス RSI
-output_supertrend = スーパートレンド
-output_relative_volume = 相対出来高
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = スクイーズモメンタム {bb_period} {kc_period}
-output_momentum = モメンタム
-output_squeeze = スクイーズ

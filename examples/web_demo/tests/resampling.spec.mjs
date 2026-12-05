@@ -18,7 +18,7 @@ test("host UTC boundaries drive an overlay and its higher-timeframe study", asyn
       ],
     };
     chart.configure_resampled_series(source, overlay, options, volume_source, volume_target);
-    const rsi = chart.add_rsi(overlay, 2);
+    const rsi = chart.add_sma(overlay, 2);
     source.set_data([0, 60, 120, 180, 240, 300, 360, 420]
       .map((offset, index) => ({
         time: base + offset,

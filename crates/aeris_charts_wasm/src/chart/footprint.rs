@@ -2,9 +2,9 @@
 
 use super::*;
 use aeris_charts_engine::{
-    AggressorSide, ChartError, CumulativeDeltaReset, CumulativeDeltaStyle, ErrorCode,
-    FootprintBarAggregation, FootprintCellMode, FootprintSeriesOptions, FootprintTrade,
-    FootprintUpdateKind, ReplayPhase, ReplayStep, TimeAndSalesOptions, TradeStudyOptions,
+    AggressorSide, ChartError, ErrorCode, FootprintBarAggregation, FootprintCellMode,
+    FootprintSeriesOptions, FootprintTrade, FootprintUpdateKind, ReplayPhase, ReplayStep,
+    TimeAndSalesOptions,
 };
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -635,52 +635,6 @@ impl ChartInner {
         self.engine
             .bind_trade_bar_series_to_stream(id, stream_id as u64)
             .is_ok()
-    }
-
-    pub(super) fn add_cvd_series(
-        &mut self,
-        stream_id: u32,
-        pane_index: usize,
-        reset: u8,
-        anchor: f64,
-        style: u8,
-    ) -> u32 {
-        let reset = match reset {
-            0 => CumulativeDeltaReset::Session,
-            1 => CumulativeDeltaReset::Continuous,
-            2 => CumulativeDeltaReset::Anchored,
-            _ => return u32::MAX,
-        };
-        let style = match style {
-            0 => CumulativeDeltaStyle::Line,
-            1 => CumulativeDeltaStyle::Candles,
-            _ => return u32::MAX,
-        };
-        let anchor_timestamp_micros = if anchor.is_nan() {
-            None
-        } else if anchor.is_finite() && anchor.abs() <= MAX_SAFE_INTEGER && anchor.fract() == 0.0 {
-            Some(anchor as i64)
-        } else {
-            return u32::MAX;
-        };
-        self.engine
-            .add_cvd_series(
-                stream_id as u64,
-                pane_index,
-                TradeStudyOptions {
-                    cumulative_delta_reset: reset,
-                    anchor_timestamp_micros,
-                    style,
-                    ..TradeStudyOptions::default()
-                },
-            )
-            .unwrap_or(u32::MAX)
-    }
-
-    pub(super) fn add_delta_series(&mut self, stream_id: u32, pane_index: usize) -> u32 {
-        self.engine
-            .add_delta_series(stream_id as u64, pane_index)
-            .unwrap_or(u32::MAX)
     }
 
     pub(super) fn add_footprint_series(&mut self, adopt_primary: bool, options_json: &str) -> u32 {

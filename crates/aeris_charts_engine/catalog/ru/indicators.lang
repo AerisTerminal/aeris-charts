@@ -1,74 +1,14 @@
 # Indicator titles, generated in the chart language unless the host sets its own title.
 # Acronym titles may keep the acronym in every language.
-swing_points = Свинг-точки {left} {right}
-session_levels = Уровни сессии
-previous_day_levels = Уровни предыдущего дня
-previous_week_levels = Уровни предыдущей недели
-previous_month_levels = Уровни предыдущего месяца
-opening_range = Диапазон открытия {seconds}с
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = Стохастик RSI {rsi_period} {stochastic_period}
-donchian = Канал Дончиана {period}
-pivot_points_standard = Точки пивот: стандартные
-pivot_points_fibonacci = Точки пивот: Фибоначчи
-pivot_points_camarilla = Точки пивот: Камарилья
-pivot_points_woodie = Точки пивот: Вуди
-pivot_points_demark = Точки пивот: ДеМарк
-keltner = Каналы Кельтнера {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = Параболик SAR
-supertrend = Супертренд {period} {multiplier}
-ichimoku = Ишимоку
-bollinger = Полосы Боллинджера {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = Стохастик {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = Относительный объём {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = Объём
-vwap_bands = Полосы VWAP
 
 # Titles of individual output series.
 # `{average}` is the SMA or EMA acronym.
 volume_average = Объём {average} {period}
 
 # Output labels in legends and host settings.
-output_swing_high = Свинг-хай
-output_swing_low = Свинг-лоу
-output_high = Максимум
-output_low = Минимум
-output_close = Закрытие
-output_mid = Середина
-output_upper = Верхняя
-output_basis = Базис
-output_lower = Нижняя
-output_pivot = Пивот
-output_conversion = Конверсионная
-output_base = Базовая
-output_leading_a = Опережающая A
-output_leading_b = Опережающая B
-output_lagging = Запаздывающая
-output_signal = Сигнал
-output_histogram = Гистограмма
 output_volume = Объём
-output_std_upper = СКО верх
-output_std_lower = СКО низ
-output_percent_upper = % верх
-output_percent_lower = % низ
 # Single-output labels Russian has shown in English so far.
-output_stoch_rsi = Stoch RSI
-output_supertrend = SuperTrend
-output_relative_volume = Relative Volume
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = Squeeze Momentum {bb_period} {kc_period}
-output_momentum = Моментум
-output_squeeze = Squeeze

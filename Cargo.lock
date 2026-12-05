@@ -137,9 +137,6 @@ dependencies = [
 [[package]]
 name = "aeris_charts_indicators"
 version = "0.3.0"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "aeris_charts_native"

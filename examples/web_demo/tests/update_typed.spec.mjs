@@ -223,13 +223,8 @@ test("typed batch and repeated singles produce identical built-in indicators", a
     const attach = (source) => [
       chart.add_sma(source, 5),
       chart.add_ema(source, 5),
-      ...chart.add_bollinger(source, 5, 2),
-      chart.add_rsi(source, 5),
-      ...chart.add_macd(source, 3, 6, 4),
-      ...chart.add_stochastic(source, 5, 3),
-      chart.add_atr(source, 5),
-      chart.add_vwap(source, null),
-      chart.add_vwma(source, 5),
+      chart.add_ema(source, 9),
+      chart.add_sma(source, 9),
     ];
     const outputs_a = attach(a);
     const outputs_b = attach(b);

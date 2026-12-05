@@ -205,126 +205,28 @@ impl ChartEngine {
             let visible = self
                 .external_study_visible(output.study_id)
                 .unwrap_or(false);
-            let is_open_interest = self.is_open_interest_study(output.study_id);
-            let is_liquidations = self.is_liquidation_study(output.study_id);
-            let oi_snapshot = is_open_interest
-                .then(|| snapshot_for(&snapshots, first_output.series_id))
-                .flatten();
-            let tone = oi_snapshot.map_or(FinancialLegendTone::Neutral, snapshot_tone);
             let values = if visible {
-                if is_open_interest {
-                    if first_series.visible {
-                        if matches!(
-                            first_series.kind,
-                            crate::SeriesKind::Candlestick | crate::SeriesKind::Bar
-                        ) {
-                            oi_snapshot.map_or_else(Vec::new, |snapshot| {
-                                let color = match tone {
-                                    FinancialLegendTone::Bullish => Some(
-                                        first_series
-                                            .up_color
-                                            .clone()
-                                            .unwrap_or_else(|| market.up.to_css()),
-                                    ),
-                                    FinancialLegendTone::Bearish => Some(
-                                        first_series
-                                            .down_color
-                                            .clone()
-                                            .unwrap_or_else(|| market.down.to_css()),
-                                    ),
-                                    FinancialLegendTone::Neutral => None,
-                                };
-                                ohlc_values(self.language, snapshot)
-                                    .into_iter()
-                                    .map(|mut value| {
-                                        value.color = color.clone();
-                                        value
-                                    })
-                                    .collect()
-                            })
-                        } else {
-                            snapshot_value(&snapshots, first_output.series_id).map_or_else(
-                                Vec::new,
-                                |text| {
-                                    vec![FinancialLegendValue {
-                                        text,
-                                        color: Some(
-                                            first_series.line_color.clone().unwrap_or_else(|| {
-                                                crate::frame::series_stroke_color(
-                                                    first_series,
-                                                    market,
-                                                    self.surface_theme(),
-                                                )
-                                                .to_css()
-                                            }),
-                                        ),
-                                    }]
-                                },
-                            )
-                        }
-                    } else {
-                        Vec::new()
-                    }
-                } else if is_liquidations {
-                    if let (Some(options), Some((short, long))) = (
-                        self.liquidation_options(output.study_id),
-                        self.liquidation_bar_values_at(output.study_id, request.logical_index),
-                    ) {
-                        let short_color = options.short_color.unwrap_or(market.up).to_css();
-                        let long_color = options.long_color.unwrap_or(market.down).to_css();
-                        match options.style {
-                            crate::LiquidationStyle::Net => {
-                                let net = short - long;
-                                let formatted = self.format_series_resolved(first_series, net);
-                                let label = crate::text::legend::NET.text(self.language);
-                                vec![FinancialLegendValue {
-                                    text: format!("{label} {formatted}"),
-                                    color: Some(if net >= 0.0 { short_color } else { long_color }),
-                                }]
-                            }
-                            crate::LiquidationStyle::Split | crate::LiquidationStyle::Stacked => {
-                                let short_label = crate::text::legend::SHORTS.text(self.language);
-                                let long_label = crate::text::legend::LONGS.text(self.language);
-                                let short_text = self.format_series_resolved(first_series, short);
-                                let long_text = self.format_series_resolved(first_series, long);
-                                vec![
-                                    FinancialLegendValue {
-                                        text: format!("{short_label} {short_text}"),
-                                        color: Some(short_color),
-                                    },
-                                    FinancialLegendValue {
-                                        text: format!("{long_label} {long_text}"),
-                                        color: Some(long_color),
-                                    },
-                                ]
-                            }
-                        }
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    group
-                        .iter()
-                        .filter(|(_, series)| series.visible)
-                        .filter_map(|(candidate, series)| {
-                            let value = snapshot_value(&snapshots, candidate.series_id)?;
-                            Some(FinancialLegendValue {
-                                text: candidate
-                                    .legend_label
-                                    .as_ref()
-                                    .map_or(value.clone(), |label| format!("{label} {value}")),
-                                color: Some(series.line_color.clone().unwrap_or_else(|| {
-                                    crate::frame::series_stroke_color(
-                                        series,
-                                        market,
-                                        self.surface_theme(),
-                                    )
-                                    .to_css()
-                                })),
-                            })
+                group
+                    .iter()
+                    .filter(|(_, series)| series.visible)
+                    .filter_map(|(candidate, series)| {
+                        let value = snapshot_value(&snapshots, candidate.series_id)?;
+                        Some(FinancialLegendValue {
+                            text: candidate
+                                .legend_label
+                                .as_ref()
+                                .map_or(value.clone(), |label| format!("{label} {value}")),
+                            color: Some(series.line_color.clone().unwrap_or_else(|| {
+                                crate::frame::series_stroke_color(
+                                    series,
+                                    market,
+                                    self.surface_theme(),
+                                )
+                                .to_css()
+                            })),
                         })
-                        .collect()
-                }
+                    })
+                    .collect()
             } else {
                 Vec::new()
             };
@@ -332,23 +234,9 @@ impl ChartEngine {
                 identity: FinancialLegendIdentity::ExternalStudy(output.study_id),
                 first_series_id: first_output.series_id,
                 pane: first_series.pane_index,
-                title: if self.is_options_volume_study(output.study_id) {
-                    crate::text::legend::OPTIONS_VOLUME
-                        .text(self.language)
-                        .to_owned()
-                } else if is_open_interest {
-                    crate::text::legend::OPEN_INTEREST
-                        .text(self.language)
-                        .to_owned()
-                } else if is_liquidations {
-                    crate::text::legend::LIQUIDATIONS
-                        .text(self.language)
-                        .to_owned()
-                } else {
-                    first_series.title.clone()
-                },
+                title: first_series.title.clone(),
                 values,
-                tone,
+                tone: FinancialLegendTone::Neutral,
                 visible,
                 settings_available: group
                     .iter()

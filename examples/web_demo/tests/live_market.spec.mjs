@@ -50,7 +50,7 @@ test("live feed is off by default and leaves the deterministic demo untouched", 
   }));
   const before = await read();
   expect(before.running).toBe(false);
-  expect(before.stats).toMatchObject({ histories: 0, batches: 0, trades: 0, trade_stream: null, depth_stream: null });
+  expect(before.stats).toMatchObject({ histories: 0, batches: 0, trades: 0, trade_stream: null });
   expect(before.data).toHaveLength(1000);
   expect(before.data).toEqual(before.fixture);
   await page.waitForTimeout(500);
@@ -88,7 +88,6 @@ test("Live streams a simulated market into candles, tape, book, footprint, and o
   // The package countdown follows the wall clock, so it is hidden while the clock runs at 60x.
   expect(history.countdown).toBe(false);
   expect(history.stats.trade_stream).not.toBeNull();
-  expect(history.stats.depth_stream).not.toBeNull();
   expect(history.stats.trades).toBeGreaterThan(10_000);
   let traded = 0;
   for (let index = 0; index < history.bars.length; index += 1) {
@@ -105,13 +104,8 @@ test("Live streams a simulated market into candles, tape, book, footprint, and o
   expect(median).toBeGreaterThanOrEqual(3);
   expect(median).toBeLessThanOrEqual(60);
 
-  await page.evaluate(() => {
-    window.__demo_catalogs.series.activate("footprint");
-    for (const id of ["depth-heatmap", "depth-profile", "delta-histogram", "cvd"]) window.__demo_catalogs.lab.activate(id);
-  });
+  await page.evaluate(() => window.__demo_catalogs.series.activate("footprint"));
   expect(await page.evaluate(() => window.__demo_catalogs.series.active_id())).toBe("footprint");
-  expect(await page.evaluate(() => window.__demo_catalogs.lab.active_ids()))
-    .toEqual(expect.arrayContaining(["depth-heatmap", "depth-profile", "delta-histogram", "cvd"]));
   await page.waitForFunction(() => window.__demo_catalogs.series.interaction_series().footprint_bars().length > 0);
 
   const first = await sample(page);
@@ -119,7 +113,6 @@ test("Live streams a simulated market into candles, tape, book, footprint, and o
   const second = await sample(page);
   expect(second.stats.batches).toBeGreaterThan(first.stats.batches);
   expect(second.stats.trades).toBeGreaterThan(first.stats.trades);
-  expect(second.stats.depth_rows).toBeGreaterThan(first.stats.depth_rows);
   expect(second.stats.bar_updates).toBeGreaterThan(first.stats.bar_updates);
   const advanced = second.sim_time - first.sim_time;
   expect(advanced).toBeGreaterThan(60);

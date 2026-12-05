@@ -1391,107 +1391,10 @@ export type series_data = ohlc_data | single_value_data | feature_series_data | 
 
 export type footprint_aggressor_side = "buy" | "sell" | "unknown";
 
-/** Bounded chart-owned level-two order-book configuration. */
-export interface depth_options {
-  tick_size: number;
-  max_levels_per_side: number;
-  history_bucket_micros: number;
-  max_history_buckets: number;
-  max_history_cells: number;
-  max_event_markers: number;
-}
-
 /** Exact unsigned 64-bit values split into high/low words for a portable typed-array boundary. */
 export interface uint64_columns {
   high: Uint32Array;
   low: Uint32Array;
-}
-
-/** One side of a depth snapshot; order-count 0xffffffff means unavailable. */
-export interface depth_level_columns {
-  prices: Float64Array;
-  sizes: Float64Array;
-  order_counts?: Uint32Array;
-}
-
-export interface depth_snapshot_columns {
-  timestamp_micros: number;
-  sequence_high: number;
-  sequence_low: number;
-  bids: depth_level_columns;
-  asks: depth_level_columns;
-}
-
-/** Allocation-conscious incremental depth rows. Side 0 is bid and side 1 is ask. */
-export interface depth_update_columns {
-  timestamps_micros: Float64Array;
-  sequences: uint64_columns;
-  previous_sequences: uint64_columns;
-  sides: Uint8Array;
-  prices: Float64Array;
-  sizes: Float64Array;
-  order_counts?: Uint32Array;
-}
-
-export interface depth_ladder_row {
-  price: number;
-  bid_size: number | null;
-  ask_size: number | null;
-  bid_order_count: number | null;
-  ask_order_count: number | null;
-  distance_from_touch_ticks: number;
-}
-
-export interface depth_study_snapshot {
-  /** Exact provider sequence encoded as decimal text. */
-  sequence: string | null;
-  best_bid: { price: number; size: number; order_count: number | null } | null;
-  best_ask: { price: number; size: number; order_count: number | null } | null;
-  bid_cumulative: readonly { price: number; size: number; order_count: number | null }[];
-  ask_cumulative: readonly { price: number; size: number; order_count: number | null }[];
-  imbalance: number | null;
-}
-
-export interface depth_heatmap_options {
-  pane_index: number;
-  price_min: number;
-  price_max: number;
-  minimum_size: number;
-  maximum_size: number;
-  bid_rgba: readonly [number, number, number, number];
-  ask_rgba: readonly [number, number, number, number];
-  opacity: number;
-}
-
-export interface depth_event_columns {
-  timestamps_micros: Float64Array;
-  prices: Float64Array;
-  sizes: Float64Array;
-  /** -1 unknown, 0 bid, 1 ask. */
-  sides: Int8Array;
-  /** 0 iceberg refill, 1 pulled liquidity, 2 size cluster, 3 sweep. */
-  kinds: Uint8Array;
-  /** Optional bounded host labels aligned one-for-one with the numeric columns. */
-  labels?: readonly (string | null)[];
-}
-
-export interface depth_event_layer_options {
-  pane_index: number;
-  max_markers: number;
-}
-
-/** Current-book bars anchored at a pane's right edge ("DOM on chart"). */
-export interface depth_profile_options {
-  pane_index: number;
-  levels_per_side: number;
-  /** Length (CSS px) of the largest drawn level. */
-  max_width: number;
-  /** `null` follows the painted theme's order-book colors: `--positive` (bid) and `--order-book-negative` (ask). */
-  bid_rgba: readonly [number, number, number, number] | null;
-  ask_rgba: readonly [number, number, number, number] | null;
-  /** Multiplies the bar color's alpha. Default 1. */
-  opacity: number;
-  show_sizes: boolean;
 }
 
 export interface time_and_sales_options {
@@ -1866,7 +1769,7 @@ export interface comparison_legend_entry {
 
 /** Scalar input accepted by a built-in indicator. The source series may itself be an indicator output. */
 export type indicator_input_source = "open" | "high" | "low" | "close" | "hl2" | "hlc3" | "ohlc4" | "hlcc4";
-export type indicator_kind = "session_levels" | "previous_period_levels" | "opening_range" | "adr_levels" | "swing_points" | "relative_volume" | "sma" | "ema" | "vwma" | "cci" | "stochastic_rsi" | "donchian" | "pivot_points" | "keltner" | "adx_dmi" | "parabolic_sar" | "supertrend" | "ichimoku" | "bollinger" | "rsi" | "macd" | "stochastic" | "atr" | "vwap" | "twap" | "squeeze_momentum" | "obv" | "cmf" | "mfi" | "volume" | "vwap_bands";
+export type indicator_kind = "sma" | "ema" | "volume";
 /** One customizable trading session or killzone window (minutes since midnight in the chosen IANA timezone). */
 export interface session_zone_definition {
   id: string;
@@ -1909,11 +1812,6 @@ export interface session_zones_input {
   time_zone: string;
   sessions: readonly session_zone_input[];
 }
-/** UTC groups by calendar day/week/month; host uses spans supplied by set_study_calendar. */
-export type study_calendar_policy = "utc" | "host";
-export type previous_period = "day" | "week" | "month";
-export type pivot_kind = "standard" | "fibonacci" | "camarilla" | "woodie" | "demark";
-export type vwap_reset = "session" | "weekly" | "monthly";
 export type indicator_parameter_type = "integer" | "number" | "boolean" | "source" | "series" | "choice";
 export interface indicator_parameter_descriptor {
   name: string;
@@ -1923,16 +1821,6 @@ export interface indicator_parameter_descriptor {
   max: number | null;
   /** Present only for choice parameters, in editor display order. */
   options?: string[];
-}
-export type study_marker_kind = "swing_high" | "swing_low";
-export interface study_marker {
-  row: number;
-  confirm_row: number;
-  price: number;
-  kind: study_marker_kind;
-}
-export interface study_annotations {
-  markers: study_marker[];
 }
 export interface indicator_output_descriptor {
   name: string;
@@ -2005,8 +1893,7 @@ export interface custom_study_binding_options extends Partial<series_options> {
  * An indicator output series' lineage (engine `IndicatorInfo`): which binding it belongs to
  * (kind + params), the source series it derives from, and which output slot it is — everything
  * a platform needs to render its own industry-standard indicator chip (title, params, source,
- * hide/remove actions) without the engine owning any UI. Bollinger slots: 0 = upper,
- * 1 = middle, 2 = lower; SMA/EMA: always 0.
+ * hide/remove actions) without the engine owning any UI. SMA/EMA: always slot 0.
  */
 export interface indicator_info {
   /** Stable identity shared by all outputs in one indicator binding. */
@@ -2014,22 +1901,7 @@ export interface indicator_info {
   kind: indicator_kind | (string & {});
   /** Complete structured parameters. Fields not used by this kind are `null`. */
   parameters: {
-    calendar: study_calendar_policy | null;
-    previous_period: previous_period | null;
-    duration_seconds: number | null;
-    left: number | null;
-    right: number | null;
     period: number | null;
-    pivot_kind: pivot_kind | null;
-    deviation: number | null;
-    fast: number | null;
-    slow: number | null;
-    signal: number | null;
-    k_period: number | null;
-    d_period: number | null;
-    reset: vwap_reset | null;
-    standard_deviation: number | null;
-    percent: number | null;
     exponential: boolean | null;
     /** Normalized registered custom-study parameters (null for built-in kinds). */
     custom: Record<string, unknown> | null;
@@ -3432,9 +3304,6 @@ export interface replay_seek_stats {
 
 export interface replay_clock_stats extends replay_seek_stats {
   stream_count: number;
-  depth_stream_count: number;
-  visible_depth_events: number;
-  rebuilt_depth_events: number;
 }
 
 /**
@@ -3579,6 +3448,8 @@ export interface persistence_restore_result {
   points: number;
   /** V3 pending binding identities; absent on legacy V1/V2 documents. */
   unresolved_custom_studies?: number[];
+  /** V3 saved indicator kinds this engine no longer ships, skipped on import with any studies sourced from them. */
+  skipped_indicators?: string[];
 }
 
 /** A live handle to an engine-owned drawing. */
@@ -4540,109 +4411,6 @@ export interface volume_profile_indicator_api {
   remove(): void;
 }
 
-/** One bar of host-supplied options flow. `time` is UTC seconds on the price series' bar grid;
- * volumes are non-negative and `null` leaves that side of the bar empty. */
-export interface options_volume_row {
-  time: number;
-  calls: number | null;
-  puts: number | null;
-}
-/** Engine-owned options-volume study: one compact separate pane where call volume rises above
- * zero in the bullish color and put volume falls below it in the bearish color, following the
- * theme. Selecting either column set selects the study; deleting it removes both and the pane. */
-export interface options_volume_api {
-  readonly id: number;
-  /** Replace every bar. */
-  set_data(rows: readonly options_volume_row[]): void;
-  /** Append a bar or replace the newest one; older bars are rejected. */
-  update(row: { time: number; calls: number; puts: number }): void;
-  /** The call and put column series, for styling or reading values back. */
-  series(): readonly [series_api, series_api];
-  visible(): boolean;
-  set_visible(visible: boolean): void;
-  remove(): void;
-}
-
-/** Which orders become bubbles. `auto` keeps orders above a percentile of the recently completed
- * orders (weak 95th, medium 98th, strong 99.5th); `fixed` keeps orders of at least the volume. */
-export type big_trades_filter =
-  | { mode: "auto"; intensity: "weak" | "medium" | "strong" }
-  | { mode: "fixed"; minimum_volume: number };
-/** Large aggressive orders rebuilt from consecutive same-aggressor prints, then filtered. */
-export interface big_trades_options {
-  /** Default `{ mode: "auto", intensity: "medium" }`. */
-  filter: big_trades_filter;
-  /** Largest gap between prints of one order, 0-1,000,000 µs. Default 1000. */
-  grouping_window_micros: number;
-  /** Bubble diameter range. Default `medium`. */
-  size: "small" | "medium" | "large";
-  /** Draw the order volume inside bubbles large enough to hold it. Default true. */
-  show_volume: boolean;
-  visible: boolean;
-  buy_color: string;
-  sell_color: string;
-  buy_border_color: string;
-  sell_border_color: string;
-  /** `null` follows the chart layout text color. */
-  text_color: string | null;
-}
-export interface big_trade {
-  side: "buy" | "sell";
-  volume: number;
-  prints: number;
-  /** Volume-weighted fill price; the bubble is centred here. */
-  vwap: number;
-  low: number;
-  high: number;
-  start_timestamp_micros: number;
-  end_timestamp_micros: number;
-  /** UTC seconds of the bar the order opened in, or its logical index on non-time bars. */
-  bar_time: number;
-}
-export interface big_trades_snapshot {
-  /** The filter applied, or `null` while the automatic filter is still sampling. */
-  threshold: number | null;
-  /** Qualifying orders oldest first; the newest 4096 are kept. */
-  bubbles: readonly big_trade[];
-}
-export interface big_trades_api {
-  readonly id: number;
-  options(): big_trades_options;
-  apply_options(options: Partial<big_trades_options>): void;
-  snapshot(): big_trades_snapshot;
-  remove(): void;
-}
-
-/** Tape-derived footprint auction event rules; all volumes use the stream's native units. */
-export interface auction_marker_options {
-  min_side_volume: number;
-  exhaustion_max_volume: number;
-  exhaustion_levels: number;
-  absorption_min_volume: number;
-  absorption_ratio: number;
-  extreme_levels: number;
-  min_rejection_rows: number;
-  extend_until_revisited: boolean;
-  include_forming_bar: boolean;
-  visible: boolean;
-}
-export interface auction_mark {
-  /** UTC seconds for time bars; logical row key for non-time bars. */
-  bar_time: number;
-  kind: "unfinished_auction" | "exhaustion" | "absorption";
-  side: "high" | "low";
-  price: number;
-  volume: number;
-}
-export interface auction_markers_api {
-  readonly id: number;
-  options(): auction_marker_options;
-  apply_options(options: Partial<auction_marker_options>): void;
-  /** Tape-derived marks in engine order. */
-  snapshot(): readonly auction_mark[];
-  remove(): void;
-}
-
 /** The chart. Create with {@link create_chart}. */
 export interface chart_api {
   /** Format a time with the chart's time zone, date pattern, and crosshair time formatter. */
@@ -4697,28 +4465,6 @@ export interface chart_api {
   comparison_legend_snapshot(): comparison_legend_entry[];
   /** Create or reuse a chart-level canonical trade stream for tape-derived studies. */
   add_trade_stream(key: string, options?: Partial<footprint_series_options>): number;
-  /** Create or reuse the canonical bounded level-two book for one host instrument. */
-  add_depth_stream(key: string, options?: Partial<depth_options>): number;
-  depth_stream_id(key: string): number | null;
-  remove_depth_stream(stream_id: number): boolean;
-  /** Atomically replace a depth book with an exact sequenced snapshot. */
-  set_depth_snapshot_typed(stream_id: number, columns: depth_snapshot_columns): void;
-  /** Apply an atomic ordered batch; a sequence gap fences mutation and requests host resync. */
-  update_depth_typed(stream_id: number, columns: depth_update_columns): void;
-  depth_ladder(stream_id: number, levels_per_side: number, minimum_size?: number, max_distance_ticks?: number): readonly depth_ladder_row[] | null;
-  depth_study(stream_id: number, levels_per_side: number, minimum_size?: number, max_distance_ticks?: number): depth_study_snapshot | null;
-  add_depth_heatmap(stream_id: number, options: Partial<depth_heatmap_options> & Pick<depth_heatmap_options, "price_min" | "price_max">): number;
-  remove_depth_heatmap(id: number): boolean;
-  set_depth_events_typed(stream_id: number, columns: depth_event_columns): void;
-  add_depth_event_layer(stream_id: number, options?: Partial<depth_event_layer_options>): number;
-  remove_depth_event_layer(id: number): boolean;
-  add_depth_profile(stream_id: number, options?: Partial<depth_profile_options>): number;
-  set_depth_profile_options(id: number, options: Partial<depth_profile_options>): boolean;
-  remove_depth_profile(id: number): boolean;
-  /** Selected depth profile id, or `null`. Clicking a profile bar selects it; Escape, selecting another object, or removing it clears it. */
-  selected_depth_profile(): number | null;
-  /** Select a depth profile, or clear a selected one with `null`. Returns `false` for an unknown id. */
-  select_depth_profile(id: number | null): boolean;
   time_and_sales(stream_id: number, options?: Partial<time_and_sales_options>): readonly time_and_sales_row[] | null;
   replay_clock_micros(): number | null;
   set_replay_clock_micros(clock_micros: number | null): replay_clock_stats;
@@ -4772,19 +4518,8 @@ export interface chart_api {
   bind_footprint_series_to_stream(series: footprint_series_api | number, stream_id: number): void;
   /** Present one canonical trade stream as ordinary candlesticks or OHLC bars. */
   bind_trade_bar_series_to_stream(series: series_api | number, stream_id: number): void;
-  /** CVD as one candle per bar spanning its open, running intrabar extremes and close (default `"candles"`), or as a line through each bar's close. */
-  add_cvd_series(stream_id: number, pane?: number, reset?: "session" | "continuous" | "anchored", anchor_timestamp_micros?: number, style?: "line" | "candles"): series_api;
-  add_delta_series(stream_id: number, pane?: number): series_api;
-  /** Draw a trade stream's large aggressive orders as volume bubbles over a price series. */
-  add_big_trades(series: series_api | number, stream_id: number, options?: Partial<big_trades_options>): big_trades_api;
-  /** Present tape-derived auction markers on a price series. */
-  add_auction_markers(series: series_api | number, stream_id: number, options?: Partial<auction_marker_options>): auction_markers_api;
   /** Derive OHLCV into a host-created target for higher-timeframe overlays and study inputs. */
   configure_resampled_series(source: series_api, target: series_api, options: resample_options, volume_source?: series_api | null, volume_target?: series_api | null): void;
-  /** Replace runtime-only UTC session spans atomically; an empty list clears them. */
-  set_study_calendar(boundaries: readonly resample_boundary[]): void;
-  clear_study_calendar(): void;
-  study_annotations(binding: series_api): study_annotations;
   /** Read the engine's current aggregate rows for a derived target. */
   resampled_bars(target: series_api): readonly resampled_bar[] | null;
   volume_profile_snapshot(request: profile_request): profile_snapshot | null;
@@ -4855,20 +4590,6 @@ export interface chart_api {
   register_custom_study<State>(definition: custom_study_definition<State>): void;
   add_custom_study(type: string, source: series_api, params?: Record<string, unknown>, options?: custom_study_binding_options): series_api[];
   subscribe_custom_study_fault(callback: (event: custom_study_fault_event) => void): () => void;
-  /** Confirmed pivot levels and marker snapshots; levels begin at confirmation, never at the pivot. */
-  add_swing_points(source: series_api, left?: number, right?: number, options?: Partial<series_options>): [series_api, series_api];
-  /** Intraday running session high/low. Host policy uses set_study_calendar boundaries. */
-  add_session_levels(source: series_api, calendar?: study_calendar_policy, options?: Partial<series_options>): [series_api, series_api];
-  /** Completed previous day/week/month high/low/close, available only in the next period. */
-  add_previous_period_levels(source: series_api, period?: previous_period, calendar?: study_calendar_policy, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Running opening high/low/mid, fixed after duration_seconds from the session start. */
-  add_opening_range(source: series_api, duration_seconds: number, calendar?: study_calendar_policy, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Average Daily Range projected High/Low levels from the rolling mean of the previous `period` completed sessions. */
-  add_adr_levels(source: series_api, period?: number, calendar?: study_calendar_policy, options?: Partial<series_options>): [series_api, series_api];
-  /** Time-Weighted Average Price (equal-weighted mean of HLC3) resetting per session, week, or month. */
-  add_twap(source: series_api, reset?: vwap_reset, options?: Partial<series_options>): series_api;
-  /** Squeeze Momentum (TTM Squeeze) in its own oscillator pane: 4-state momentum histogram plus zero-line squeeze-state crosses. */
-  add_squeeze_momentum(source: series_api, bb_period?: number, bb_mult?: number, kc_period?: number, kc_mult?: number, options?: Partial<series_options>): [series_api, series_api];
   /** Configure customizable trading sessions / killzones in any IANA timezone with editable start/end times. */
   set_session_zones(config: session_zones_input): void;
   /** Current customizable session / killzone configuration, or null when unset. */
@@ -4893,64 +4614,16 @@ export interface chart_api {
   add_sma_with_source(source: series_api, input: indicator_input_source, period: number, options?: Partial<series_options>): series_api;
   /** Add a Rust-native exponential moving-average line derived from an existing series. */
   add_ema(source: series_api, period: number, options?: Partial<series_options>): series_api;
-  /** Add upper, middle, and lower Rust-native Bollinger-band lines (with the industry-standard
-   *  background fill between the bands). */
-  add_bollinger(source: series_api, period: number, deviation?: number, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Add Bollinger bands using an explicit OHLC/aggregate input from the source series. */
-  add_bollinger_with_source(source: series_api, input: indicator_input_source, period: number, deviation?: number, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Add a Rust-native Wilder RSI line in its own oscillator pane (dotted 30/70 band lines and
-   *  the translucent channel strip between them). */
-  add_rsi(source: series_api, period: number, options?: Partial<series_options>): series_api;
-  /** Add RSI using an explicit OHLC/aggregate input from the source series. */
-  add_rsi_with_source(source: series_api, input: indicator_input_source, period: number, options?: Partial<series_options>): series_api;
   /** Change an existing indicator binding's scalar input while retaining its output handle. */
   set_indicator_input_source(indicator: series_api, input: indicator_input_source): boolean;
   /** Return the bounded typed editor schema for a built-in indicator kind. */
   indicator_schema(kind: indicator_kind, period?: number, deviation?: number): indicator_schema;
-  /** Add MACD line, signal line, and histogram in their own oscillator pane; the histogram's
-   *  per-bar color follows four conventional states (strong/weak × above/below zero). */
-  add_macd(source: series_api, fast: number, slow: number, signal: number, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Add Stochastic %K and %D lines in their own oscillator pane (dotted 20/80 band lines and
-   *  the translucent channel strip between them). */
-  add_stochastic(source: series_api, k_period: number, d_period: number, options?: Partial<series_options>): [series_api, series_api];
-  /** Add a Rust-native Wilder ATR line in its own oscillator pane. */
-  add_atr(source: series_api, period: number, options?: Partial<series_options>): series_api;
-  /** Add a session-anchored (UTC-day reset) VWAP line on the source's pane. `volume_source`
-   *  supplies per-bar volume (e.g. the volume histogram series); `null`/omitted = unit weights. */
-  add_vwap(source: series_api, volume_source?: series_api | null, options?: Partial<series_options>): series_api;
-  add_obv(source: series_api, volume_source: series_api, options?: Partial<series_options>): series_api;
-  add_relative_volume(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): series_api;
-  add_cmf(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): series_api;
-  add_mfi(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): series_api;
   add_volume(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): [series_api, series_api];
-  /** Add VWAP basis, standard-deviation bands, and percentage bands with an explicit reset. */
-  add_vwap_bands(source: series_api, reset?: vwap_reset, standard_deviation?: number, percent?: number, volume_source?: series_api | null, options?: Partial<series_options>): [series_api, series_api, series_api, series_api, series_api];
   /** Create a Rust-calculated visible-range volume profile. Source must initially be OHLC;
    * volume_source must be a scalar series on this chart. Missing timestamps, whitespace,
    * nonpositive volume, and invalid price intervals contribute nothing. Source removal
    * removes the indicator. Distribution handles are runtime-only, not V1 scalar bindings. */
   add_volume_profile(source: series_api, volume_source: series_api, options?: Partial<volume_profile_indicator_options>): volume_profile_indicator_api;
-  /** Add an options-volume study (calls above zero, puts below) in its own compact pane, fed
-   * with host-supplied per-bar call and put volume. */
-  add_options_volume(rows?: readonly options_volume_row[]): options_volume_api;
-  /** Add a volume-weighted moving average. `volume_source` is optional and defaults to unit weights. */
-  add_vwma(source: series_api, period: number, volume_source?: series_api | null, options?: Partial<series_options>): series_api;
-  /** Add a Commodity Channel Index line in its own oscillator pane with ±100 bands. */
-  add_cci(source: series_api, period: number, options?: Partial<series_options>): series_api;
-  /** Add Stochastic RSI in its own oscillator pane with conventional 20/80 bands. */
-  add_stochastic_rsi(source: series_api, rsi_period: number, stochastic_period: number, options?: Partial<series_options>): series_api;
-  add_donchian(source: series_api, period: number, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Add previous-session pivot, R1, S1, R2, and S2 levels. */
-  add_pivot_points(source: series_api, variant?: pivot_kind, options?: Partial<series_options>): [series_api, series_api, series_api, series_api, series_api];
-  /** Add Keltner channel upper, middle, and lower lines using an EMA center and Wilder ATR envelope. */
-  add_keltner(source: series_api, period: number, multiplier?: number, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Add +DI, -DI, and ADX lines in an oscillator pane. */
-  add_adx_dmi(source: series_api, period: number, options?: Partial<series_options>): [series_api, series_api, series_api];
-  /** Add a conventional Parabolic SAR overlay (0.02 acceleration step, 0.20 cap). */
-  add_parabolic_sar(source: series_api, options?: Partial<series_options>): series_api;
-  /** Add a SuperTrend line using an ATR period and multiplier. */
-  add_supertrend(source: series_api, period: number, multiplier?: number, options?: Partial<series_options>): series_api;
-  add_ichimoku(source: series_api, options?: Partial<series_options>): [series_api, series_api, series_api, series_api, series_api];
   apply_options(options: deep_partial<chart_options>): void;
   options(): unknown;
   time_scale(): time_scale_api;

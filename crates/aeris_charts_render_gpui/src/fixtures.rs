@@ -744,86 +744,6 @@ pub fn nearest_image_cells(dpr: f32) -> Fixture {
     }
 }
 
-/// Engine-produced bid/ask heatmap pixels, drawn at source resolution to isolate channel order.
-pub fn depth_heatmap_colors(dpr: f32) -> Fixture {
-    use aeris_charts_engine::{
-        ChartEngine, DepthHeatmapOptions, DepthLevel, DepthOptions, DepthSnapshot,
-    };
-    let (width, height) = dims(dpr);
-    let mut engine = ChartEngine::new(LOGICAL_W as f64, LOGICAL_H as f64, dpr as f64);
-    let times = [0.0, 1.0, 2.0];
-    let prices = [100.0; 3];
-    engine
-        .set_series_data(0, &times, &prices, &prices, &prices, &prices)
-        .expect("valid heatmap time axis");
-    let stream = engine
-        .add_depth_stream("parity-depth", DepthOptions::default())
-        .expect("valid depth stream");
-    engine
-        .set_depth_snapshot(
-            stream,
-            DepthSnapshot {
-                timestamp_micros: 0,
-                sequence: 1,
-                bids: vec![DepthLevel {
-                    price: 99.0,
-                    size: 500.0,
-                    order_count: Some(1),
-                }],
-                asks: vec![DepthLevel {
-                    price: 101.0,
-                    size: 750.0,
-                    order_count: Some(1),
-                }],
-            },
-        )
-        .expect("valid depth snapshot");
-    engine
-        .add_depth_heatmap(
-            stream,
-            DepthHeatmapOptions {
-                price_min: 99.0,
-                price_max: 101.0,
-                ..DepthHeatmapOptions::default()
-            },
-        )
-        .expect("valid depth heatmap");
-    let content_height = (f64::from(LOGICAL_H) - engine.time_axis_height()).max(1.0);
-    engine.layout_panes(content_height);
-    engine.time_scale.set_width(f64::from(LOGICAL_W));
-    engine.fit_content();
-    let frame = engine.build_frame();
-    let image = frame
-        .panes
-        .iter()
-        .flat_map(|pane| pane.under.iter())
-        .find_map(|prim| match prim {
-            Prim::Image { image, .. } => Some(image.clone()),
-            _ => None,
-        })
-        .expect("engine must emit a depth heatmap image");
-    Fixture {
-        name: "depth_heatmap_colors",
-        attribution: "engine bid/ask heatmap color channels",
-        prims: vec![Prim::Image {
-            rect: [
-                60.0 * dpr,
-                60.0 * dpr,
-                image.width as f32,
-                image.height as f32,
-            ],
-            source: image.full_source(),
-            image,
-            opacity: 1.0,
-            sampling: ImageSampling::Nearest,
-        }],
-        points: Vec::new(),
-        width,
-        height,
-        background: BG,
-    }
-}
-
 /// Every fixture, in attribution order.
 ///
 /// `translucent` and `opaque_aa` sit between the exact fixture and the mixed ones deliberately: they
@@ -844,7 +764,6 @@ pub fn all(dpr: f32) -> Vec<Fixture> {
         colored_image(dpr),
         scaled_colored_image(dpr),
         nearest_image_cells(dpr),
-        depth_heatmap_colors(dpr),
     ]
 }
 

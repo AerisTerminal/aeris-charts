@@ -5,46 +5,6 @@ async function open_chart(page) {
   await page.waitForFunction(() => window.__chart?.backend?.() === "canvas2d");
 }
 
-test("CVD and delta start at the same small height as oscillator panes", async ({ page }) => {
-  await open_chart(page);
-  const factors = await page.evaluate(() => {
-    const chart = window.__chart;
-    const stream = chart.add_trade_stream("pane-sizing");
-    chart.add_cvd_series(stream, 1);
-    chart.add_delta_series(stream, 2);
-    chart.add_rsi(window.__main, 5);
-    return chart.panes().map((pane) => pane.get_stretch_factor());
-  });
-  expect(factors.slice(1)).toEqual([0.15, 0.15, 0.15]);
-  expect(factors[0]).toBeGreaterThan(0.15);
-});
-
-test("delta histogram scales symmetrically around zero", async ({ page }) => {
-  await open_chart(page);
-  await page.evaluate(() => {
-    const chart = window.__chart;
-    const bars = window.__data.slice(-40);
-    const stream = chart.add_trade_stream("delta-symmetry", { tick_size: 0.25 });
-    const trades = bars.map((bar, index) => ({
-      timestamp_micros: bar.time * 1_000_000,
-      price: Math.round(bar.close * 4) / 4,
-      volume: index % 4 === 0 ? 30 : 5,
-      aggressor: index % 4 === 0 ? "sell" : "buy",
-      trade_id: index + 1,
-    }));
-    chart.set_trade_stream_trades(stream, trades);
-    window.__delta_series = chart.add_delta_series(stream, 1);
-    const n = window.__data.length;
-    chart.time_scale().set_visible_logical_range({ from: n - 40, to: n });
-  });
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const range = await page.evaluate(() => window.__delta_series.price_scale().get_visible_range());
-  expect(range).not.toBeNull();
-  expect(range.from).toBeLessThan(-29);
-  expect(range.to).toBeGreaterThan(29);
-  expect(Math.abs(range.from + range.to)).toBeLessThan(1e-6 * (range.to - range.from));
-});
-
 test("financial product composes through one public chart and ordered frame", async ({ page }) => {
   await open_chart(page);
 
@@ -123,13 +83,6 @@ test("financial product composes through one public chart and ordered frame", as
       [chart.add_sma(source, 10)],
       [chart.add_ema(source, 12)],
       [3, 5, 8, 13, 21].map((period) => chart.add_ema(source, period)),
-      chart.add_bollinger(source, 10, 2),
-      [chart.add_rsi(source, 5)],
-      chart.add_macd(source, 3, 6, 3),
-      chart.add_stochastic(source, 5, 3),
-      [chart.add_atr(source, 5)],
-      [chart.add_vwap(source)],
-      [chart.add_vwma(source, 4)],
     ];
     const indicators = indicator_groups.flat();
 
@@ -199,14 +152,13 @@ test("financial product composes through one public chart and ordered frame", as
   ]));
   expect(result.footprint).toEqual({ type: "footprint", bars: 1 });
   expect(new Set(result.indicator_kinds)).toEqual(new Set([
-    "sma", "ema", "bollinger", "rsi",
-    "macd", "stochastic", "atr", "vwap", "vwma",
+    "sma", "ema",
   ]));
   expect(result.drawing_kinds).toEqual([
     "trend_line", "horizontal_line", "horizontal_ray", "vertical_line", "rectangle",
     "text", "brush", "path", "long_position", "short_position",
   ]);
-  expect(result.pane_count).toBeGreaterThanOrEqual(6);
+  expect(result.pane_count).toBeGreaterThanOrEqual(2);
   expect(result.named_scale).toMatchObject({
     id: "phase-zero-comparison",
     side: "left",

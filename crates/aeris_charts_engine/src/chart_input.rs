@@ -337,8 +337,6 @@ pub enum ChartHover {
     Series(SeriesId),
     /// An engine volume-profile indicator (a series primitive, not an output series).
     VolumeProfile(NativePrimitiveId),
-    /// A painted bar of an engine depth profile.
-    DepthProfile(u64),
     /// A general-series item; read it through [`ChartEngine::general_hovered_hit`].
     General,
     /// An axis-free layout item; read it through [`ChartEngine::general_layout_hovered_hit`].
@@ -729,7 +727,6 @@ impl ChartEngine {
         self.input.hover = ChartHover::None;
         self.set_hovered_series(None);
         self.set_hovered_volume_profile(None);
-        self.set_hovered_depth_profile(None);
         self.set_hovered_text(None);
         self.set_hovered_drawing(None);
         self.clear_general_hover();
@@ -2194,7 +2191,6 @@ impl ChartEngine {
                 self.set_selected_drawing(None);
                 cancelled |= self.set_selected_alert(None);
                 cancelled |= self.clear_volume_profile_selection();
-                cancelled |= self.clear_depth_selection();
                 cancelled |= self.clear_brushable_ranges();
                 if self.general_selected_hit().is_some() {
                     self.clear_general_selection();
@@ -2380,7 +2376,6 @@ impl ChartEngine {
                 self.set_selected_drawing(None);
                 self.set_selected_series(None);
                 self.clear_volume_profile_selection();
-                self.clear_depth_selection();
                 true
             }
             ChartFocusTarget::GeneralDatum { .. } => false,
@@ -2409,7 +2404,6 @@ impl ChartEngine {
                 self.set_selected_series(None);
                 self.clear_general_selection();
                 self.clear_volume_profile_selection();
-                self.clear_depth_selection();
                 true
             }
             ChartFocusTarget::LayoutDatum { .. } => false,
@@ -3156,14 +3150,6 @@ impl ChartEngine {
             return;
         }
         self.set_selected_alert(None);
-        // Depth-profile bars paint in pane chrome above volume profiles and series.
-        if let Some(id) = (!drawing_hit)
-            .then(|| self.depth_profile_at(x, y))
-            .flatten()
-        {
-            self.select_depth_profile(id);
-            return;
-        }
         if let Some(id) = (!drawing_hit)
             .then(|| self.volume_profile_indicator_at(x, y))
             .flatten()
@@ -3172,7 +3158,6 @@ impl ChartEngine {
             return;
         }
         self.clear_volume_profile_selection();
-        self.clear_depth_selection();
         // Hover may follow the index axis, but a click selects only the mark under the pointer.
         let general_hit = (!drawing_hit)
             .then(|| self.pane_at_y(y))
@@ -3360,7 +3345,6 @@ impl ChartEngine {
         primitive: Option<HostPrimitiveHit>,
     ) -> ChartHover {
         self.set_hovered_volume_profile(None);
-        self.set_hovered_depth_profile(None);
         self.clear_general_layout_hover();
         let Some(pane) = self.pane_at_y(y) else {
             self.set_hovered_series(None);
@@ -3381,12 +3365,6 @@ impl ChartEngine {
             self.clear_general_hover();
             self.set_hovered_series(None);
             return ChartHover::Drawing { id, cursor };
-        }
-        if let Some(id) = self.depth_profile_at(x, y) {
-            self.clear_general_hover();
-            self.set_hovered_series(None);
-            self.set_hovered_depth_profile(Some(id));
-            return ChartHover::DepthProfile(id);
         }
         // Profile bars paint over their source series, so they win against series below them.
         if let Some(id) = self.volume_profile_indicator_at(x, y) {
@@ -3669,7 +3647,6 @@ impl ChartEngine {
         }
         if self.hovered_series().is_some()
             || self.hovered_volume_profile_indicator().is_some()
-            || self.hovered_depth_profile().is_some()
             || self.general_layout_hovered_hit().is_some()
             || self.general_legend_target_at(x, y).is_some()
         {
@@ -4244,215 +4221,6 @@ mod tests {
         assert_eq!(chart.volume_profile_indicator_at(x, y), None);
     }
 
-    fn depth_chart() -> (ChartEngine, u64) {
-        let mut chart = chart();
-        let stream = chart
-            .add_depth_stream(
-                "input",
-                crate::DepthOptions {
-                    history_bucket_micros: 60_000_000,
-                    ..crate::DepthOptions::default()
-                },
-            )
-            .unwrap();
-        let level = |price, size| crate::DepthLevel {
-            price,
-            size,
-            order_count: None,
-        };
-        // Bar 28 (time 2680) has open 100 / close 101; the bucket 2640..2700 covers the last
-        // two thirds of bar 27's slot and the first third of bar 28's.
-        chart
-            .set_depth_snapshot(
-                stream,
-                crate::DepthSnapshot {
-                    timestamp_micros: 2_680_000_000,
-                    sequence: 1,
-                    bids: vec![level(99.75, 40.0), level(99.5, 80.0)],
-                    asks: vec![level(100.25, 50.0), level(100.5, 60.0), level(110.0, 60.0)],
-                },
-            )
-            .unwrap();
-        chart.build_frame();
-        (chart, stream)
-    }
-
-    /// A point inside the widest painted bar of a depth profile, clear of the pane's right edge.
-    fn depth_profile_point(chart: &ChartEngine, id: u64) -> (f64, f64) {
-        let (hpr, vpr) = chart.frame_pixel_ratios();
-        let pane_w_px = (chart.pane_w * hpr).round().max(1.0) as i32;
-        let mut widest: Option<(i32, i32, i32, i32)> = None;
-        chart.for_each_depth_profile_bar(&chart.depth_profiles[&id], pane_w_px, hpr, vpr, |bar| {
-            let rect = (bar.rect.x, bar.rect.y, bar.rect.w, bar.rect.h);
-            if widest.is_none_or(|current| rect.2 > current.2) {
-                widest = Some(rect);
-            }
-        });
-        let (x, y, w, h) = widest.expect("the profile paints bars");
-        (
-            (f64::from(x) + f64::from(w) * 0.25) / hpr,
-            (f64::from(y) + f64::from(h) / 2.0) / vpr,
-        )
-    }
-
-    #[test]
-    fn depth_profile_hovers_selects_and_clears_like_other_indicators() {
-        let (mut chart, stream) = depth_chart();
-        let id = chart
-            .add_depth_profile(stream, crate::DepthProfileOptions::default())
-            .unwrap();
-        chart.build_frame();
-        let (x, y) = depth_profile_point(&chart, id);
-        assert_eq!(chart.depth_profile_at(x, y), Some(id));
-
-        chart.input_pointer_move(at(x, y), false);
-        assert_eq!(chart.input_hover(), ChartHover::DepthProfile(id));
-        assert_eq!(chart.input_cursor(), ChartCursor::Pointer);
-        assert_eq!(overlay_anchor_discs(&mut chart), 0);
-
-        click(&mut chart, x, y);
-        assert_eq!(chart.selected_depth_profile(), Some(id));
-        assert_eq!(chart.selected_series(), None);
-        assert!(
-            overlay_anchor_discs(&mut chart) >= 2,
-            "a selected depth profile paints selection anchors"
-        );
-
-        // Selecting a series moves the selection off the profile.
-        let (sx, sy) = series_point(&chart);
-        click(&mut chart, sx, sy);
-        assert_eq!(chart.selected_series(), Some(0));
-        assert_eq!(chart.selected_depth_profile(), None);
-
-        click(&mut chart, x, y);
-        assert_eq!(chart.selected_depth_profile(), Some(id));
-        assert_eq!(chart.selected_series(), None);
-        assert!(chart.input_key_down(ChartKey::Escape, InputModifiers::default(), false, 0.0));
-        assert_eq!(chart.selected_depth_profile(), None);
-        assert_eq!(overlay_anchor_discs(&mut chart), 0);
-
-        // Selecting the profile programmatically follows the same exclusive selection.
-        chart.set_selected_series(Some(0));
-        assert!(chart.set_selected_depth_profile(Some(id)));
-        assert_eq!(chart.selected_series(), None);
-        assert!(!chart.set_selected_depth_profile(Some(id + 99)));
-
-        assert!(chart.remove_depth_profile(id));
-        assert_eq!(chart.selected_depth_profile(), None);
-        assert_eq!(overlay_anchor_discs(&mut chart), 0);
-        chart.input_pointer_move(at(x, y), false);
-        assert_ne!(chart.input_hover(), ChartHover::DepthProfile(id));
-    }
-
-    #[test]
-    fn delete_keeps_a_selected_depth_profile() {
-        let (mut chart, stream) = depth_chart();
-        let id = chart
-            .add_depth_profile(stream, crate::DepthProfileOptions::default())
-            .unwrap();
-        chart.build_frame();
-        let (x, y) = depth_profile_point(&chart, id);
-        click(&mut chart, x, y);
-        assert_eq!(chart.selected_depth_profile(), Some(id));
-        chart.take_input_events();
-
-        for key in [ChartKey::Delete, ChartKey::Backspace] {
-            assert!(!chart.input_key_down(key, InputModifiers::default(), false, 0.0));
-            assert!(
-                chart.depth_profile_ids(0).contains(&id),
-                "{key:?} keeps the profile"
-            );
-            assert_eq!(chart.selected_depth_profile(), Some(id));
-            assert!(
-                chart
-                    .take_input_events()
-                    .iter()
-                    .all(|event| !matches!(event, ChartInputEvent::RemoveSeries(_))),
-                "{key:?} on a depth profile never asks the host to remove a series"
-            );
-        }
-    }
-
-    /// The alpha of the heatmap image painted under `(x, y)` (chart CSS px), if any.
-    fn heatmap_alpha_at(chart: &mut ChartEngine, x: f64, y: f64) -> Option<u8> {
-        use aeris_charts_render::draw_list::Prim;
-        let (hpr, vpr) = chart.frame_pixel_ratios();
-        let (px, py) = ((x * hpr) as f32, (y * vpr) as f32);
-        chart.build_frame().panes[0].under.iter().find_map(|prim| {
-            let Prim::Image {
-                image,
-                source,
-                rect,
-                ..
-            } = prim
-            else {
-                return None;
-            };
-            let [left, top, width, height] = *rect;
-            if px < left || px >= left + width || py < top || py >= top + height {
-                return None;
-            }
-            let [sx, sy, sw, sh] = *source;
-            let column =
-                ((sx + (px - left) / width * sw) as u32).min(image.width.saturating_sub(1));
-            let row = ((sy + (py - top) / height * sh) as u32).min(image.height.saturating_sub(1));
-            image
-                .pixels
-                .get((row as usize * image.width as usize + column as usize) * 4 + 3)
-                .copied()
-        })
-    }
-
-    #[test]
-    fn depth_heatmap_is_never_hovered_or_selected() {
-        let (mut chart, stream) = depth_chart();
-        chart
-            .add_depth_heatmap(
-                stream,
-                crate::DepthHeatmapOptions {
-                    price_min: 99.0,
-                    price_max: 111.0,
-                    maximum_size: 100.0,
-                    ..crate::DepthHeatmapOptions::default()
-                },
-            )
-            .unwrap();
-        chart.build_frame();
-        let price_y =
-            |chart: &ChartEngine, price| chart.series_price_to_coordinate(0, price).unwrap();
-        // The resting ask at 110 sits above every candle (highs reach 109), so only the heatmap
-        // is painted there.
-        let left = chart.depth_time_coordinate(2_640_000_000).unwrap() + 0.5;
-        let cell = (left, price_y(&chart, 110.0));
-        assert_eq!(chart.hit_test_series(cell.0, cell.1), None);
-        assert!(
-            heatmap_alpha_at(&mut chart, cell.0, cell.1).is_some_and(|alpha| alpha != 0),
-            "the probe lands on a painted heatmap cell"
-        );
-
-        chart.input_pointer_move(at(cell.0, cell.1), false);
-        assert_eq!(chart.input_hover(), ChartHover::None);
-        assert_eq!(chart.input_cursor(), ChartCursor::Crosshair);
-
-        click(&mut chart, cell.0, cell.1);
-        assert_eq!(chart.selected_series(), None);
-        assert_eq!(chart.selected_depth_profile(), None);
-        assert_eq!(overlay_anchor_discs(&mut chart), 0, "nothing is selected");
-
-        // A candle painted over the heatmap is still selected normally. The bucket ends a
-        // third of the way into bar 28, so probe the candle body left of its center.
-        let candle = (
-            chart.time_scale.index_to_coordinate(28) - chart.time_scale.bar_spacing() * 0.25,
-            price_y(&chart, 100.5),
-        );
-        assert_eq!(chart.hit_test_series(candle.0, candle.1), Some(0));
-        assert!(heatmap_alpha_at(&mut chart, candle.0, candle.1).is_some_and(|alpha| alpha != 0));
-        chart.input_pointer_move(at(candle.0, candle.1), false);
-        assert_eq!(chart.input_hover(), ChartHover::Series(0));
-        click(&mut chart, candle.0, candle.1);
-        assert_eq!(chart.selected_series(), Some(0));
-    }
-
     #[test]
     fn host_primitive_cursor_obeys_engine_press_priority_and_clears_on_cancel() {
         let mut chart = chart();
@@ -4746,70 +4514,6 @@ mod tests {
         assert_ne!(chart.hovered_drawing(), Some(id));
         chart.input_pointer_move(at(300.0, 220.0), false);
         assert_eq!(chart.hovered_drawing(), Some(id));
-    }
-
-    #[test]
-    fn separator_resize_reports_one_panes_resized_and_its_share_rebuilds_a_new_chart() {
-        let mut chart = chart();
-        chart.add_rsi(0, 2).expect("valid rsi");
-        relayout(&mut chart);
-        let default_share = chart.pane_height_share(1).unwrap();
-        assert!((default_share - crate::SEPARATE_INDICATOR_PANE_STRETCH).abs() < 1e-9);
-        assert_eq!(chart.pane_height_share(0), None);
-        assert_eq!(chart.pane_height_share(2), None);
-        let _ = chart.take_input_events();
-
-        let separator = chart.panes[1].top;
-        drag(&mut chart, (200.0, separator), (200.0, separator + 30.0));
-        relayout(&mut chart);
-        let events = chart.take_input_events();
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| **event == ChartInputEvent::PanesResized)
-                .count(),
-            1,
-            "a drag coalesces into one notice: {events:?}"
-        );
-        let resized_share = chart.pane_height_share(1).unwrap();
-        assert!(resized_share < default_share, "the pane below shrank");
-        let resized_ratio = chart.panes[1].height / chart.panes[0].height;
-
-        // A rebuilt chart (for example after an interval switch) restores the persisted share.
-        let mut rebuilt = self::chart();
-        rebuilt.add_rsi(0, 2).expect("valid rsi");
-        assert!(rebuilt.set_pane_height_share(1, resized_share));
-        assert!(
-            !rebuilt.set_pane_height_share(1, resized_share),
-            "unchanged"
-        );
-        relayout(&mut rebuilt);
-        let rebuilt_ratio = rebuilt.panes[1].height / rebuilt.panes[0].height;
-        assert!((rebuilt_ratio - resized_ratio).abs() < 1e-6);
-
-        assert!(
-            !rebuilt.set_pane_height_share(0, 0.5),
-            "the main pane is the reference"
-        );
-        assert!(!rebuilt.set_pane_height_share(2, 0.5));
-        assert!(!rebuilt.set_pane_height_share(1, f64::NAN));
-        assert!(rebuilt.set_pane_height_share(1, 1_000.0));
-        assert_eq!(
-            rebuilt.pane_height_share(1),
-            Some(crate::MAX_PANE_HEIGHT_SHARE)
-        );
-
-        let none = InputModifiers::default();
-        let _ = rebuilt.take_input_events();
-        assert!(rebuilt.input_target_key_down(
-            ChartFocusTarget::Separator(0),
-            ChartKey::Home,
-            none
-        ));
-        assert_eq!(
-            rebuilt.take_input_events(),
-            vec![ChartInputEvent::PanesResized]
-        );
     }
 
     #[test]
@@ -5843,32 +5547,6 @@ mod tests {
         assert_eq!(
             chart.take_input_events(),
             vec![ChartInputEvent::RemoveSeries(0)]
-        );
-    }
-
-    #[test]
-    fn keyboard_delete_of_an_indicator_output_reports_its_binding() {
-        let mut chart = chart();
-        let outputs = chart.add_indicator_kind(
-            0,
-            IndicatorKind::Bollinger {
-                period: 20,
-                deviation: 2.0,
-            },
-            None,
-        );
-        let [binding, _, lower] = outputs[..] else {
-            panic!("Bollinger bands publish three outputs");
-        };
-        chart.take_input_events();
-        chart.set_selected_series(Some(lower));
-        assert!(chart.input_key_down(ChartKey::Delete, InputModifiers::default(), false, 0.0));
-        assert!(!chart.has_indicator_bindings());
-        assert_eq!(chart.selected_series(), None);
-        assert_eq!(
-            chart.take_input_events(),
-            vec![ChartInputEvent::IndicatorRemoved(binding)],
-            "a host tracking the binding learns it is gone, and is not asked to remove a series"
         );
     }
 

@@ -59,9 +59,8 @@ and visible-range lookup, so several bars in one second are never assigned false
 `BarSequenceMapping` provides deterministic anchor rebasing when a sequence is prepended or rebuilt.
 The chart retires the sidecar when its last non-time footprint and dependent are removed, so a
 later time-only series cannot inherit stale logical labels.
-Non-time tip updates replace only the affected suffix and keep derived delta studies on the same
-logical row keys; capped series use the full path when retention can shift the prefix. Big-trades
-bubbles also use logical bar indices while their order grouping windows retain microsecond precision.
+Non-time tip updates replace only the affected suffix and keep derived dependents on the same
+logical row keys; capped series use the full path when retention can shift the prefix.
 Chart value snapshots and series queries expose the corresponding UTC-second label instead of the
 internal row key.
 Incremental replay and release performance evidence remain part of the B5 performance exit.
@@ -110,86 +109,15 @@ All modes keep the same range strip, POC outline, LOD rules, and bar summary. Th
 imbalance projection is computed per visible bar at frame time; it never rewrites the stored
 diagonal flags, which remain the values returned by `footprint_bar`.
 
-### Shared chart tape and derived studies
+### Shared chart tape
 
 `ChartEngine::add_trade_stream` creates one bounded stream keyed by a host instrument identity.
 The stream owns classification, canonical ordering, corrections, retention, and a monotonic revision;
-footprints, CVD, delta histograms, and big-trades indicators bind to that identity rather than
-retaining a second provider-event tape. CVD supports session, continuous, and anchored resets, and
-draws as candles by default: open at the value before the bar, high and low at the running
-intrabar Max/Min Delta added to that open, close at the bar's end. The line style instead draws one
-line through each bar's close. Delta
-dependents read final delta, Max/Min Delta, delta percentage, and bid/ask/unknown volumes from the
-same bars. `TradeStudyOptions` also carries the CVD line color and the up/down colors used by CVD
-candles and delta bars; an order-flow presentation takes one set for CVD and one for the delta
-histogram, and `reconfigure_order_flow_presentation` applies reset, style and color changes to the
-existing series without replaying the tape.
-
-Big trades (`ChartEngine::add_big_trades`, `big_trades.rs`) is a standalone indicator over any
-candlestick, bar, line, area, baseline, or footprint series. An exchange reports one aggressive order
-as several prints when it fills against several resting orders, so the indicator first rebuilds
-orders: consecutive prints with the same classified aggressor and session, each within the grouping
-window (default 1 ms) of the previous print, whose price never moves against the aggressor. Prints
-the stream cannot classify never start an order. The filter then runs on the rebuilt orders, so a
-large order filled as many small prints still qualifies. The automatic filter keeps orders strictly
-above the weak (95th), medium (98th), or strong (99.5th) percentile of the last 4096 completed
-orders, refreshed every 128 orders; the fixed filter keeps orders of at least a minimum volume.
-Tip appends continue the still-open order incrementally; corrections and replay seeks replay from
-the retained tape's sealed-history start state, preserving bubbles for released trades. Front
-eviction rebases or drops old bubbles. Changing grouping or filtering rebuilds from the available
-raw tape, so bubbles from sealed trades do not survive that options change. The newest 4096
-qualifying orders are retained.
-
-Each order draws one translucent circle with a side-colored outline at its volume-weighted price,
-area proportional to volume relative to the largest retained order, largest first so smaller orders
-stay on top. A sweep across several prices also draws a thin range line, and bubbles large enough
-to hold it show the compact order volume (`250`, `1.2k`). Bubbles are pane chrome above every
-series. Stream telemetry counts big-trades indicators as dependents.
-
-### Auction markers
-
-`add_auction_markers` binds a runtime-only marker set to the same canonical trade stream and a
-price series, with at most 16 marker sets per chart. Marks use ascending **per-tick canonical
-aggregator levels**, not visually merged display cells: changing `ticks_per_row` or imbalance
-rules in place leaves them unchanged. Each rule emits at most one mark per side and kind per
-bar. The last, still-forming bar is excluded unless `include_forming_bar` is true (default false).
-Replay shows only bars available at its clock; late prints repair the affected suffix and retention
-removes marks with their evicted bars. For late prints and rewritten host tape windows, time-bar
-repair starts at `partition_point(start_timestamp_micros <= earliest_changed).saturating_sub(1)`;
-non-time (trade-count, volume, range) repair starts at
-`partition_point(start_timestamp_micros < earliest_changed).saturating_sub(1)`.
-The strict comparison includes the bar before *all* equal-timestamp starts, which may itself
-contain a changed print; marks depend only on their own bar, so the suffix needs no earlier
-neighbour. Both rules clamp to bar zero and stay suffix-bounded even when the window shrinks.
-Prepending history and front eviction rebase all marks; sealing raw trades leaves derived
-bars and marks intact.
-The snapshot reports bar time, kind, high/low side, level
-price and qualifying volume. Marks are not clickable.
-
-- **Unfinished auction**: the high (last level) or low (first level) has both bid and ask volumes
-  strictly positive and each at least `min_side_volume` (default 0). When
-  `extend_until_revisited` is enabled (default false), a dashed ray reaches the first later bar
-  whose exact high/low range includes the level, or continues to the visible right edge.
-- **Exhaustion**: the high ask or low bid is positive, no greater than
-  `exhaustion_max_volume` (default 10), and strictly decreases toward the extreme over
-  `exhaustion_levels` canonical levels (default 3, allowed 2–8). Equal adjacent volumes fail.
-- **Absorption**: within `extreme_levels` levels of the low/high (default 2), bid/ask volume
-  respectively is at least `absorption_min_volume` (default 100) and at least
-  `absorption_ratio` times opposite volume (default 3). The close must be at least
-  `min_rejection_rows` canonical levels beyond the candidate toward the opposite side (default
-  1). The greatest qualifying aggressor volume wins, then the level nearest its extreme.
-
-The snapshot's `volume` is always the volume of the bar level the mark
-flags: an unfinished auction reports the sum of bid and ask volume at the unfilled extreme
-level; an exhaustion reports the aggressor-side volume of the exhausted extreme level (ask
-volume at the high, bid volume at the low); an absorption reports the aggressor-side volume of
-the winning level (bid volume at the low, ask volume at the high).
-
-Volumes and ratio must be finite and nonnegative; `extreme_levels` is 1–8 and
-`min_rejection_rows` is 0–8. `visible` defaults true and only affects painting. Unfinished
-auctions paint triangles, exhaustion circles, absorption framed squares with `ABS` labels when
-bar spacing is at least 6 CSS px, and extensions dashed lines. All lower through the common frame
-primitives on the bound series' price scale.
+footprints and trade-bound candlestick or bar series bind to that identity rather than retaining a
+second provider-event tape. Cumulative delta, delta histograms, big trades, and auction markers are
+no longer engine indicators: Aeris Script derives them on the platform side from the per-bar
+buy/sell volume, delta, footprint and tape it already provides. `reconfigure_order_flow_presentation`
+applies row size, imbalance and display changes to the existing footprint without replaying the tape.
 
 ## 4. Rendering and LOD
 
@@ -273,7 +201,7 @@ Every backend therefore receives exactly the same chosen LOD.
 ## 5. Storage, invalidation, and recovery
 
 One chart-level stream owns one canonical trade tape and one derived bar vector. A footprint series
-owns only visual options and a stream handle; CVD, delta, and big-trades dependents own no provider
+owns only visual options and a stream handle; Trade-bound ordinary bars own no provider
 tape.
 A bar owns sorted per-tick price levels; display grouping is applied only when presenting a bar.
 There is no renderer-side cluster cache. Tip append mutates only the active bar or appends one bar,
@@ -284,8 +212,7 @@ checkpoint. A rewritten bounded window replaces prints at or after its earliest 
 earlier sealed or raw history. Empty windows change nothing.
 
 Vectors and the trade-ID index reuse their allocated capacity. Raw-tape retention seals complete
-old bars and releases their trades while retaining their levels, session accounting and big-trades
-bubbles. The five-session and stream-byte budgets eventually evict the oldest sealed bars and their
+old bars and releases their trades while retaining their levels and session accounting. The five-session and stream-byte budgets eventually evict the oldest sealed bars and their
 dependent data together. Backfill can prepend older pages until history has been evicted, after
 which earlier pages are refused. Engine memory telemetry includes tape, levels, the ID index,
 sealed history and retained capacities.
@@ -304,9 +231,7 @@ The TypeScript package exposes a dedicated `footprint_series_api` from
 `chart.add_series("footprint", options)`. Its input is `footprint_trade`, not `series_data`; generic
 OHLC `set_data` is rejected for this kind. `fit_viewport()` opens the footprint view (the engine's
 `fit_footprint_viewport`). Queries expose bar OHLC, price levels, POC, final/Max/Min Delta, delta
-percentage, bid/ask/unknown/total volume, session delta, and stacked flags. Chart-level methods
-create CVD and delta dependents, `add_big_trades` returns a handle for options, snapshot, and
-removal, and stream methods query revision/telemetry. Data-change notifications use
+percentage, bid/ask/unknown/total volume, session delta, and stacked flags. Chart-level stream methods query revision/telemetry. Data-change notifications use
 `full` for replacement/historical reconstruction and `update` for a true tip update.
 
 Options cover tick size, ticks per row, time-bar interval/anchor or trade-count/volume/range construction, imbalance

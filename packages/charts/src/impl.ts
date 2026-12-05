@@ -29,9 +29,8 @@ import type {
   crosshair_action_request, crosshair_action_request_handler,
   any_series_options, backend_status, bars_info, chart_api, chart_context_handler, chart_context_params, chart_options, chart_state, chart_value_snapshot, comparison_legend_entry, data_changed_handler, dbl_click_handler,
   deep_partial, drawing_api, drawing_created_handler, drawing_info, drawing_kind, drawing_options,
-  depth_event_columns, depth_event_layer_options, depth_heatmap_options, depth_ladder_row, depth_options, depth_profile_options, depth_snapshot_columns, depth_study_snapshot, depth_update_columns,
-  drawing_point, drawing_tool_change_handler, drawing_interval, drawing_property_schema, drawing_kind_options, drawing_template, builtin_drawing_icon,
-  study_calendar_policy, previous_period, session_zones_config, session_zones_input,
+    drawing_point, drawing_tool_change_handler, drawing_interval, drawing_property_schema, drawing_kind_options, drawing_template, builtin_drawing_icon,
+  session_zones_config, session_zones_input,
   feature_series_kind, frame_stats,
   footprint_bar, footprint_series_api, footprint_series_options, footprint_trade, footprint_trade_columns,
   general_accessibility_snapshot, general_axis_api, general_axis_options, general_axis_presentation_options, general_brush_range, general_brush_snapshot, general_legend_snapshot, general_pane_composition, general_pane_composition_result, general_pane_options, general_reference_api, general_reference_options, general_reference_value, general_series_api, general_series_hit,
@@ -40,14 +39,13 @@ import type {
   box_plot_row, bubble_columns, bubble_row, bullet_row, category_box_columns, category_bullet_columns, category_waterfall_columns, waterfall_row, category_error_columns, category_heatmap_columns, category_range_columns, category_xy_columns, numeric_error_columns, numeric_heatmap_columns, numeric_range_columns, numeric_xy_columns,
   error_bar_row, general_matrix_columns, heatmap_grid_row, histogram_columns, histogram_row, matrix_row, range_area_row, temporal_error_columns, temporal_heatmap_columns, temporal_range_columns, temporal_xy_columns,
   ingestion_diagnostics,
-  handle_scale_options, handle_scroll_options, indicator_info, indicator_input_source, indicator_kind, indicator_output_style, indicator_schema, kinetic_scroll_options, pivot_kind, vwap_reset,
-  last_value_data, localization_options, logical_range,
+  handle_scale_options, handle_scroll_options, indicator_info, indicator_input_source, indicator_kind, indicator_output_style, indicator_schema, kinetic_scroll_options,   last_value_data, localization_options, logical_range,
   mismatch_direction, mouse_event_handler, mouse_event_params, ohlc_columns, ohlc_data, options_change_handler, pane_api, pane_geometry, price_line_api, price_line_options,
   persistence_restore_result, price_range, price_scale_api, price_scale_create_options,
   price_scale_info, price_scale_options, ring_source_layout,
   series_api, series_change_handler, series_data, series_kind,
   series_marker, series_marker_options, series_options, single_value_data, size_change_handler, time, time_range,
-  replay_change_handler, replay_clock_stats, replay_seek_stats, replay_state, replay_step, resample_boundary, resample_options, resampled_bar, study_annotations, synthetic_bar, synthetic_bar_options, trade_stream_stats,
+  replay_change_handler, replay_clock_stats, replay_seek_stats, replay_state, replay_step, resample_boundary, resample_options, resampled_bar, synthetic_bar, synthetic_bar_options, trade_stream_stats,
   profile_source, profile_request, profile_snapshot, naked_profile_level, tpo_request, tpo_snapshot, tpo_series_api, tpo_series_options,
   periodic_profile_presentation_request, periodic_profile_presentation_options,
   anchored_vwap_point, profile_drawing_options, profile_drawing_snapshot,
@@ -57,10 +55,7 @@ import type {
   trading_style_options, instrument_metadata, working_order, host_overlay_snapshot, host_event_hit,
   visible_logical_range_handler, visible_time_range_handler,
   volume_profile_indicator_api, volume_profile_indicator_options, volume_profile_indicator_snapshot,
-  options_volume_api, options_volume_row,
-  big_trades_api, big_trades_options, big_trades_snapshot,
-  auction_mark, auction_marker_options, auction_markers_api,
-  custom_study_definition, custom_study_fault_event, custom_study_binding_options,
+        custom_study_definition, custom_study_fault_event, custom_study_binding_options,
 } from "./types.js";
 import {
   DRAWING_KIND_TO_U8, FEATURE_KIND_TO_U8, KIND_TO_U8, LINE_STYLE_TO_U8, LINE_TYPE_TO_U8,
@@ -171,7 +166,6 @@ function same_time_range(a: time_range | null, b: time_range | null): boolean {
 
 /** Duration of the animated `scroll_to_position` ease (matches the reference smooth-scroll feel). */
 const SCROLL_ANIM_MS = 300;
-const EMPTY_UINT32 = new Uint32Array();
 
 /**
  * Whether the candle-close countdown timer should run: any series with `countdown_visible`
@@ -4390,8 +4384,6 @@ export class chart_impl implements chart_api {
   private removed = false;
   private readonly series_by_id = new Map<number, series_impl>();
   /** Options-volume column series → the removal of their whole study. */
-  private readonly options_volume_removers = new Map<number, () => void>();
-  private next_options_volume_id = 1;
   private readonly general_series_by_id = new Map<number, general_series_impl>();
   private readonly layout_series_by_id = new Map<number, layout_series_api>();
   private readonly layout_change_subscribers_by_id = new Map<number, Set<() => void>>();
@@ -5205,176 +5197,6 @@ export class chart_impl implements chart_api {
     return id;
   }
 
-  add_depth_stream(key: string, options: Partial<depth_options> = {}): number {
-    const id = this.wasm.add_depth_stream(key, JSON.stringify(options));
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "depth stream options were rejected by the engine");
-    }
-    return id;
-  }
-
-  depth_stream_id(key: string): number | null {
-    const id = this.wasm.depth_stream_id(key);
-    return id === 0 ? null : id;
-  }
-
-  remove_depth_stream(stream_id: number): boolean {
-    const removed = this.wasm.remove_depth_stream(stream_id);
-    if (removed) this.repaint();
-    return removed;
-  }
-
-  set_depth_snapshot_typed(stream_id: number, columns: depth_snapshot_columns): void {
-    const result = this.wasm.set_depth_snapshot_typed(
-      stream_id,
-      columns.timestamp_micros,
-      columns.sequence_high,
-      columns.sequence_low,
-      columns.bids.prices,
-      columns.bids.sizes,
-      columns.bids.order_counts ?? EMPTY_UINT32,
-      columns.asks.prices,
-      columns.asks.sizes,
-      columns.asks.order_counts ?? EMPTY_UINT32,
-    );
-    if (result !== "") throw new AerisChartsError("invalid_data", result);
-    this.repaint();
-  }
-
-  update_depth_typed(stream_id: number, columns: depth_update_columns): void {
-    const result = this.wasm.update_depth_typed(
-      stream_id,
-      columns.timestamps_micros,
-      columns.sequences.high,
-      columns.sequences.low,
-      columns.previous_sequences.high,
-      columns.previous_sequences.low,
-      columns.sides,
-      columns.prices,
-      columns.sizes,
-      columns.order_counts ?? EMPTY_UINT32,
-    );
-    if (result !== "") throw new AerisChartsError("invalid_data", result);
-    this.repaint();
-  }
-
-  depth_ladder(
-    stream_id: number,
-    levels_per_side: number,
-    minimum_size = 0,
-    max_distance_ticks?: number,
-  ): readonly depth_ladder_row[] | null {
-    return JSON.parse(this.wasm.depth_ladder_json(
-      stream_id,
-      levels_per_side,
-      minimum_size,
-      max_distance_ticks ?? 0xffffffff,
-    )) as depth_ladder_row[] | null;
-  }
-
-  depth_study(
-    stream_id: number,
-    levels_per_side: number,
-    minimum_size = 0,
-    max_distance_ticks?: number,
-  ): depth_study_snapshot | null {
-    return JSON.parse(this.wasm.depth_study_json(
-      stream_id,
-      levels_per_side,
-      minimum_size,
-      max_distance_ticks ?? 0xffffffff,
-    )) as depth_study_snapshot | null;
-  }
-
-  add_depth_heatmap(
-    stream_id: number,
-    options: Partial<depth_heatmap_options> & Pick<depth_heatmap_options, "price_min" | "price_max">,
-  ): number {
-    const id = this.wasm.add_depth_heatmap(stream_id, JSON.stringify(options));
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "depth heatmap options were rejected by the engine");
-    }
-    this.repaint();
-    return id;
-  }
-
-  remove_depth_heatmap(id: number): boolean {
-    const removed = this.wasm.remove_depth_heatmap(id);
-    if (removed) this.repaint();
-    return removed;
-  }
-
-  set_depth_events_typed(stream_id: number, columns: depth_event_columns): void {
-    const result = this.wasm.set_depth_events_typed(
-      stream_id,
-      columns.timestamps_micros,
-      columns.prices,
-      columns.sizes,
-      columns.sides,
-      columns.kinds,
-      columns.labels === undefined ? "" : JSON.stringify(columns.labels),
-    );
-    if (result !== "") throw new AerisChartsError("invalid_data", result);
-    this.repaint();
-  }
-
-  add_depth_event_layer(
-    stream_id: number,
-    options: Partial<depth_event_layer_options> = {},
-  ): number {
-    const id = this.wasm.add_depth_event_layer(stream_id, JSON.stringify(options));
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "depth event layer options were rejected by the engine");
-    }
-    this.repaint();
-    return id;
-  }
-
-  remove_depth_event_layer(id: number): boolean {
-    const removed = this.wasm.remove_depth_event_layer(id);
-    if (removed) this.repaint();
-    return removed;
-  }
-
-  add_depth_profile(
-    stream_id: number,
-    options: Partial<depth_profile_options> = {},
-  ): number {
-    const id = this.wasm.add_depth_profile(stream_id, JSON.stringify(options));
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "depth profile options were rejected by the engine");
-    }
-    this.repaint();
-    return id;
-  }
-
-  set_depth_profile_options(
-    id: number,
-    options: Partial<depth_profile_options>,
-  ): boolean {
-    const updated = this.wasm.set_depth_profile_options(id, JSON.stringify(options));
-    if (updated) this.repaint();
-    return updated;
-  }
-
-  remove_depth_profile(id: number): boolean {
-    const removed = this.wasm.remove_depth_profile(id);
-    if (removed) this.repaint();
-    return removed;
-  }
-
-  selected_depth_profile(): number | null {
-    const id = this.wasm.selected_depth_profile();
-    return id === 0 ? null : id;
-  }
-
-  select_depth_profile(id: number | null): boolean {
-    const before = this.wasm.selected_depth_profile();
-    if (!this.wasm.set_selected_depth_profile(id ?? 0)) return false;
-    if (this.wasm.selected_depth_profile() !== before) this.repaint();
-    return true;
-  }
-
   time_and_sales(
     stream_id: number,
     options: Partial<time_and_sales_options> = {},
@@ -5621,114 +5443,6 @@ export class chart_impl implements chart_api {
     this.repaint();
   }
 
-  add_cvd_series(
-    stream_id: number,
-    pane = 1,
-    reset: "session" | "continuous" | "anchored" = "session",
-    anchor_timestamp_micros = Number.NaN,
-    style: "line" | "candles" = "candles",
-  ): series_api {
-    const reset_code = reset === "session" ? 0 : reset === "continuous" ? 1 : 2;
-    const style_code = style === "line" ? 0 : 1;
-    const id = this.wasm.add_cvd_series(stream_id, pane, reset_code, anchor_timestamp_micros, style_code);
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "CVD series options were rejected by the engine");
-    }
-    const series = new series_impl(id, style === "line" ? "line" : "candlestick", this);
-    this.series_by_id.set(id, series);
-    this.emit_series_change(this.series_added_subs, series, this.pane_of_series(id));
-    this.repaint();
-    return series;
-  }
-
-  add_delta_series(stream_id: number, pane = 1): series_api {
-    const id = this.wasm.add_delta_series(stream_id, pane);
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "delta series options were rejected by the engine");
-    }
-    const series = new series_impl(id, "histogram", this);
-    this.series_by_id.set(id, series);
-    this.emit_series_change(this.series_added_subs, series, this.pane_of_series(id));
-    this.repaint();
-    return series;
-  }
-
-  add_big_trades(series: series_api | number, stream_id: number, options: Partial<big_trades_options> = {}): big_trades_api {
-    const series_id = typeof series === "number" ? series : series.id;
-    const id = this.wasm.add_big_trades(stream_id, series_id, JSON.stringify(options));
-    if (id === 0) {
-      throw new AerisChartsError("invalid_options", "invalid big-trades stream, price series, options, or indicator limit (16)");
-    }
-    let removed = false;
-    const read_options = (): big_trades_options => {
-      const result = removed ? null : JSON.parse(this.wasm.big_trades_options(id)) as big_trades_options | null;
-      if (result === null) throw new AerisChartsError("stale_handle", "big-trades indicator has been removed");
-      return result;
-    };
-    this.repaint();
-    return {
-      id,
-      options: read_options,
-      apply_options: (patch) => {
-        const merged = { ...read_options(), ...patch };
-        if (!this.wasm.set_big_trades_options(id, JSON.stringify(merged))) {
-          throw new AerisChartsError("invalid_options", "invalid big-trades options");
-        }
-        this.repaint();
-      },
-      snapshot: () => {
-        const result = removed ? null : JSON.parse(this.wasm.big_trades_snapshot(id)) as big_trades_snapshot | null;
-        if (result === null) throw new AerisChartsError("stale_handle", "big-trades indicator has been removed");
-        return result;
-      },
-      remove: () => {
-        if (removed) return;
-        if (this.wasm.remove_big_trades(id)) this.repaint();
-        removed = true;
-      },
-    };
-  }
-
-  add_auction_markers(
-    series: series_api | number,
-    stream_id: number,
-    options: Partial<auction_marker_options> = {},
-  ): auction_markers_api {
-    const series_id = typeof series === "number" ? series : series.id;
-    const id = this.wasm.add_auction_markers(stream_id, series_id, JSON.stringify(options));
-    if (id === 0) {
-      throw new AerisChartsError("invalid_options", "invalid auction marker stream, footprint series, options, or dependent limit");
-    }
-    let removed = false;
-    const read_options = (): auction_marker_options => {
-      const result = removed ? null : JSON.parse(this.wasm.auction_marker_options(id)) as auction_marker_options | null;
-      if (result === null) throw new AerisChartsError("stale_handle", "auction markers have been removed");
-      return result;
-    };
-    this.repaint();
-    return {
-      id,
-      options: read_options,
-      apply_options: (patch) => {
-        const merged = { ...read_options(), ...patch };
-        if (!this.wasm.set_auction_marker_options(id, JSON.stringify(merged))) {
-          throw new AerisChartsError("invalid_options", "invalid auction marker options");
-        }
-        this.repaint();
-      },
-      snapshot: () => {
-        const result = removed ? null : JSON.parse(this.wasm.auction_markers_snapshot(id)) as auction_mark[] | null;
-        if (result === null) throw new AerisChartsError("stale_handle", "auction markers have been removed");
-        return result;
-      },
-      remove: () => {
-        if (removed) return;
-        if (this.wasm.remove_auction_markers(id)) this.repaint();
-        removed = true;
-      },
-    };
-  }
-
   add_series(
     kind: "footprint",
     options?: Partial<any_series_options> & Partial<footprint_series_options>,
@@ -5885,111 +5599,6 @@ export class chart_impl implements chart_api {
     return series;
   }
 
-  add_custom_series(pane_view: custom_series_pane_view, options?: Partial<series_options>): series_api {
-    // Bind the hooks the view actually implements into a plain object (the host reads own
-    // properties; binding also pins `this` for class-instance views), then register — the same
-    // adaptation the primitive handles use.
-    const adapted: Record<string, unknown> = {};
-    for (const key of ["price_value_builder", "is_whitespace", "render", "destroy"] as const) {
-      const hook = pane_view[key];
-      if (typeof hook === "function") adapted[key] = hook.bind(pane_view);
-    }
-    if (typeof adapted.price_value_builder !== "function" || typeof adapted.render !== "function") {
-      throw new AerisChartsError(
-        "invalid_options",
-        "add_custom_series needs a pane view with `price_value_builder` and `render`",
-      );
-    }
-    // The first-series adoption mirrors add_series (the engine's construction-time series 0
-    // converts to Custom instead of leaving an empty built-in behind).
-    let id: number;
-    if (!this.next_extra_series && this.wasm.series_kind(0) !== undefined) {
-      this.next_extra_series = true;
-      id = this.wasm.add_custom_series(adapted, true);
-    } else {
-      this.next_extra_series = true;
-      id = this.wasm.add_custom_series(adapted, false);
-    }
-    if (id === 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "add_custom_series was rejected by the engine");
-    }
-    const series = new custom_series_impl(id, this);
-    this.series_by_id.set(id, series);
-    // reference createCustomSeriesDefinition: the view's defaultOptions merge UNDER the caller's.
-    const merged = { ...(pane_view.default_options ?? {}), ...(options ?? {}) } as Partial<series_options>;
-    if (Object.keys(merged).length > 0) series.apply_options(merged);
-    this.emit_series_change(this.series_added_subs, series, this.pane_of_series(id));
-    return series;
-  }
-
-  remove_series(series: series_api | general_series_api): void {
-    if (series instanceof general_series_impl) {
-      this.remove_general_series_handle(series);
-      return;
-    }
-    const impl = this.series_by_id.get(series.id);
-    // Ignore a foreign handle or one already removed (idempotent, matching reference leniency).
-    if (!impl) return;
-    const remove_study = this.options_volume_removers.get(series.id);
-    if (remove_study) {
-      remove_study();
-      return;
-    }
-    // Pane indices are captured BEFORE the engine tombstones: a removed series reports no pane,
-    // and the removal can cascade to derived indicator outputs living on other panes.
-    const pane_of = new Map<number, number>();
-    for (const id of this.series_by_id.keys()) pane_of.set(id, this.pane_of_series(id));
-    // The engine tombstones the primary series (id 0) safely, so no id is refused here. The
-    // tracked removal reports the series plus every derived indicator output dropped with it.
-    const dropped = this.wasm.remove_series_tracked(series.id);
-    if (dropped.length === 0) return;
-    for (const id of dropped) {
-      const handle = this.series_by_id.get(id);
-      if (!handle) continue;
-      handle.mark_removed();
-      this.series_by_id.delete(id);
-      this.emit_series_change(this.series_removed_subs, handle, pane_of.get(id) ?? 0);
-    }
-    this.sync_countdown_timer();
-    // The engine drops a removed series' ring with it, so the drain loop may now have nothing left
-    // to do.
-    this.sync_ring_drain_loop();
-    this.repaint();
-  }
-
-  series_order(): series_api[] {
-    const ids = JSON.parse(this.wasm.series_order_json()) as number[];
-    // Only ids with a live TS handle are returned; a series the package no longer tracks is skipped.
-    return ids
-      .map((id) => this.series_by_id.get(id))
-      .filter((s): s is series_impl => s !== undefined);
-  }
-
-  /**
-   * The live handle for an engine series id: the registered handle when one exists, otherwise a
-   * fresh handle adopted into the registry (the way `panes()`/`price_scale()` build handles on
-   * demand). Backs `pane_api.get_series`.
-   */
-  series_handle(id: number): series_impl {
-    let series = this.series_by_id.get(id);
-    if (series === undefined) {
-      const kind = this.wasm.series_kind(id) ?? KIND_TO_U8.candlestick;
-      if (kind === 7) {
-        const feature_kind = FEATURE_KIND_NAMES[this.wasm.feature_series_kind(id) ?? -1];
-        series = feature_kind === undefined
-          ? new series_impl(id, "candlestick", this)
-          : new feature_series_impl(id, feature_kind, this);
-      } else if (kind === 8) {
-        series = new footprint_series_impl(id, this);
-      } else if (kind === 9) {
-        series = new tpo_series_impl(id, this);
-      } else {
-        series = new series_impl(id, KIND_NAMES[kind] ?? "candlestick", this);
-      }
-      this.series_by_id.set(id, series);
-    }
-    return series;
-  }
 
   general_series_handle(id: number): general_series_impl | null {
     return this.general_series_by_id.get(id) ?? null;
@@ -6190,35 +5799,6 @@ export class chart_impl implements chart_api {
     this.repaint();
   }
 
-  set_study_calendar(boundaries: readonly resample_boundary[]): void {
-    if (!Array.isArray(boundaries) || boundaries.length > 20_000 ||
-      boundaries.some((b, i) => !Number.isSafeInteger(b.startTime) || !Number.isSafeInteger(b.endTime) ||
-        !Number.isSafeInteger(b.sessionId) || b.sessionId < 0 || b.endTime <= b.startTime ||
-        (i > 0 && boundaries[i - 1]!.endTime > b.startTime))) {
-      throw new AerisChartsError("invalid_options", "study calendar requires ordered, disjoint UTC spans (at most 20,000)");
-    }
-    if (!this.wasm.set_study_calendar_json(JSON.stringify(boundaries))) {
-      throw new AerisChartsError("invalid_options", "invalid study calendar boundaries");
-    }
-    this.repaint();
-  }
-
-  clear_study_calendar(): void {
-    this.wasm.clear_study_calendar();
-    this.repaint();
-  }
-
-  study_annotations(binding: series_api): study_annotations {
-    if (this.series_by_id.get(binding.id) !== binding) {
-      throw new AerisChartsError("invalid_handle", "study binding must be a live output of this chart");
-    }
-    const info = binding.indicator_info();
-    if (!info) throw new AerisChartsError("unsupported_operation", "series is not a study binding");
-    const result = JSON.parse(this.wasm.study_annotations_json(info.binding_id)) as study_annotations | { code: "invalid_handle" | "unsupported_operation"; error: string };
-    if ("error" in result) throw new AerisChartsError(result.code, result.error);
-    return result;
-  }
-
   resampled_bars(target: series_api): readonly resampled_bar[] | null {
     if (this.series_by_id.get(target.id) !== target) {
       throw new AerisChartsError("invalid_handle", "resampling target must be a live series from this chart");
@@ -6319,26 +5899,6 @@ export class chart_impl implements chart_api {
     return this.indicator_series(this.wasm.add_ema(source.id, Math.max(1, Math.floor(period))), options);
   }
 
-  add_bollinger(source: series_api, period: number, deviation = 2, options?: Partial<series_options>): [series_api, series_api, series_api] {
-    const ids = this.wasm.add_bollinger(source.id, Math.max(1, Math.floor(period)), deviation);
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid Bollinger configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options), this.indicator_series(ids[2]!, options)];
-  }
-
-  add_bollinger_with_source(source: series_api, input: indicator_input_source, period: number, deviation = 2, options?: Partial<series_options>): [series_api, series_api, series_api] {
-    const ids = this.wasm.add_bollinger_with_source(source.id, input, Math.max(1, Math.floor(period)), deviation);
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid Bollinger configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options), this.indicator_series(ids[2]!, options)];
-  }
-
-  add_rsi(source: series_api, period: number, options?: Partial<series_options>): series_api {
-    return this.indicator_series(this.wasm.add_rsi(source.id, Math.max(1, Math.floor(period))), options);
-  }
-
-  add_rsi_with_source(source: series_api, input: indicator_input_source, period: number, options?: Partial<series_options>): series_api {
-    return this.indicator_series(this.wasm.add_rsi_with_source(source.id, input, Math.max(1, Math.floor(period))), options);
-  }
-
   set_indicator_input_source(indicator: series_api, input: indicator_input_source): boolean {
     const updated = this.wasm.set_indicator_input_source(indicator.id, input);
     if (updated) this.repaint();
@@ -6352,80 +5912,10 @@ export class chart_impl implements chart_api {
     return schema;
   }
 
-  add_macd(source: series_api, fast: number, slow: number, signal: number, options?: Partial<series_options>): [series_api, series_api, series_api] {
-    const ids = this.wasm.add_macd(source.id, Math.max(1, Math.floor(fast)), Math.max(1, Math.floor(slow)), Math.max(1, Math.floor(signal)));
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid MACD configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options), this.indicator_series(ids[2]!, options)];
-  }
-
-  add_stochastic(source: series_api, k_period: number, d_period: number, options?: Partial<series_options>): [series_api, series_api] {
-    const ids = this.wasm.add_stochastic(source.id, Math.max(1, Math.floor(k_period)), Math.max(1, Math.floor(d_period)));
-    if (ids.length !== 2) throw new AerisChartsError("invalid_options", "invalid Stochastic configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options)];
-  }
-
-  add_atr(source: series_api, period: number, options?: Partial<series_options>): series_api {
-    return this.indicator_series(this.wasm.add_atr(source.id, Math.max(1, Math.floor(period))), options);
-  }
-
-  add_vwap(source: series_api, volume_source?: series_api | null, options?: Partial<series_options>): series_api {
-    return this.indicator_series(this.wasm.add_vwap(source.id, volume_source?.id ?? -1), options);
-  }
-
-  add_obv(source: series_api, volume_source: series_api, options?: Partial<series_options>): series_api {
-    return this.indicator_series(this.wasm.add_obv(source.id, volume_source.id), options);
-  }
-
-  add_relative_volume(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): series_api {
-    if (!Number.isInteger(period) || period < 1 || period > 1_000_000) {
-      throw new AerisChartsError("invalid_options", "Relative Volume period must be an integer from 1 to 1000000");
-    }
-    return this.indicator_series(this.wasm.add_relative_volume(source.id, volume_source.id, period), options);
-  }
-
-  add_cmf(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): series_api {
-    return this.indicator_series(
-      this.wasm.add_cmf(source.id, volume_source.id, Math.max(1, Math.floor(period))),
-      options,
-    );
-  }
-
-  add_mfi(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): series_api {
-    return this.indicator_series(
-      this.wasm.add_mfi(source.id, volume_source.id, Math.max(1, Math.floor(period))),
-      options,
-    );
-  }
-
   add_volume(source: series_api, period: number, volume_source: series_api, options?: Partial<series_options>): [series_api, series_api] {
     const ids = this.wasm.add_volume(source.id, volume_source.id, Math.max(1, Math.floor(period)));
     if (ids.length !== 2) throw new AerisChartsError("invalid_options", "invalid volume study configuration");
     return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options)];
-  }
-
-  add_vwap_bands(
-    source: series_api,
-    reset: vwap_reset = "session",
-    standard_deviation = 1,
-    percent = 10,
-    volume_source?: series_api | null,
-    options?: Partial<series_options>,
-  ): [series_api, series_api, series_api, series_api, series_api] {
-    const ids = this.wasm.add_vwap_bands(
-      source.id,
-      volume_source?.id ?? -1,
-      reset,
-      standard_deviation,
-      percent,
-    );
-    if (ids.length !== 5) throw new AerisChartsError("invalid_options", "invalid VWAP bands configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-      this.indicator_series(ids[3]!, options),
-      this.indicator_series(ids[4]!, options),
-    ];
   }
 
   add_volume_profile(source: series_api, volume_source: series_api, options: Partial<volume_profile_indicator_options> = {}): volume_profile_indicator_api {
@@ -6473,160 +5963,6 @@ export class chart_impl implements chart_api {
     };
   }
 
-  add_options_volume(rows: readonly options_volume_row[] = []): options_volume_api {
-    const id = this.next_options_volume_id++;
-    let generation = 0;
-    let removed = false;
-    let handles: series_impl[] = [];
-    const live = (): void => {
-      if (removed) throw new AerisChartsError("stale_handle", "options volume has been removed");
-    };
-    const check = (reason: string): void => {
-      if (reason !== "") throw new AerisChartsError("invalid_data", `options volume: ${reason}`);
-    };
-    const remove = (): void => {
-      if (removed) return;
-      removed = true;
-      const pane_of = new Map(handles.map((handle) => [handle.id, this.pane_of_series(handle.id)]));
-      this.wasm.remove_options_volume(id);
-      for (const handle of handles) {
-        this.options_volume_removers.delete(handle.id);
-        handle.mark_removed();
-        this.series_by_id.delete(handle.id);
-        this.emit_series_change(this.series_removed_subs, handle, pane_of.get(handle.id) ?? 0);
-      }
-      this.repaint();
-    };
-    const set_data = (next: readonly options_volume_row[]): void => {
-      live();
-      const times = new Float64Array(next.length);
-      const calls = new Float64Array(next.length);
-      const puts = new Float64Array(next.length);
-      next.forEach((row, index) => {
-        times[index] = row.time;
-        calls[index] = row.calls ?? Number.NaN;
-        puts[index] = row.puts ?? Number.NaN;
-      });
-      check(this.wasm.set_options_volume(id, ++generation, times, calls, puts));
-      if (handles.length === 0) {
-        handles = Array.from(this.wasm.options_volume_series(id), (series_id) => {
-          const handle = new series_impl(series_id, "histogram", this);
-          this.series_by_id.set(series_id, handle);
-          this.options_volume_removers.set(series_id, remove);
-          this.emit_series_change(this.series_added_subs, handle, this.pane_of_series(series_id));
-          return handle;
-        });
-      }
-      this.repaint();
-    };
-    set_data(rows);
-    return {
-      id,
-      set_data,
-      update: (row) => {
-        live();
-        check(this.wasm.update_options_volume(id, ++generation, row.time, row.calls, row.puts));
-        this.repaint();
-      },
-      series: () => {
-        live();
-        return [handles[0]!, handles[1]!];
-      },
-      visible: () => !removed && this.wasm.options_volume_visible(id),
-      set_visible: (visible) => {
-        live();
-        if (this.wasm.set_options_volume_visible(id, visible)) this.repaint();
-      },
-      remove,
-    };
-  }
-
-  add_vwma(source: series_api, period: number, volume_source?: series_api | null, options?: Partial<series_options>): series_api {
-    return this.indicator_series(
-      this.wasm.add_vwma(source.id, volume_source?.id ?? -1, Math.max(1, Math.floor(period))),
-      options,
-    );
-  }
-
-  add_cci(source: series_api, period: number, options?: Partial<series_options>): series_api {
-    return this.indicator_series(
-      this.wasm.add_cci(source.id, Math.max(1, Math.floor(period))),
-      options,
-    );
-  }
-
-  add_stochastic_rsi(source: series_api, rsi_period: number, stochastic_period: number, options?: Partial<series_options>): series_api {
-    return this.indicator_series(
-      this.wasm.add_stochastic_rsi(
-        source.id,
-        Math.max(1, Math.floor(rsi_period)),
-        Math.max(1, Math.floor(stochastic_period)),
-      ),
-      options,
-    );
-  }
-
-  add_donchian(source: series_api, period: number, options?: Partial<series_options>): [series_api, series_api, series_api] {
-    const ids = this.wasm.add_donchian(source.id, Math.max(1, Math.floor(period)));
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid Donchian configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-    ];
-  }
-
-  add_pivot_points(source: series_api, variant: pivot_kind = "standard", options?: Partial<series_options>): [series_api, series_api, series_api, series_api, series_api] {
-    const index = ({ standard: 1, fibonacci: 2, camarilla: 3, woodie: 4, demark: 5 } as const)[variant];
-    const ids = this.wasm.add_pivot_points(source.id, index);
-    if (ids.length !== 5) throw new AerisChartsError("invalid_options", "invalid pivot-point configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-      this.indicator_series(ids[3]!, options),
-      this.indicator_series(ids[4]!, options),
-    ];
-  }
-
-  add_keltner(source: series_api, period: number, multiplier = 2, options?: Partial<series_options>): [series_api, series_api, series_api] {
-    const ids = this.wasm.add_keltner(source.id, Math.max(1, Math.floor(period)), multiplier);
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid Keltner configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-    ];
-  }
-
-  add_adx_dmi(source: series_api, period: number, options?: Partial<series_options>): [series_api, series_api, series_api] {
-    const ids = this.wasm.add_adx_dmi(source.id, Math.max(1, Math.floor(period)));
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid ADX/DMI configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-    ];
-  }
-
-  add_parabolic_sar(source: series_api, options?: Partial<series_options>): series_api {
-    return this.indicator_series(this.wasm.add_parabolic_sar(source.id), options);
-  }
-
-  add_supertrend(source: series_api, period: number, multiplier = 3, options?: Partial<series_options>): series_api {
-    return this.indicator_series(
-      this.wasm.add_supertrend(source.id, Math.max(1, Math.floor(period)), multiplier),
-      options,
-    );
-  }
-
-  add_ichimoku(source: series_api, options?: Partial<series_options>): [series_api, series_api, series_api, series_api, series_api] {
-    const ids = this.wasm.add_ichimoku(source.id);
-    if (ids.length !== 5) throw new AerisChartsError("invalid_options", "invalid Ichimoku configuration");
-    const outputs = Array.from(ids).map((id) => this.indicator_series(id, options));
-    return outputs as [series_api, series_api, series_api, series_api, series_api];
-  }
-
   subscribe_crosshair_move(handler: mouse_event_handler): void {
     this.crosshair_subs.add(handler);
   }
@@ -6641,9 +5977,6 @@ export class chart_impl implements chart_api {
   }
   subscribe_chart_context(handler: chart_context_handler): void {
     this.chart_context_subs.add(handler);
-  }
-  unsubscribe_chart_context(handler: chart_context_handler): void {
-    this.chart_context_subs.delete(handler);
   }
   subscribe_dbl_click(handler: dbl_click_handler): void {
     this.dbl_click_subs.add(handler);
@@ -6689,6 +6022,111 @@ export class chart_impl implements chart_api {
   }
 
   /** A series' current pane index (0 fallback for a tombstoned/unknown id). */
+  add_custom_series(pane_view: custom_series_pane_view, options?: Partial<series_options>): series_api {
+    // Bind the hooks the view actually implements into a plain object (the host reads own
+    // properties; binding also pins `this` for class-instance views), then register — the same
+    // adaptation the primitive handles use.
+    const adapted: Record<string, unknown> = {};
+    for (const key of ["price_value_builder", "is_whitespace", "render", "destroy"] as const) {
+      const hook = pane_view[key];
+      if (typeof hook === "function") adapted[key] = hook.bind(pane_view);
+    }
+    if (typeof adapted.price_value_builder !== "function" || typeof adapted.render !== "function") {
+      throw new AerisChartsError(
+        "invalid_options",
+        "add_custom_series needs a pane view with `price_value_builder` and `render`",
+      );
+    }
+    // The first-series adoption mirrors add_series (the engine's construction-time series 0
+    // converts to Custom instead of leaving an empty built-in behind).
+    let id: number;
+    if (!this.next_extra_series && this.wasm.series_kind(0) !== undefined) {
+      this.next_extra_series = true;
+      id = this.wasm.add_custom_series(adapted, true);
+    } else {
+      this.next_extra_series = true;
+      id = this.wasm.add_custom_series(adapted, false);
+    }
+    if (id === 0xffffffff) {
+      throw new AerisChartsError("invalid_options", "add_custom_series was rejected by the engine");
+    }
+    const series = new custom_series_impl(id, this);
+    this.series_by_id.set(id, series);
+    // reference createCustomSeriesDefinition: the view's defaultOptions merge UNDER the caller's.
+    const merged = { ...(pane_view.default_options ?? {}), ...(options ?? {}) } as Partial<series_options>;
+    if (Object.keys(merged).length > 0) series.apply_options(merged);
+    this.emit_series_change(this.series_added_subs, series, this.pane_of_series(id));
+    return series;
+  }
+
+  remove_series(series: series_api | general_series_api): void {
+    if (series instanceof general_series_impl) {
+      this.remove_general_series_handle(series);
+      return;
+    }
+    const impl = this.series_by_id.get(series.id);
+    // Ignore a foreign handle or one already removed (idempotent, matching reference leniency).
+    if (!impl) return;
+    // Pane indices are captured BEFORE the engine tombstones: a removed series reports no pane,
+    // and the removal can cascade to derived indicator outputs living on other panes.
+    const pane_of = new Map<number, number>();
+    for (const id of this.series_by_id.keys()) pane_of.set(id, this.pane_of_series(id));
+    // The engine tombstones the primary series (id 0) safely, so no id is refused here. The
+    // tracked removal reports the series plus every derived indicator output dropped with it.
+    const dropped = this.wasm.remove_series_tracked(series.id);
+    if (dropped.length === 0) return;
+    for (const id of dropped) {
+      const handle = this.series_by_id.get(id);
+      if (!handle) continue;
+      handle.mark_removed();
+      this.series_by_id.delete(id);
+      this.emit_series_change(this.series_removed_subs, handle, pane_of.get(id) ?? 0);
+    }
+    this.sync_countdown_timer();
+    // The engine drops a removed series' ring with it, so the drain loop may now have nothing left
+    // to do.
+    this.sync_ring_drain_loop();
+    this.repaint();
+  }
+
+  /**
+   * The live handle for an engine series id: the registered handle when one exists, otherwise a
+   * fresh handle adopted into the registry (the way `panes()`/`price_scale()` build handles on
+   * demand). Backs `pane_api.get_series`.
+   */
+  series_handle(id: number): series_impl {
+    let series = this.series_by_id.get(id);
+    if (series === undefined) {
+      const kind = this.wasm.series_kind(id) ?? KIND_TO_U8.candlestick;
+      if (kind === 7) {
+        const feature_kind = FEATURE_KIND_NAMES[this.wasm.feature_series_kind(id) ?? -1];
+        series = feature_kind === undefined
+          ? new series_impl(id, "candlestick", this)
+          : new feature_series_impl(id, feature_kind, this);
+      } else if (kind === 8) {
+        series = new footprint_series_impl(id, this);
+      } else if (kind === 9) {
+        series = new tpo_series_impl(id, this);
+      } else {
+        series = new series_impl(id, KIND_NAMES[kind] ?? "candlestick", this);
+      }
+      this.series_by_id.set(id, series);
+    }
+    return series;
+  }
+
+  series_order(): series_api[] {
+    const ids = JSON.parse(this.wasm.series_order_json()) as number[];
+    // Only ids with a live TS handle are returned; a series the package no longer tracks is skipped.
+    return ids
+      .map((id) => this.series_by_id.get(id))
+      .filter((s): s is series_impl => s !== undefined);
+  }
+
+  unsubscribe_chart_context(handler: chart_context_handler): void {
+    this.chart_context_subs.delete(handler);
+  }
+
   private pane_of_series(id: number): number {
     return undef_to_null(this.wasm.series_pane_index(id)) ?? 0;
   }
@@ -6909,92 +6347,6 @@ export class chart_impl implements chart_api {
     return JSON.parse(value) as drawing_kind_options;
   }
 
-  private validate_structure_pivots(left: number, right: number): void {
-    if (![left, right].every((value) => Number.isInteger(value) && value >= 1 && value <= 50)) {
-      throw new AerisChartsError("invalid_options", "structure pivot left and right must be integers from 1 to 50");
-    }
-  }
-  add_swing_points(source: series_api, left = 5, right = 5, options?: Partial<series_options>): [series_api, series_api] {
-    this.validate_structure_pivots(left, right);
-    const ids = this.wasm.add_swing_points(source.id, left, right);
-    if (ids.length !== 2) throw new AerisChartsError("invalid_options", "invalid Swing Points source or configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options)];
-  }
-  private validate_study_calendar_policy(calendar: study_calendar_policy): void {
-    if (calendar !== "utc" && calendar !== "host") {
-      throw new AerisChartsError("invalid_options", "study calendar must be utc or host");
-    }
-  }
-  add_session_levels(source: series_api, calendar: study_calendar_policy = "utc", options?: Partial<series_options>): [series_api, series_api] {
-    this.validate_study_calendar_policy(calendar);
-    const ids = this.wasm.add_session_levels(source.id, calendar);
-    if (ids.length !== 2) throw new AerisChartsError("invalid_options", "invalid Session Levels source or configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options)];
-  }
-  add_previous_period_levels(
-    source: series_api, period: previous_period = "day", calendar: study_calendar_policy = "utc",
-    options?: Partial<series_options>,
-  ): [series_api, series_api, series_api] {
-    if (!["day", "week", "month"].includes(period)) {
-      throw new AerisChartsError("invalid_options", "previous period must be day, week, or month");
-    }
-    this.validate_study_calendar_policy(calendar);
-    const ids = this.wasm.add_previous_period_levels(source.id, period, calendar);
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid Previous Period Levels source or configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-    ];
-  }
-  add_opening_range(
-    source: series_api, duration_seconds: number, calendar: study_calendar_policy = "utc",
-    options?: Partial<series_options>,
-  ): [series_api, series_api, series_api] {
-    if (!Number.isInteger(duration_seconds) || duration_seconds < 1 || duration_seconds > 0xffffffff) {
-      throw new AerisChartsError("invalid_options", "opening range duration_seconds must be a positive u32 integer");
-    }
-    this.validate_study_calendar_policy(calendar);
-    const ids = this.wasm.add_opening_range(source.id, duration_seconds, calendar);
-    if (ids.length !== 3) throw new AerisChartsError("invalid_options", "invalid Opening Range source or configuration");
-    return [
-      this.indicator_series(ids[0]!, options),
-      this.indicator_series(ids[1]!, options),
-      this.indicator_series(ids[2]!, options),
-    ];
-  }
-  add_adr_levels(
-    source: series_api, period = 14, calendar: study_calendar_policy = "utc",
-    options?: Partial<series_options>,
-  ): [series_api, series_api] {
-    if (!Number.isInteger(period) || period < 1) {
-      throw new AerisChartsError("invalid_options", "ADR period must be a positive integer");
-    }
-    this.validate_study_calendar_policy(calendar);
-    const ids = this.wasm.add_adr_levels(source.id, period, calendar);
-    if (ids.length !== 2) throw new AerisChartsError("invalid_options", "invalid ADR Levels source or configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options)];
-  }
-  add_twap(source: series_api, reset: vwap_reset = "session", options?: Partial<series_options>): series_api {
-    if (!["session", "weekly", "monthly"].includes(reset)) {
-      throw new AerisChartsError("invalid_options", "TWAP reset must be session, weekly, or monthly");
-    }
-    return this.indicator_series(this.wasm.add_twap(source.id, reset), options);
-  }
-  add_squeeze_momentum(
-    source: series_api, bb_period = 20, bb_mult = 2, kc_period = 20, kc_mult = 1.5,
-    options?: Partial<series_options>,
-  ): [series_api, series_api] {
-    const ids = this.wasm.add_squeeze_momentum(
-      source.id,
-      Math.max(1, Math.floor(bb_period)),
-      bb_mult,
-      Math.max(1, Math.floor(kc_period)),
-      kc_mult,
-    );
-    if (ids.length !== 2) throw new AerisChartsError("invalid_options", "invalid Squeeze Momentum configuration");
-    return [this.indicator_series(ids[0]!, options), this.indicator_series(ids[1]!, options)];
-  }
   set_session_zones(config: session_zones_input): void {
     const parse_hhmm = (value: string, label: string): number => {
       const m = /^(\d{2}):(\d{2})$/.exec(value.trim());

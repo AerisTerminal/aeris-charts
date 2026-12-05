@@ -72,28 +72,14 @@ fn add_indicator_set(chart: &mut ChartEngine, name: &str) {
         "sma" => {
             chart.add_sma(0, 20);
         }
-        "rsi" => {
-            chart.add_rsi(0, 14);
-        }
-        "macd" => {
-            chart.add_macd(0, 12, 26, 9);
-        }
-        "atr" => {
-            chart.add_atr(0, 14);
-        }
-        "vwap" => {
-            chart.add_vwap(0, None);
+        "ema" => {
+            chart.add_ema(0, 20);
         }
         "all" => {
             chart.add_sma(0, 20);
             chart.add_ema(0, 20);
-            chart.add_bollinger(0, 20, 2.0);
-            chart.add_rsi(0, 14);
-            chart.add_macd(0, 12, 26, 9);
-            chart.add_stochastic(0, 14, 3);
-            chart.add_atr(0, 14);
-            chart.add_vwap(0, None);
-            chart.add_supertrend(0, 10, 3.0);
+            chart.add_sma(0, 50);
+            chart.add_ema(0, 50);
         }
         _ => unreachable!("known benchmark indicator set"),
     }
@@ -103,7 +89,7 @@ fn indicator_current_rows() -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for points in [10_000, 100_000, 1_000_000] {
         let columns = generate(points, SEED);
-        for indicator in ["none", "sma", "rsi", "macd", "atr", "vwap", "all"] {
+        for indicator in ["none", "sma", "ema", "all"] {
             let mut chart = ChartEngine::new(1280.0, 720.0, 1.0);
             install(&mut chart, &columns);
             add_indicator_set(&mut chart, indicator);
@@ -130,7 +116,7 @@ fn indicator_batch_rows() -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for points in [10_000, 100_000, 1_000_000] {
         let columns = generate(points, SEED);
-        for indicator in ["none", "sma", "rsi", "macd", "atr", "vwap", "all"] {
+        for indicator in ["none", "sma", "ema", "all"] {
             for batch_size in [1, 10, 100, 1_000, 10_000] {
                 let mut chart = ChartEngine::new(1280.0, 720.0, 1.0);
                 install(&mut chart, &columns);
@@ -175,19 +161,19 @@ fn indicator_scaling_rows() -> Vec<serde_json::Value> {
         for index in 0..count {
             match index % 5 {
                 0 => {
-                    chart.add_rsi(0, 14);
+                    chart.add_sma(0, 20);
                 }
                 1 => {
-                    chart.add_macd(0, 12, 26, 9);
+                    chart.add_ema(0, 20);
                 }
                 2 => {
-                    chart.add_atr(0, 14);
+                    chart.add_sma(0, 50);
                 }
                 3 => {
-                    chart.add_vwap(0, None);
+                    chart.add_ema(0, 50);
                 }
                 _ => {
-                    chart.add_ema(0, 20);
+                    chart.add_sma(0, 10);
                 }
             }
         }
@@ -225,7 +211,7 @@ fn indicator_source_scaling_rows() -> Vec<serde_json::Value> {
                     &columns.close,
                 )
                 .unwrap();
-            chart.add_rsi(source, 14);
+            chart.add_ema(source, 14);
         }
         let time = *columns.times.last().unwrap();
         let close = *columns.close.last().unwrap();
@@ -249,7 +235,7 @@ fn memory_density_rows() -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for points in [10_000, 100_000, 1_000_000] {
         let columns = generate(points, SEED);
-        for indicator in ["none", "rsi", "macd", "all"] {
+        for indicator in ["none", "ema", "all"] {
             let mut chart = ChartEngine::new(1280.0, 720.0, 1.0);
             let started = Instant::now();
             install(&mut chart, &columns);
@@ -311,7 +297,7 @@ fn historical_correction_rows() -> Vec<serde_json::Value> {
     let mut rows = Vec::new();
     for points in [100_000, 1_000_000] {
         let columns = generate(points, SEED);
-        for indicator in ["rsi", "all"] {
+        for indicator in ["ema", "all"] {
             let mut chart = ChartEngine::new(1280.0, 720.0, 1.0);
             install(&mut chart, &columns);
             add_indicator_set(&mut chart, indicator);
@@ -431,7 +417,7 @@ fn retention_and_lifecycle() -> serde_json::Value {
     let columns = generate(100_000, SEED);
     let mut chart = ChartEngine::new(1280.0, 720.0, 1.0);
     install(&mut chart, &columns);
-    chart.add_rsi(0, 14);
+    chart.add_ema(0, 14);
     let before = chart.memory_usage();
     chart.set_series_max_points(0, Some(10_000));
     let retained = chart.memory_usage();
@@ -443,7 +429,7 @@ fn retention_and_lifecycle() -> serde_json::Value {
     for _ in 0..20 {
         let mut cycle = ChartEngine::new(1280.0, 720.0, 1.0);
         install(&mut cycle, &cycle_columns);
-        cycle.add_rsi(0, 14);
+        cycle.add_ema(0, 14);
     }
     json!({
         "loaded_rows": 100_000,

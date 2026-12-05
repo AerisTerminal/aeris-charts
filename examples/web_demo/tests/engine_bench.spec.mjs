@@ -239,7 +239,7 @@ test("indicator benchmark: 1M RSI current/batch latency and linear-memory delta"
     const source = window.__chart.add_series("line", { visible: false });
     source.set_data_typed({ times, open: values, high: values, low: values, close: values });
     const before_indicator_bytes = window.__chart.frame_stats().memory_bytes;
-    window.__chart.add_rsi(source, 14, { visible: false });
+    window.__chart.add_sma(source, 14, { visible: false });
     const after_indicator_bytes = window.__chart.frame_stats().memory_bytes;
 
     const small_times = new Float64Array([t0, t0 + 60]);

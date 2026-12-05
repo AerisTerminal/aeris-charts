@@ -1,73 +1,13 @@
 # Indicator titles, generated in the chart language unless the host sets its own title.
 # Acronym titles may keep the acronym in every language.
-swing_points = Swing Points {left} {right}
-session_levels = Session Levels
-previous_day_levels = Previous Day Levels
-previous_week_levels = Previous Week Levels
-previous_month_levels = Previous Month Levels
-opening_range = Opening Range {seconds}s
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = Stochastic RSI {rsi_period} {stochastic_period}
-donchian = Donchian {period}
-pivot_points_standard = Pivot Points Standard
-pivot_points_fibonacci = Pivot Points Fibonacci
-pivot_points_camarilla = Pivot Points Camarilla
-pivot_points_woodie = Pivot Points Woodie
-pivot_points_demark = Pivot Points DeMark
-keltner = Keltner {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = Parabolic SAR
-supertrend = SuperTrend {period} {multiplier}
-ichimoku = Ichimoku
-bollinger = Bollinger {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = Stochastic {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = Relative Volume {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = Volume
-vwap_bands = VWAP Bands
 
 # Titles of individual output series.
 # `{average}` is the SMA or EMA acronym.
 volume_average = Volume {average} {period}
 
 # Output labels in legends and host settings. English shows the stored output name itself.
-output_swing_high = swing_high
-output_swing_low = swing_low
-output_high = high
-output_low = low
-output_close = close
-output_mid = mid
-output_upper = Upper
-output_basis = Basis
-output_lower = Lower
-output_pivot = Pivot
-output_conversion = Conversion
-output_base = Base
-output_leading_a = Leading A
-output_leading_b = Leading B
-output_lagging = Lagging
-output_signal = Signal
-output_histogram = Histogram
 output_volume = Volume
-output_std_upper = Std Upper
-output_std_lower = Std Lower
-output_percent_upper = % Upper
-output_percent_lower = % Lower
-output_stoch_rsi = Stoch RSI
-output_supertrend = SuperTrend
-output_relative_volume = Relative Volume
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = Squeeze Momentum {bb_period} {kc_period}
-output_momentum = Momentum
-output_squeeze = Squeeze

@@ -5,9 +5,6 @@
 
 use super::*;
 use crate::custom_studies::{CustomBinding, CustomBindingState};
-use aeris_charts_indicators::structure_studies::{StructureStudy, StructureStudyKind};
-use aeris_charts_indicators::study_annotations::StudyAnnotations;
-use aeris_charts_indicators::{SessionSource, SessionStudy, SessionStudyState};
 use std::borrow::Cow;
 
 /// Scalar source selected by a study.  The aggregate sources are calculated from the source
@@ -49,22 +46,6 @@ pub enum IndicatorParameterType {
     Source,
     Series,
     Choice,
-}
-
-/// Session policy selected by calendar-aware studies. No timezone is inferred from the host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StudyCalendarPolicy {
-    Utc,
-    Host,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PreviousPeriod {
-    Day,
-    Week,
-    Month,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -141,104 +122,12 @@ pub enum IndicatorKind {
     Ema {
         period: usize,
     },
-    Vwma {
-        period: usize,
-    },
-    Cci {
-        period: usize,
-    },
-    StochasticRsi {
-        rsi_period: usize,
-        stochastic_period: usize,
-    },
-    Donchian {
-        period: usize,
-    },
-    PivotPoints {
-        variant: aeris_charts_indicators::PivotKind,
-    },
-    Keltner {
-        period: usize,
-        multiplier: f64,
-    },
-    AdxDmi {
-        period: usize,
-    },
-    ParabolicSar,
-    SuperTrend {
-        period: usize,
-        multiplier: f64,
-    },
-    Ichimoku,
-    Bollinger {
-        period: usize,
-        deviation: f64,
-    },
-    Rsi {
-        period: usize,
-    },
-    Macd {
-        fast: usize,
-        slow: usize,
-        signal: usize,
-    },
-    Stochastic {
-        k_period: usize,
-        d_period: usize,
-    },
-    Atr {
-        period: usize,
-    },
-    Vwap,
-    Obv,
-    RelativeVolume {
-        period: usize,
-    },
-    Cmf {
-        period: usize,
-    },
-    Mfi {
-        period: usize,
-    },
     Volume {
         period: usize,
         /// Smooths the volume average exponentially instead of over a simple window. Earlier
         /// saved definitions carry no flag and keep the simple average.
         #[serde(default)]
         exponential: bool,
-    },
-    VwapBands {
-        reset: aeris_charts_indicators::VwapReset,
-        standard_deviation: f64,
-        percent: f64,
-    },
-    Twap {
-        reset: aeris_charts_indicators::VwapReset,
-    },
-    SqueezeMomentum {
-        bb_period: usize,
-        bb_mult: f64,
-        kc_period: usize,
-        kc_mult: f64,
-    },
-    AdrLevels {
-        period: usize,
-        calendar: StudyCalendarPolicy,
-    },
-    SwingPoints {
-        left: usize,
-        right: usize,
-    },
-    SessionLevels {
-        calendar: StudyCalendarPolicy,
-    },
-    PreviousPeriodLevels {
-        period: PreviousPeriod,
-        calendar: StudyCalendarPolicy,
-    },
-    OpeningRange {
-        duration_seconds: u32,
-        calendar: StudyCalendarPolicy,
     },
     Custom {
         type_id: String,
@@ -249,100 +138,15 @@ pub enum IndicatorKind {
 }
 
 impl IndicatorKind {
-    /// Resolve the browser's legacy name/period/deviation schema query to an engine definition.
-    /// The implicit (14, 2) query uses each study's canonical defaults. Legacy
-    /// period/deviation overrides apply only to kinds whose mapping uses those arguments;
-    /// multi-period kinds with fixed canonical parameters ignore the period argument.
-    pub fn schema_definition(kind: &str, period: usize, deviation: f64) -> Option<Self> {
-        use aeris_charts_indicators::{PivotKind, VwapReset};
+    /// Resolve the browser's legacy name/period schema query to an engine definition. The
+    /// deviation argument is accepted for compatibility; no remaining built-in study uses it.
+    pub fn schema_definition(kind: &str, period: usize, _deviation: f64) -> Option<Self> {
         Some(match kind {
-            "swing_points" => Self::SwingPoints { left: 5, right: 5 },
-            "session_levels" => Self::SessionLevels {
-                calendar: StudyCalendarPolicy::Utc,
-            },
-            "previous_period_levels" => Self::PreviousPeriodLevels {
-                period: PreviousPeriod::Day,
-                calendar: StudyCalendarPolicy::Utc,
-            },
-            "opening_range" => Self::OpeningRange {
-                duration_seconds: 1800,
-                calendar: StudyCalendarPolicy::Utc,
-            },
             "sma" => Self::Sma { period },
             "ema" => Self::Ema { period },
-            "vwma" => Self::Vwma { period },
-            "cci" => Self::Cci { period },
-            "stochastic_rsi" => Self::StochasticRsi {
-                rsi_period: period,
-                stochastic_period: period,
-            },
-            "donchian" => Self::Donchian { period },
-            "pivot_points" => Self::PivotPoints {
-                variant: match period {
-                    1 => PivotKind::Standard,
-                    2 => PivotKind::Fibonacci,
-                    3 => PivotKind::Camarilla,
-                    4 => PivotKind::Woodie,
-                    5 => PivotKind::DeMark,
-                    _ => return None,
-                },
-            },
-            "keltner" => Self::Keltner {
-                period,
-                multiplier: deviation,
-            },
-            "adx_dmi" => Self::AdxDmi { period },
-            "parabolic_sar" => Self::ParabolicSar,
-            "supertrend" => Self::SuperTrend {
-                period,
-                // The legacy query's implicit 2.0 is not SuperTrend's own 3.0 default.
-                multiplier: if deviation == 2.0 { 3.0 } else { deviation },
-            },
-            "ichimoku" => Self::Ichimoku,
-            "bollinger" => Self::Bollinger { period, deviation },
-            "rsi" => Self::Rsi { period },
-            "macd" => Self::Macd {
-                fast: if period == 14 { 12 } else { period },
-                slow: if period == 14 {
-                    26
-                } else {
-                    period.saturating_mul(2)
-                },
-                signal: if period == 14 { 9 } else { period },
-            },
-            "stochastic" => Self::Stochastic {
-                k_period: period,
-                d_period: if period == 14 { 3 } else { period },
-            },
-            "atr" => Self::Atr { period },
-            "vwap" => Self::Vwap,
-            "obv" => Self::Obv,
-            "relative_volume" => Self::RelativeVolume { period },
-            "cmf" => Self::Cmf { period },
-            "mfi" => Self::Mfi { period },
             "volume" => Self::Volume {
                 period,
                 exponential: false,
-            },
-            "vwap_bands" => Self::VwapBands {
-                reset: VwapReset::Session,
-                // The legacy TS query supplies 2.0 even with no arguments, whereas the
-                // study's own default is 1.0. Other values remain explicit overrides.
-                standard_deviation: if deviation == 2.0 { 1.0 } else { deviation },
-                percent: 10.0,
-            },
-            "twap" => Self::Twap {
-                reset: VwapReset::Session,
-            },
-            "squeeze_momentum" => Self::SqueezeMomentum {
-                bb_period: if period == 14 { 20 } else { period },
-                bb_mult: deviation,
-                kc_period: if period == 14 { 20 } else { period },
-                kc_mult: 1.5,
-            },
-            "adr_levels" => Self::AdrLevels {
-                period,
-                calendar: StudyCalendarPolicy::Utc,
             },
             _ => return None,
         })
@@ -361,7 +165,7 @@ pub struct IndicatorBindingInfo {
     pub kind: IndicatorKind,
     pub source: SeriesId,
     pub source_input: IndicatorInputSource,
-    /// Parallel volume column source for VWAP; `None` means unit weights.
+    /// Parallel volume column source for the Volume study; `None` means no volume column.
     pub volume_source: Option<SeriesId>,
     /// Higher-timeframe bucket interval in seconds when bound as a non-repainting MTF indicator.
     pub mtf_interval_seconds: Option<u32>,
@@ -376,39 +180,14 @@ pub(crate) struct IndicatorBinding {
     pub(crate) source_input: IndicatorInputSource,
     pub(crate) kind: IndicatorKind,
     pub(crate) outputs: Vec<SeriesId>,
-    /// Parallel volume column source (VWAP); `None` = unit weights.
+    /// Parallel volume column source (Volume); `None` = no volume column.
     pub(crate) volume_source: Option<SeriesId>,
     /// Optional higher-timeframe resampling interval in seconds (non-repainting stepped projection).
     pub(crate) mtf_interval_seconds: Option<u32>,
-    /// Structural-study geometry is binding-owned, never a synthetic output series.
-    pub(crate) annotations: Option<StudyAnnotations>,
-    /// Incremental OHLC scanner for structure studies; its history is not persisted.
-    pub(crate) structure: Option<StructureStudy>,
-    pub(crate) session: Option<SessionStudyState>,
-    pub(crate) calendar: Option<StudyCalendarPolicy>,
     pub(crate) runtime: BindingRuntime,
     pub(crate) source_generation: u64,
     pub(crate) volume_generation: Option<u64>,
     pub(crate) inputs: BindingInputs,
-    /// Sorted UTC timestamps where a new period/session begins for segmented studies
-    /// (Pivot Points, Session Levels, Previous Period Levels, Opening Range, VWAP Bands).
-    pub(crate) segment_break_times: Vec<i64>,
-}
-
-/// Fill policy between an indicator output and its companion lower/opposite band.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum BandFillMode {
-    /// Uniform translucent fill using the upper output's resolved color at `alpha`.
-    Uniform { alpha: f64 },
-    /// Two-tone cloud fill (e.g. Ichimoku Kumo), splitting cleanly at exact crossover intersections.
-    Directional { bullish: Color, bearish: Color },
-}
-
-/// Shared engine descriptor for a band or cloud fill emitted underneath the strokes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct BandFillSpec {
-    pub(crate) companion: SeriesId,
-    pub(crate) mode: BandFillMode,
 }
 
 /// A binding's derived price input (HL2 and the other averages) and its volume aligned to the
@@ -619,7 +398,6 @@ pub struct IndicatorInfo {
     pub kind: Cow<'static, str>,
     pub parameters: IndicatorParameters,
     pub period: usize,
-    pub deviation: Option<f64>,
     pub source: SeriesId,
     pub source_input: IndicatorInputSource,
     pub volume_source: Option<SeriesId>,
@@ -637,35 +415,14 @@ pub struct IndicatorInfo {
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct IndicatorParameters {
-    pub calendar: Option<StudyCalendarPolicy>,
-    pub previous_period: Option<PreviousPeriod>,
-    pub duration_seconds: Option<u32>,
-    pub left: Option<usize>,
-    pub right: Option<usize>,
     pub period: Option<usize>,
-    pub pivot_kind: Option<aeris_charts_indicators::PivotKind>,
-    pub deviation: Option<f64>,
-    pub fast: Option<usize>,
-    pub slow: Option<usize>,
-    pub signal: Option<usize>,
-    pub k_period: Option<usize>,
-    pub d_period: Option<usize>,
-    pub reset: Option<aeris_charts_indicators::VwapReset>,
-    pub standard_deviation: Option<f64>,
-    pub percent: Option<f64>,
     pub exponential: Option<bool>,
     pub custom: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 fn indicator_default_line_width(kind: &IndicatorKind, output_index: usize) -> f64 {
-    // The volume average and cloud/band guide edges are thin guides, like EMA.
+    // The volume average is a thin guide, like EMA.
     if matches!(kind, IndicatorKind::Volume { .. }) && output_index == 1 {
-        return 1.0;
-    }
-    if matches!(kind, IndicatorKind::Ichimoku) && matches!(output_index, 2 | 3) {
-        return 1.0;
-    }
-    if matches!(kind, IndicatorKind::VwapBands { .. }) && output_index > 0 {
         return 1.0;
     }
     if matches!(kind, IndicatorKind::Ema { .. }) {
@@ -702,468 +459,31 @@ const MA_PALETTE: [SeriesDefaultColor; 6] = [
 ];
 
 fn is_moving_average_kind(kind: &IndicatorKind) -> bool {
-    matches!(
-        kind,
-        IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } | IndicatorKind::Vwma { .. }
-    )
+    matches!(kind, IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. })
 }
 
 fn indicator_default_color(
     kind: &IndicatorKind,
     output_index: usize,
     ma_cycle_index: usize,
-) -> (Option<MarketTone>, Option<SeriesDefaultColor>) {
+) -> Option<SeriesDefaultColor> {
     const AMBER: SeriesDefaultColor = SeriesDefaultColor::Themed {
         dark: Color::rgb(0xff, 0x98, 0x00),
         light: Color::rgb(0xe6, 0x51, 0x00),
     };
-    const GOLD: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0xff, 0xca, 0x28),
-        light: Color::rgb(0xd9, 0x77, 0x06),
-    };
-    const PURPLE: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0xab, 0x47, 0xbc),
-        light: Color::rgb(0x8e, 0x24, 0xaa),
-    };
-    const CYAN: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0x26, 0xc6, 0xda),
-        light: Color::rgb(0x00, 0x83, 0x8f),
-    };
-    const SKY: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0x29, 0xb6, 0xf6),
-        light: Color::rgb(0x02, 0x77, 0xbd),
-    };
-    const TEAL: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0x26, 0xa6, 0x9a),
-        light: Color::rgb(0x00, 0x79, 0x6b),
-    };
-    const CORAL: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0xff, 0x70, 0x43),
-        light: Color::rgb(0xd8, 0x43, 0x15),
-    };
-    const SLATE: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0x90, 0xa4, 0xae),
-        light: Color::rgb(0x54, 0x6e, 0x7a),
-    };
-    const ROYAL_BLUE: SeriesDefaultColor = SeriesDefaultColor::Fixed(Color::rgb(0x29, 0x62, 0xff));
-    const CRIMSON: SeriesDefaultColor = SeriesDefaultColor::Fixed(Color::rgb(0xef, 0x53, 0x50));
     match kind {
-        IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } | IndicatorKind::Vwma { .. } => {
-            (None, Some(MA_PALETTE[ma_cycle_index % MA_PALETTE.len()]))
+        IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } => {
+            Some(MA_PALETTE[ma_cycle_index % MA_PALETTE.len()])
         }
-        IndicatorKind::Bollinger { .. } => match output_index {
-            0 | 2 => (
-                None,
-                Some(SeriesDefaultColor::Fixed(crate::DEFAULT_LINE_COLOR)),
-            ),
-            1 => (None, Some(AMBER)),
-            _ => (None, None),
-        },
-        IndicatorKind::Keltner { .. } => match output_index {
-            0 | 2 => (None, Some(TEAL)),
-            1 => (None, Some(AMBER)),
-            _ => (None, None),
-        },
-        IndicatorKind::Donchian { .. } => match output_index {
-            0 | 2 => (None, Some(SKY)),
-            1 => (None, Some(SLATE)),
-            _ => (None, None),
-        },
-        IndicatorKind::Macd { .. } => match output_index {
-            0 => (None, Some(ROYAL_BLUE)),
-            1 => (None, Some(AMBER)),
-            _ => (None, None),
-        },
-        IndicatorKind::Stochastic { .. } => match output_index {
-            0 => (None, Some(ROYAL_BLUE)),
-            1 => (None, Some(AMBER)),
-            _ => (None, None),
-        },
-        IndicatorKind::StochasticRsi { .. } => (None, Some(ROYAL_BLUE)),
-        IndicatorKind::Rsi { .. } => (None, Some(PURPLE)),
-        IndicatorKind::Cci { .. } => (None, Some(CYAN)),
-        IndicatorKind::Atr { .. } => (None, Some(CORAL)),
-        IndicatorKind::AdxDmi { .. } => match output_index {
-            0 => (Some(MarketTone::Up), None),
-            1 => (Some(MarketTone::Down), None),
-            2 => (None, Some(GOLD)),
-            _ => (None, None),
-        },
-        IndicatorKind::Ichimoku => match output_index {
-            0 => (None, Some(ROYAL_BLUE)),
-            1 => (None, Some(CRIMSON)),
-            2 => (Some(MarketTone::Up), None),
-            3 => (Some(MarketTone::Down), None),
-            4 => (None, Some(PURPLE)),
-            _ => (None, None),
-        },
-        IndicatorKind::PivotPoints { .. } => match output_index {
-            0 => (None, Some(GOLD)),
-            1 | 3 => (Some(MarketTone::Down), None),
-            2 | 4 => (Some(MarketTone::Up), None),
-            _ => (None, None),
-        },
-        IndicatorKind::SessionLevels { .. } | IndicatorKind::SwingPoints { .. } => {
-            match output_index {
-                0 => (Some(MarketTone::Up), None),
-                1 => (Some(MarketTone::Down), None),
-                _ => (None, None),
-            }
-        }
-        IndicatorKind::PreviousPeriodLevels { .. } => match output_index {
-            0 => (Some(MarketTone::Up), None),
-            1 => (Some(MarketTone::Down), None),
-            2 => (None, Some(GOLD)),
-            _ => (None, None),
-        },
-        IndicatorKind::OpeningRange { .. } => match output_index {
-            0 | 1 => (None, Some(SKY)),
-            2 => (None, Some(SLATE)),
-            _ => (None, None),
-        },
-        IndicatorKind::Vwap => (None, Some(GOLD)),
-        IndicatorKind::Twap { .. } => (None, Some(TEAL)),
-        IndicatorKind::VwapBands { .. } => match output_index {
-            0 => (None, Some(GOLD)),
-            1 | 2 => (None, Some(SKY)),
-            3 | 4 => (None, Some(TEAL)),
-            _ => (None, None),
-        },
-        IndicatorKind::SqueezeMomentum { .. } => match output_index {
-            0 => (Some(MarketTone::Up), None),
-            1 => (None, Some(SLATE)),
-            _ => (None, None),
-        },
-        IndicatorKind::AdrLevels { .. } => match output_index {
-            0 => (Some(MarketTone::Down), None),
-            1 => (Some(MarketTone::Up), None),
-            _ => (None, None),
-        },
         IndicatorKind::Volume { .. } => match output_index {
-            1 => (None, Some(AMBER)),
-            _ => (None, None),
+            1 => Some(AMBER),
+            _ => None,
         },
-        IndicatorKind::Obv => (None, Some(CYAN)),
-        IndicatorKind::RelativeVolume { .. } => (None, Some(SKY)),
-        IndicatorKind::Cmf { .. } => (Some(MarketTone::Up), None),
-        IndicatorKind::Mfi { .. } => (None, Some(PURPLE)),
-        IndicatorKind::SuperTrend { .. } => (Some(MarketTone::Up), None),
-        IndicatorKind::ParabolicSar => (None, Some(GOLD)),
-        IndicatorKind::Custom { .. } => (None, None),
-    }
-}
-
-fn indicator_default_line_style(kind: &IndicatorKind, output_index: usize) -> u8 {
-    match kind {
-        IndicatorKind::Donchian { .. } if output_index == 1 => 2, // Dashed midline
-        IndicatorKind::OpeningRange { .. } if output_index == 2 => 2, // Dashed OR mid
-        IndicatorKind::PreviousPeriodLevels { .. } if output_index == 2 => 2, // Dashed prior close
-        IndicatorKind::VwapBands { .. } if output_index >= 3 => 2, // Dashed % bands
-        IndicatorKind::AdrLevels { .. } => 2,                     // Dashed ADR ceiling/floor
-        _ => 0,
-    }
-}
-
-fn indicator_default_line_break_mode(kind: &IndicatorKind) -> LineBreakMode {
-    match kind {
-        IndicatorKind::SuperTrend { .. } => LineBreakMode::OnColorChange,
-        IndicatorKind::PivotPoints { .. }
-        | IndicatorKind::SessionLevels { .. }
-        | IndicatorKind::PreviousPeriodLevels { .. }
-        | IndicatorKind::OpeningRange { .. }
-        | IndicatorKind::AdrLevels { .. }
-        | IndicatorKind::Vwap
-        | IndicatorKind::Twap { .. }
-        | IndicatorKind::VwapBands { .. } => LineBreakMode::OnSegmentBreak,
-        _ => LineBreakMode::Continuous,
-    }
-}
-
-fn indicator_default_bar_offset(kind: &IndicatorKind, output_index: usize) -> i32 {
-    match kind {
-        IndicatorKind::Ichimoku => match output_index {
-            2 | 3 => 26,
-            4 => -26,
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-fn indicator_default_level_tag(kind: &IndicatorKind, output_index: usize) -> Option<String> {
-    let tag: &str = match kind {
-        IndicatorKind::PivotPoints { .. } => ["P", "R1", "S1", "R2", "S2"].get(output_index)?,
-        IndicatorKind::SessionLevels { .. } => ["SH", "SL"].get(output_index)?,
-        IndicatorKind::PreviousPeriodLevels { period, .. } => match period {
-            PreviousPeriod::Day => ["PDH", "PDL", "PDC"].get(output_index)?,
-            PreviousPeriod::Week => ["PWH", "PWL", "PWC"].get(output_index)?,
-            PreviousPeriod::Month => ["PMH", "PML", "PMC"].get(output_index)?,
-        },
-        IndicatorKind::OpeningRange { .. } => ["ORH", "ORL", "ORM"].get(output_index)?,
-        IndicatorKind::AdrLevels { .. } => ["ADR H", "ADR L"].get(output_index)?,
-        _ => return None,
-    };
-    Some(tag.to_string())
-}
-
-fn indicator_default_reference_lines(
-    kind: &IndicatorKind,
-    output_index: usize,
-) -> [Option<SeriesReferenceLine>; MAX_SERIES_REFERENCE_LINES] {
-    let mut lines = [None; MAX_SERIES_REFERENCE_LINES];
-    if output_index != 0 {
-        return lines;
-    }
-    let dashed = |value: f64| {
-        Some(SeriesReferenceLine {
-            value,
-            style: LineStyle::Dashed,
-            color: None,
-        })
-    };
-    match kind {
-        IndicatorKind::Rsi { .. } => {
-            lines[0] = dashed(50.0);
-        }
-        IndicatorKind::Macd { .. }
-        | IndicatorKind::Cci { .. }
-        | IndicatorKind::Cmf { .. }
-        | IndicatorKind::SqueezeMomentum { .. } => {
-            lines[0] = dashed(0.0);
-        }
-        IndicatorKind::AdxDmi { .. } => {
-            lines[0] = dashed(25.0);
-        }
-        IndicatorKind::RelativeVolume { .. } => {
-            lines[0] = dashed(1.0);
-        }
-        _ => {}
-    }
-    lines
-}
-
-fn utc_month_key(time_seconds: i64) -> i64 {
-    let z = time_seconds.div_euclid(86_400) + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = y + i64::from(m <= 2);
-    year * 12 + (m - 1)
-}
-
-fn host_session_key(spans: &[aeris_charts_indicators::SessionSpan], time: i64) -> Option<i64> {
-    if spans.is_empty() {
-        return None;
-    }
-    let idx = spans.partition_point(|span| span.start <= time);
-    if idx == 0 {
-        return None;
-    }
-    let mut group_idx = idx - 1;
-    let span = spans[group_idx];
-    if time < span.start || time >= span.end || span.start >= span.end {
-        return None;
-    }
-    // Walk back across adjacent spans sharing the same session_id so merged pieces keep one key.
-    while group_idx > 0 {
-        let prev = spans[group_idx - 1];
-        if prev.end == spans[group_idx].start
-            && prev.session_id == span.session_id
-            && prev.start < prev.end
-        {
-            group_idx -= 1;
-        } else {
-            break;
-        }
-    }
-    Some(group_idx as i64)
-}
-
-fn segment_period_key(
-    kind: &IndicatorKind,
-    calendar: Option<StudyCalendarPolicy>,
-    host_spans: &[aeris_charts_indicators::SessionSpan],
-    time: i64,
-) -> Option<i64> {
-    let utc_day = |t: i64| t.div_euclid(86_400);
-    let utc_week = |t: i64| (utc_day(t) + 3).div_euclid(7);
-    match kind {
-        IndicatorKind::PivotPoints { .. } => Some(utc_day(time)),
-        IndicatorKind::SessionLevels { .. }
-        | IndicatorKind::OpeningRange { .. }
-        | IndicatorKind::AdrLevels { .. } => {
-            if calendar == Some(StudyCalendarPolicy::Host) {
-                host_session_key(host_spans, time)
-            } else {
-                Some(utc_day(time))
-            }
-        }
-        IndicatorKind::PreviousPeriodLevels { period, .. } => match period {
-            PreviousPeriod::Day => {
-                if calendar == Some(StudyCalendarPolicy::Host) {
-                    host_session_key(host_spans, time)
-                } else {
-                    Some(utc_day(time))
-                }
-            }
-            PreviousPeriod::Week => Some(utc_week(time)),
-            PreviousPeriod::Month => Some(utc_month_key(time)),
-        },
-        IndicatorKind::Vwap => Some(utc_day(time)),
-        IndicatorKind::Twap { reset } | IndicatorKind::VwapBands { reset, .. } => match reset {
-            VwapReset::Session => Some(utc_day(time)),
-            VwapReset::Weekly => Some(utc_week(time)),
-            VwapReset::Monthly => Some(utc_month_key(time)),
-        },
-        _ => None,
-    }
-}
-
-/// Incrementally refresh sorted UTC break timestamps from source row `from` onward.
-/// O(1) on ordinary tip appends and replacements.
-fn update_segment_break_times(
-    breaks: &mut Vec<i64>,
-    kind: &IndicatorKind,
-    calendar: Option<StudyCalendarPolicy>,
-    host_spans: &[aeris_charts_indicators::SessionSpan],
-    times: &[i64],
-    from: usize,
-    full_replace: bool,
-) {
-    if indicator_default_line_break_mode(kind) != LineBreakMode::OnSegmentBreak {
-        breaks.clear();
-        return;
-    }
-    if times.is_empty() {
-        breaks.clear();
-        return;
-    }
-    let start = if full_replace {
-        0
-    } else {
-        from.min(times.len())
-    };
-    if start == 0 {
-        breaks.clear();
-    } else if let Some(&cutoff) = times.get(start) {
-        let keep = breaks.partition_point(|&t| t < cutoff);
-        breaks.truncate(keep);
-    }
-    let mut prev_key = if start > 0 {
-        segment_period_key(kind, calendar, host_spans, times[start - 1])
-    } else {
-        None
-    };
-    let scan_start = start.max(1);
-    if start == 0 {
-        prev_key = segment_period_key(kind, calendar, host_spans, times[0]);
-    }
-    for &time in &times[scan_start..] {
-        let key = segment_period_key(kind, calendar, host_spans, time);
-        if prev_key.is_some() && key != prev_key {
-            breaks.push(time);
-        }
-        prev_key = key;
+        IndicatorKind::Custom { .. } => None,
     }
 }
 
 impl ChartEngine {
-    pub fn add_session_levels(
-        &mut self,
-        source: SeriesId,
-        calendar: StudyCalendarPolicy,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::SessionLevels { calendar }, None)
-    }
-
-    pub fn add_previous_period_levels(
-        &mut self,
-        source: SeriesId,
-        period: PreviousPeriod,
-        calendar: StudyCalendarPolicy,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::PreviousPeriodLevels { period, calendar },
-            None,
-        )
-    }
-
-    pub fn add_opening_range(
-        &mut self,
-        source: SeriesId,
-        duration_seconds: u32,
-        calendar: StudyCalendarPolicy,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::OpeningRange {
-                duration_seconds,
-                calendar,
-            },
-            None,
-        )
-    }
-
-    /// Add Average Daily Range projected High/Low levels (`session_low + ADR`, `session_high - ADR`)
-    /// from the rolling mean of the previous `period` completed sessions' ranges.
-    pub fn add_adr_levels(
-        &mut self,
-        source: SeriesId,
-        period: usize,
-        calendar: StudyCalendarPolicy,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::AdrLevels { period, calendar }, None)
-    }
-
-    /// Add Time-Weighted Average Price (equal-weighted mean of HLC3) resetting per session,
-    /// week, or month.
-    pub fn add_twap(
-        &mut self,
-        source: SeriesId,
-        reset: aeris_charts_indicators::VwapReset,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Twap { reset }, None)
-            .into_iter()
-            .next()
-    }
-
-    /// Add Squeeze Momentum (TTM Squeeze) in its own oscillator pane: 4-state momentum histogram
-    /// plus zero-line squeeze-state crosses (red = squeeze ON, green = squeeze OFF).
-    pub fn add_squeeze_momentum(
-        &mut self,
-        source: SeriesId,
-        bb_period: usize,
-        bb_mult: f64,
-        kc_period: usize,
-        kc_mult: f64,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::SqueezeMomentum {
-                bb_period,
-                bb_mult,
-                kc_period,
-                kc_mult,
-            },
-            None,
-        )
-    }
-
-    /// Add confirmed swing levels on the source price pane.
-    pub fn add_swing_points(
-        &mut self,
-        source: SeriesId,
-        left: usize,
-        right: usize,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::SwingPoints { left, right }, None)
-    }
-
     pub(crate) fn reset_indicator_output_styles_to_defaults(&mut self) {
         let outputs = self
             .indicators
@@ -1188,23 +508,8 @@ impl ChartEngine {
                 };
                 series.countdown_visible = false;
                 series.line_width = Some(indicator_default_line_width(&kind, output_index));
-                series.line_style = indicator_default_line_style(&kind, output_index);
+                series.line_style = 0;
                 series.line_color = None;
-                if matches!(kind, IndicatorKind::ParabolicSar) {
-                    series.line_visible = false;
-                    series.point_markers = true;
-                    series.point_marker_shape = PointMarkerShape::Circle;
-                    series.point_markers_radius = Some(2.5);
-                }
-                if matches!(kind, IndicatorKind::SqueezeMomentum { .. }) && output_index == 1 {
-                    series.line_visible = false;
-                    series.point_markers = true;
-                    series.point_marker_shape = PointMarkerShape::Cross;
-                    series.point_markers_radius = Some(3.0);
-                }
-                if matches!(kind, IndicatorKind::Cmf { .. }) {
-                    series.baseline = Some(0.0);
-                }
                 if let Some(style) = custom_style {
                     series.visible = style.visible;
                     series.line_width = style.line_width;
@@ -1243,66 +548,10 @@ impl ChartEngine {
     }
 
     /// Per-point palettes are stored on the data layer, so a market-color change recolors every
-    /// built-in momentum histogram, directional trend/SAR overlay, RVOL histogram, and external
-    /// momentum histogram from its values.
+    /// external momentum histogram from its values.
     pub(crate) fn refresh_momentum_histogram_colors(&mut self) {
-        let mut macd_ids = Vec::new();
-        let mut rvol_ids = Vec::new();
-        let mut directional_pairs = Vec::new();
-        let mut squeeze_indices = Vec::new();
-        for (binding_index, binding) in self.indicators.iter().enumerate() {
-            match binding.kind {
-                IndicatorKind::Macd { .. } => {
-                    if let Some(&id) = binding.outputs.get(2) {
-                        macd_ids.push(id);
-                    }
-                }
-                IndicatorKind::SqueezeMomentum { .. } => {
-                    squeeze_indices.push(binding_index);
-                }
-                IndicatorKind::RelativeVolume { .. } => {
-                    if let Some(&id) = binding.outputs.first() {
-                        rvol_ids.push(id);
-                    }
-                }
-                IndicatorKind::SuperTrend { .. } | IndicatorKind::ParabolicSar => {
-                    if let Some(&id) = binding.outputs.first() {
-                        directional_pairs.push((id, binding.source));
-                    }
-                }
-                _ => {}
-            }
-        }
-        for binding_index in squeeze_indices {
-            self.rebuild_indicator(binding_index, 0, true);
-        }
-        macd_ids.extend(self.external_momentum_histogram_series());
-        for id in macd_ids {
+        for id in self.external_momentum_histogram_series() {
             self.apply_momentum_histogram_colors(id);
-        }
-        let market = self.market_colors();
-        for id in rvol_ids {
-            if let Some((_, values)) = self.data.series_data(id) {
-                let colors = rvol_histogram_colors(values[3], market);
-                self.set_series_point_colors(id, Some(colors), None, None);
-            }
-        }
-        for (output_id, source_id) in directional_pairs {
-            if let (Some((out_times, out_vals)), Some((src_times, src_vals))) = (
-                self.data.series_data(output_id),
-                self.data.series_data(source_id),
-            ) {
-                let src_start = out_times
-                    .first()
-                    .and_then(|first| src_times.binary_search(first).ok())
-                    .unwrap_or(0);
-                let colors = directional_vs_close_colors(
-                    out_vals[3],
-                    src_vals[3].get(src_start..).unwrap_or(&[]),
-                    market,
-                );
-                self.set_series_point_colors(output_id, Some(colors), None, None);
-            }
         }
     }
 
@@ -1314,20 +563,7 @@ impl ChartEngine {
                         BindingRuntime::BuiltIn(runtime) => runtime.runtime_bytes(),
                         BindingRuntime::Custom(_) => 0,
                     }
-                    + binding
-                        .structure
-                        .as_ref()
-                        .map_or(0, StructureStudy::capacity_bytes)
-                    + binding
-                        .session
-                        .as_ref()
-                        .map_or(0, SessionStudyState::capacity_bytes)
-                    + binding
-                        .annotations
-                        .as_ref()
-                        .map_or(0, StudyAnnotations::capacity_bytes)
-                    + binding.inputs.capacity_bytes()
-                    + binding.segment_break_times.capacity() * std::mem::size_of::<i64>(),
+                    + binding.inputs.capacity_bytes(),
                 usage.1
                     + match &binding.runtime {
                         BindingRuntime::BuiltIn(runtime) => runtime.transfer_capacity_bytes(),
@@ -1371,53 +607,6 @@ impl ChartEngine {
                     .collect(),
             })
             .collect()
-    }
-
-    /// Snapshot the bounded annotation history of a structural study by its binding identity.
-    ///
-    /// An ordinary scalar binding has no annotation output; passing an output other than the
-    /// binding's first output is not a binding identity.
-    pub fn study_annotations(&self, binding: SeriesId) -> Result<StudyAnnotations, ChartError> {
-        let producer = self
-            .indicators
-            .iter()
-            .find(|producer| producer.outputs.first() == Some(&binding))
-            .ok_or_else(|| ChartError::new(ErrorCode::InvalidHandle, "unknown study binding"))?;
-        producer
-            .annotations
-            .as_ref()
-            .or_else(|| producer.structure.as_ref().map(StructureStudy::annotations))
-            .cloned()
-            .ok_or_else(|| {
-                ChartError::new(
-                    ErrorCode::UnsupportedOperation,
-                    "study binding has no structural annotations",
-                )
-            })
-    }
-
-    /// Install bounded test geometry without exposing an incomplete structural-study kind.
-    #[cfg(test)]
-    pub(crate) fn inject_study_annotations_for_test(
-        &mut self,
-        binding: SeriesId,
-        annotations: StudyAnnotations,
-    ) -> bool {
-        let Some(producer) = self
-            .indicators
-            .iter_mut()
-            .find(|producer| producer.outputs.first() == Some(&binding))
-        else {
-            return false;
-        };
-        producer.annotations = Some(annotations);
-        let source = producer.source;
-        let outputs = producer.outputs.clone();
-        self.invalidate_frame_series(source);
-        for output in outputs {
-            self.invalidate_frame_series(output);
-        }
-        true
     }
 
     /// Whether the chart currently owns at least one live native indicator binding.
@@ -1471,7 +660,6 @@ impl ChartEngine {
             }
         }
         changed |= self.apply_indicator_chrome_to_external_studies(options);
-        changed |= self.apply_indicator_chrome_to_trade_studies(options);
         if changed {
             self.invalidate_frame_layout_and_axis();
         }
@@ -1645,62 +833,18 @@ impl ChartEngine {
                 .iter()
                 .position(|&output| output == id)
                 .map(|output_index| {
-                    let (kind, period, deviation, parameters) = match binding.kind {
+                    let (kind, period, parameters) = match binding.kind {
                         IndicatorKind::Custom { ref parameters, .. } => (
                             "custom",
                             0,
-                            None,
                             IndicatorParameters {
                                 custom: Some(parameters.clone()),
-                                ..Default::default()
-                            },
-                        ),
-                        IndicatorKind::SwingPoints { left, right } => (
-                            "swing_points",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                left: Some(left),
-                                right: Some(right),
-                                ..Default::default()
-                            },
-                        ),
-                        IndicatorKind::SessionLevels { calendar } => (
-                            "session_levels",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                calendar: Some(calendar),
-                                ..Default::default()
-                            },
-                        ),
-                        IndicatorKind::PreviousPeriodLevels { period, calendar } => (
-                            "previous_period_levels",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                calendar: Some(calendar),
-                                previous_period: Some(period),
-                                ..Default::default()
-                            },
-                        ),
-                        IndicatorKind::OpeningRange {
-                            duration_seconds,
-                            calendar,
-                        } => (
-                            "opening_range",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                calendar: Some(calendar),
-                                duration_seconds: Some(duration_seconds),
                                 ..Default::default()
                             },
                         ),
                         IndicatorKind::Sma { period } => (
                             "sma",
                             period,
-                            None,
                             IndicatorParameters {
                                 period: Some(period),
                                 ..IndicatorParameters::default()
@@ -1709,170 +853,6 @@ impl ChartEngine {
                         IndicatorKind::Ema { period } => (
                             "ema",
                             period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Vwma { period } => (
-                            "vwma",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Cci { period } => (
-                            "cci",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::StochasticRsi {
-                            rsi_period,
-                            stochastic_period,
-                        } => (
-                            "stochastic_rsi",
-                            rsi_period,
-                            Some(stochastic_period as f64),
-                            IndicatorParameters {
-                                period: Some(rsi_period),
-                                k_period: Some(stochastic_period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Donchian { period } => (
-                            "donchian",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::PivotPoints { variant } => (
-                            "pivot_points",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                pivot_kind: Some(variant),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Keltner { period, multiplier } => (
-                            "keltner",
-                            period,
-                            Some(multiplier),
-                            IndicatorParameters {
-                                period: Some(period),
-                                deviation: Some(multiplier),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::AdxDmi { period } => (
-                            "adx_dmi",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::ParabolicSar => {
-                            ("parabolic_sar", 0, None, IndicatorParameters::default())
-                        }
-                        IndicatorKind::SuperTrend { period, multiplier } => (
-                            "supertrend",
-                            period,
-                            Some(multiplier),
-                            IndicatorParameters {
-                                period: Some(period),
-                                deviation: Some(multiplier),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Ichimoku => {
-                            ("ichimoku", 0, None, IndicatorParameters::default())
-                        }
-                        IndicatorKind::Bollinger { period, deviation } => (
-                            "bollinger",
-                            period,
-                            Some(deviation),
-                            IndicatorParameters {
-                                period: Some(period),
-                                deviation: Some(deviation),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Rsi { period } => (
-                            "rsi",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        // MACD/Stochastic pack their second period into `deviation`.
-                        IndicatorKind::Macd { fast, slow, signal } => (
-                            "macd",
-                            slow,
-                            Some(signal as f64),
-                            IndicatorParameters {
-                                fast: Some(fast),
-                                slow: Some(slow),
-                                signal: Some(signal),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Stochastic { k_period, d_period } => (
-                            "stochastic",
-                            k_period,
-                            Some(d_period as f64),
-                            IndicatorParameters {
-                                k_period: Some(k_period),
-                                d_period: Some(d_period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Atr { period } => (
-                            "atr",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Vwap => ("vwap", 0, None, IndicatorParameters::default()),
-                        IndicatorKind::Obv => ("obv", 0, None, IndicatorParameters::default()),
-                        IndicatorKind::RelativeVolume { period } => (
-                            "relative_volume",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Cmf { period } => (
-                            "cmf",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Mfi { period } => (
-                            "mfi",
-                            period,
-                            None,
                             IndicatorParameters {
                                 period: Some(period),
                                 ..IndicatorParameters::default()
@@ -1884,61 +864,9 @@ impl ChartEngine {
                         } => (
                             "volume",
                             period,
-                            None,
                             IndicatorParameters {
                                 period: Some(period),
                                 exponential: Some(exponential),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::VwapBands {
-                            reset,
-                            standard_deviation,
-                            percent,
-                        } => (
-                            "vwap_bands",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                reset: Some(reset),
-                                standard_deviation: Some(standard_deviation),
-                                percent: Some(percent),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::Twap { reset } => (
-                            "twap",
-                            0,
-                            None,
-                            IndicatorParameters {
-                                reset: Some(reset),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::SqueezeMomentum {
-                            bb_period,
-                            bb_mult,
-                            kc_period,
-                            kc_mult,
-                        } => (
-                            "squeeze_momentum",
-                            bb_period,
-                            Some(bb_mult),
-                            IndicatorParameters {
-                                period: Some(bb_period),
-                                deviation: Some(bb_mult),
-                                k_period: Some(kc_period),
-                                standard_deviation: Some(kc_mult),
-                                ..IndicatorParameters::default()
-                            },
-                        ),
-                        IndicatorKind::AdrLevels { period, calendar } => (
-                            "adr_levels",
-                            period,
-                            None,
-                            IndicatorParameters {
-                                period: Some(period),
-                                calendar: Some(calendar),
                                 ..IndicatorParameters::default()
                             },
                         ),
@@ -1981,7 +909,6 @@ impl ChartEngine {
                         },
                         parameters,
                         period,
-                        deviation,
                         source: binding.source,
                         source_input: binding.source_input,
                         volume_source: binding.volume_source,
@@ -2014,203 +941,6 @@ impl ChartEngine {
             .next()
     }
 
-    pub fn add_vwma(
-        &mut self,
-        source: SeriesId,
-        volume_source: Option<SeriesId>,
-        period: usize,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Vwma { period }, volume_source)
-            .into_iter()
-            .next()
-    }
-
-    pub fn add_cci(&mut self, source: SeriesId, period: usize) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Cci { period }, None)
-            .into_iter()
-            .next()
-    }
-
-    pub fn add_stochastic_rsi(
-        &mut self,
-        source: SeriesId,
-        rsi_period: usize,
-        stochastic_period: usize,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::StochasticRsi {
-                rsi_period,
-                stochastic_period,
-            },
-            None,
-        )
-        .into_iter()
-        .next()
-    }
-
-    pub fn add_donchian(&mut self, source: SeriesId, period: usize) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Donchian { period }, None)
-    }
-
-    pub fn add_pivot_points(
-        &mut self,
-        source: SeriesId,
-        kind: aeris_charts_indicators::PivotKind,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::PivotPoints { variant: kind }, None)
-    }
-
-    pub fn add_keltner(
-        &mut self,
-        source: SeriesId,
-        period: usize,
-        multiplier: f64,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Keltner { period, multiplier }, None)
-    }
-
-    pub fn add_adx_dmi(&mut self, source: SeriesId, period: usize) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::AdxDmi { period }, None)
-    }
-
-    pub fn add_parabolic_sar(&mut self, source: SeriesId) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::ParabolicSar, None)
-            .into_iter()
-            .next()
-    }
-
-    pub fn add_supertrend(
-        &mut self,
-        source: SeriesId,
-        period: usize,
-        multiplier: f64,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::SuperTrend { period, multiplier },
-            None,
-        )
-        .into_iter()
-        .next()
-    }
-
-    pub fn add_ichimoku(&mut self, source: SeriesId) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Ichimoku, None)
-    }
-
-    /// Add upper, middle, and lower Bollinger-band line series in that order.
-    pub fn add_bollinger(
-        &mut self,
-        source: SeriesId,
-        period: usize,
-        deviation: f64,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Bollinger { period, deviation }, None)
-    }
-
-    /// Add a Wilder RSI line in its own oscillator pane (with dotted 30/70 band lines).
-    pub fn add_rsi(&mut self, source: SeriesId, period: usize) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Rsi { period }, None)
-            .into_iter()
-            .next()
-    }
-
-    /// Add MACD line, signal line, and histogram series in that order, in their own
-    /// oscillator pane. The histogram is a Histogram-kind series whose per-bar color follows
-    /// four conventional states (strong/weak × above/below zero).
-    pub fn add_macd(
-        &mut self,
-        source: SeriesId,
-        fast: usize,
-        slow: usize,
-        signal: usize,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Macd { fast, slow, signal }, None)
-    }
-
-    /// Add Stochastic %K and %D lines in that order, in their own oscillator pane (with
-    /// dotted 20/80 band lines).
-    pub fn add_stochastic(
-        &mut self,
-        source: SeriesId,
-        k_period: usize,
-        d_period: usize,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::Stochastic { k_period, d_period },
-            None,
-        )
-    }
-
-    /// Add a Wilder ATR line in its own oscillator pane.
-    pub fn add_atr(&mut self, source: SeriesId, period: usize) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Atr { period }, None)
-            .into_iter()
-            .next()
-    }
-
-    /// Add a session-anchored (UTC-day reset) VWAP line on the source's pane.
-    /// `volume_source` supplies the per-bar volume column (its close slot); `None` = unit
-    /// weights.
-    pub fn add_vwap(
-        &mut self,
-        source: SeriesId,
-        volume_source: Option<SeriesId>,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Vwap, volume_source)
-            .into_iter()
-            .next()
-    }
-
-    /// Add on-balance volume in its own oscillator pane. `volume_source` is required and supplies
-    /// the per-bar volume column used by the cumulative direction signal.
-    pub fn add_obv(&mut self, source: SeriesId, volume_source: SeriesId) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Obv, Some(volume_source))
-            .into_iter()
-            .next()
-    }
-
-    pub fn add_relative_volume(
-        &mut self,
-        source: SeriesId,
-        volume_source: SeriesId,
-        period: usize,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::RelativeVolume { period },
-            Some(volume_source),
-        )
-        .into_iter()
-        .next()
-    }
-
-    /// Add Chaikin money flow in its own oscillator pane.
-    pub fn add_cmf(
-        &mut self,
-        source: SeriesId,
-        volume_source: SeriesId,
-        period: usize,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Cmf { period }, Some(volume_source))
-            .into_iter()
-            .next()
-    }
-
-    /// Add money flow index in its own oscillator pane.
-    pub fn add_mfi(
-        &mut self,
-        source: SeriesId,
-        volume_source: SeriesId,
-        period: usize,
-    ) -> Option<SeriesId> {
-        self.add_indicator_kind(source, IndicatorKind::Mfi { period }, Some(volume_source))
-            .into_iter()
-            .next()
-    }
-
     /// Add an engine-owned volume histogram and simple moving-average line in its own pane.
     pub fn add_volume(
         &mut self,
@@ -2225,26 +955,6 @@ impl ChartEngine {
                 exponential: false,
             },
             Some(volume_source),
-        )
-    }
-
-    /// Add session/weekly/monthly VWAP basis, standard-deviation and percentage bands.
-    pub fn add_vwap_bands(
-        &mut self,
-        source: SeriesId,
-        volume_source: Option<SeriesId>,
-        reset: aeris_charts_indicators::VwapReset,
-        standard_deviation: f64,
-        percent: f64,
-    ) -> Vec<SeriesId> {
-        self.add_indicator_kind(
-            source,
-            IndicatorKind::VwapBands {
-                reset,
-                standard_deviation,
-                percent,
-            },
-            volume_source,
         )
     }
 
@@ -2300,12 +1010,7 @@ impl ChartEngine {
         kind: IndicatorKind,
         volume_source: Option<SeriesId>,
     ) -> Vec<SeriesId> {
-        if interval_seconds == 0
-            || matches!(
-                kind,
-                IndicatorKind::Custom { .. } | IndicatorKind::SwingPoints { .. }
-            )
-        {
+        if interval_seconds == 0 || matches!(kind, IndicatorKind::Custom { .. }) {
             return Vec::new();
         }
         self.add_indicator_kind_internal(
@@ -2325,11 +1030,6 @@ impl ChartEngine {
         volume_source: Option<SeriesId>,
         mtf_interval_seconds: Option<u32>,
     ) -> Vec<SeriesId> {
-        // OHLC structural rules consume the complete candle. A scalar source override
-        // must not be accepted and then silently ignored by their scanner.
-        if structure_output_count(&kind).is_some() && source_input != IndicatorInputSource::Close {
-            return Vec::new();
-        }
         let ids = self.add_indicator(
             source,
             source_input,
@@ -2338,51 +1038,6 @@ impl ChartEngine {
             mtf_interval_seconds,
         );
         match kind {
-            IndicatorKind::Macd { .. } => {
-                if let Some(&histogram) = ids.get(2) {
-                    self.convert_series_kind(histogram, SeriesKind::Histogram);
-                    self.place_outputs_in_oscillator_pane(&ids);
-                }
-            }
-            IndicatorKind::SqueezeMomentum { .. } => {
-                if let Some(&histogram) = ids.first() {
-                    self.convert_series_kind(histogram, SeriesKind::Histogram);
-                    if let Some(series) = self.series_entry_mut(histogram) {
-                        series.base = 0.0;
-                    }
-                    self.place_outputs_in_oscillator_pane(&ids);
-                }
-            }
-            IndicatorKind::RelativeVolume { .. } => {
-                if let Some(&histogram) = ids.first() {
-                    self.convert_series_kind(histogram, SeriesKind::Histogram);
-                    if let Some(series) = self.series_entry_mut(histogram) {
-                        series.base = 0.0;
-                    }
-                    self.place_outputs_in_oscillator_pane(&ids);
-                }
-            }
-            IndicatorKind::Cmf { .. } => {
-                if let Some(&baseline_series) = ids.first() {
-                    self.convert_series_kind(baseline_series, SeriesKind::Baseline);
-                    if let Some(series) = self.series_entry_mut(baseline_series) {
-                        series.baseline = Some(0.0);
-                    }
-                    self.place_outputs_in_oscillator_pane(&ids);
-                }
-            }
-            IndicatorKind::Rsi { .. }
-            | IndicatorKind::Stochastic { .. }
-            | IndicatorKind::Atr { .. }
-            | IndicatorKind::AdxDmi { .. }
-            | IndicatorKind::Cci { .. }
-            | IndicatorKind::StochasticRsi { .. }
-            | IndicatorKind::Obv
-            | IndicatorKind::Mfi { .. } => {
-                if !ids.is_empty() {
-                    self.place_outputs_in_oscillator_pane(&ids);
-                }
-            }
             IndicatorKind::Volume { .. } => {
                 if let Some(&histogram) = ids.first() {
                     self.convert_series_kind(histogram, SeriesKind::Histogram);
@@ -2393,24 +1048,7 @@ impl ChartEngine {
                     self.place_outputs_in_oscillator_pane(&ids);
                 }
             }
-            IndicatorKind::Sma { .. }
-            | IndicatorKind::Ema { .. }
-            | IndicatorKind::Vwma { .. }
-            | IndicatorKind::Donchian { .. }
-            | IndicatorKind::PivotPoints { .. }
-            | IndicatorKind::Keltner { .. }
-            | IndicatorKind::Bollinger { .. }
-            | IndicatorKind::ParabolicSar
-            | IndicatorKind::SuperTrend { .. }
-            | IndicatorKind::Ichimoku
-            | IndicatorKind::Vwap
-            | IndicatorKind::Twap { .. }
-            | IndicatorKind::VwapBands { .. }
-            | IndicatorKind::SwingPoints { .. }
-            | IndicatorKind::SessionLevels { .. }
-            | IndicatorKind::PreviousPeriodLevels { .. }
-            | IndicatorKind::OpeningRange { .. }
-            | IndicatorKind::AdrLevels { .. } => {
+            IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } => {
                 if let Some((pane, target)) = self.series_price_scale(source) {
                     for &id in &ids {
                         if let Some((output_pane, output_target)) = self.series_price_scale(id) {
@@ -2448,9 +1086,6 @@ impl ChartEngine {
         };
         if self.indicators[index].source_input == source_input {
             return true;
-        }
-        if self.indicators[index].structure.is_some() {
-            return false;
         }
         let kind = self.indicators[index].kind.clone();
         self.indicators[index].source_input = source_input;
@@ -2508,18 +1143,6 @@ impl ChartEngine {
             max: None,
             options: None,
         }];
-        if structure_output_count(kind).is_some() {
-            parameters.clear();
-        }
-        if matches!(
-            kind,
-            IndicatorKind::SessionLevels { .. }
-                | IndicatorKind::PreviousPeriodLevels { .. }
-                | IndicatorKind::OpeningRange { .. }
-                | IndicatorKind::AdrLevels { .. }
-        ) {
-            parameters.clear();
-        }
         let integer = |name: &str, default: usize| IndicatorParameterDescriptor {
             name: name.into(),
             parameter_type: IndicatorParameterType::Integer,
@@ -2528,132 +1151,9 @@ impl ChartEngine {
             max: Some(1_000_000.0),
             options: None,
         };
-        let number = |name: &str, default: f64| IndicatorParameterDescriptor {
-            name: name.into(),
-            parameter_type: IndicatorParameterType::Number,
-            default: serde_json::json!(default),
-            min: Some(0.0),
-            max: Some(1_000_000.0),
-            options: None,
-        };
-        let swing = |parameters: &mut Vec<IndicatorParameterDescriptor>, left, right| {
-            for (name, value) in [("left", left), ("right", right)] {
-                let mut descriptor = integer(name, value);
-                descriptor.max = Some(50.0);
-                parameters.push(descriptor);
-            }
-        };
         match *kind {
-            IndicatorKind::SwingPoints { left, right } => swing(&mut parameters, left, right),
-            IndicatorKind::SessionLevels { calendar }
-            | IndicatorKind::PreviousPeriodLevels { calendar, .. }
-            | IndicatorKind::OpeningRange { calendar, .. }
-            | IndicatorKind::AdrLevels { calendar, .. } => {
-                if let IndicatorKind::PreviousPeriodLevels { period, .. } = kind {
-                    parameters.push(
-                        IndicatorParameterDescriptor::choice(
-                            "period",
-                            match period {
-                                PreviousPeriod::Day => "day",
-                                PreviousPeriod::Week => "week",
-                                PreviousPeriod::Month => "month",
-                            },
-                            &["day", "week", "month"],
-                        )
-                        .unwrap(),
-                    );
-                }
-                if let IndicatorKind::OpeningRange {
-                    duration_seconds, ..
-                } = kind
-                {
-                    parameters.push(integer("duration_seconds", *duration_seconds as usize));
-                }
-                if let IndicatorKind::AdrLevels { period, .. } = kind {
-                    parameters.push(integer("period", *period));
-                }
-                parameters.push(
-                    IndicatorParameterDescriptor::choice(
-                        "calendar",
-                        if calendar == StudyCalendarPolicy::Utc {
-                            "utc"
-                        } else {
-                            "host"
-                        },
-                        &["utc", "host"],
-                    )
-                    .unwrap(),
-                );
-            }
-            IndicatorKind::Sma { period }
-            | IndicatorKind::Ema { period }
-            | IndicatorKind::Cci { period }
-            | IndicatorKind::Donchian { period }
-            | IndicatorKind::Rsi { period }
-            | IndicatorKind::Atr { period }
-            | IndicatorKind::AdxDmi { period } => parameters.push(integer("period", period)),
-            IndicatorKind::PivotPoints { variant } => {
-                parameters.push(integer("kind", pivot_kind_index(variant)))
-            }
-            IndicatorKind::Bollinger { period, deviation } => {
-                parameters.push(integer("period", period));
-                parameters.push(number("deviation", deviation));
-            }
-            IndicatorKind::RelativeVolume { period } => {
-                parameters.push(integer("period", period));
-                parameters.push(IndicatorParameterDescriptor {
-                    name: "volume_source".into(),
-                    parameter_type: IndicatorParameterType::Series,
-                    default: serde_json::Value::Null,
-                    min: None,
-                    max: None,
-                    options: None,
-                });
-            }
-            IndicatorKind::Keltner { period, multiplier }
-            | IndicatorKind::SuperTrend { period, multiplier } => {
-                parameters.push(integer("period", period));
-                parameters.push(number("multiplier", multiplier));
-            }
-            IndicatorKind::StochasticRsi {
-                rsi_period,
-                stochastic_period,
-            } => {
-                parameters.push(integer("rsi_period", rsi_period));
-                parameters.push(integer("stochastic_period", stochastic_period));
-            }
-            IndicatorKind::ParabolicSar | IndicatorKind::Ichimoku => {}
-            IndicatorKind::Macd { fast, slow, signal } => {
-                parameters.push(integer("fast", fast));
-                parameters.push(integer("slow", slow));
-                parameters.push(integer("signal", signal));
-            }
-            IndicatorKind::Stochastic { k_period, d_period } => {
-                parameters.push(integer("k_period", k_period));
-                parameters.push(integer("d_period", d_period));
-            }
-            IndicatorKind::Vwap | IndicatorKind::Obv => {
-                parameters.push(IndicatorParameterDescriptor {
-                    name: "volume_source".into(),
-                    parameter_type: IndicatorParameterType::Series,
-                    default: serde_json::Value::Null,
-                    min: None,
-                    max: None,
-                    options: None,
-                });
-            }
-            IndicatorKind::Cmf { period }
-            | IndicatorKind::Mfi { period }
-            | IndicatorKind::Vwma { period } => {
-                parameters.push(integer("period", period));
-                parameters.push(IndicatorParameterDescriptor {
-                    name: "volume_source".into(),
-                    parameter_type: IndicatorParameterType::Series,
-                    default: serde_json::Value::Null,
-                    min: None,
-                    max: None,
-                    options: None,
-                });
+            IndicatorKind::Sma { period } | IndicatorKind::Ema { period } => {
+                parameters.push(integer("period", period))
             }
             IndicatorKind::Volume {
                 period,
@@ -2677,56 +1177,9 @@ impl ChartEngine {
                     options: None,
                 });
             }
-            IndicatorKind::VwapBands {
-                reset,
-                standard_deviation,
-                percent,
-            } => {
-                parameters.push(IndicatorParameterDescriptor {
-                    name: "reset".into(),
-                    parameter_type: IndicatorParameterType::Source,
-                    default: serde_json::json!(reset),
-                    min: None,
-                    max: None,
-                    options: None,
-                });
-                parameters.push(number("standard_deviation", standard_deviation));
-                parameters.push(number("percent", percent));
-                parameters.push(IndicatorParameterDescriptor {
-                    name: "volume_source".into(),
-                    parameter_type: IndicatorParameterType::Series,
-                    default: serde_json::Value::Null,
-                    min: None,
-                    max: None,
-                    options: None,
-                });
-            }
-            IndicatorKind::Twap { reset } => {
-                parameters.push(IndicatorParameterDescriptor {
-                    name: "reset".into(),
-                    parameter_type: IndicatorParameterType::Source,
-                    default: serde_json::json!(reset),
-                    min: None,
-                    max: None,
-                    options: None,
-                });
-            }
-            IndicatorKind::SqueezeMomentum {
-                bb_period,
-                bb_mult,
-                kc_period,
-                kc_mult,
-            } => {
-                parameters.push(integer("bb_period", bb_period));
-                parameters.push(number("bb_mult", bb_mult));
-                parameters.push(integer("kc_period", kc_period));
-                parameters.push(number("kc_mult", kc_mult));
-            }
             IndicatorKind::Custom { .. } => unreachable!("custom schema handled above"),
         }
-        let output_count = session_output_count(kind)
-            .or_else(|| structure_output_count(kind))
-            .unwrap_or_else(|| incremental_state(kind).output_count());
+        let output_count = incremental_state(kind).output_count();
         IndicatorSchema {
             revision: INDICATOR_SCHEMA_REVISION,
             kind: indicator_kind_name(kind).into(),
@@ -2764,107 +1217,6 @@ impl ChartEngine {
         }
     }
 
-    /// The source series and annotations of the study whose first output is `anchor`. Frame
-    /// construction and hit testing share this lookup.
-    pub(crate) fn study_annotations_for_anchor(
-        &self,
-        anchor: SeriesId,
-    ) -> Option<(SeriesId, &StudyAnnotations)> {
-        let binding = self.indicators.iter().find(|binding| {
-            binding.outputs.first() == Some(&anchor)
-                && (binding.annotations.is_some() || binding.structure.is_some())
-        })?;
-        let annotations = binding.annotations.as_ref().or_else(|| {
-            binding
-                .structure
-                .as_ref()
-                .map(|structure| structure.annotations())
-        })?;
-        Some((binding.source, annotations))
-    }
-
-    /// Generalized band/cloud fill descriptor for an output series: returns the companion output
-    /// and fill policy (uniform translucent fill or directional crossover-split Kumo cloud), or
-    /// `None` when `id` does not anchor a band fill.
-    pub(crate) fn band_fill_spec(&self, id: SeriesId) -> Option<BandFillSpec> {
-        let market = self.market_colors();
-        self.indicators
-            .iter()
-            .find_map(|binding| match binding.kind {
-                IndicatorKind::Bollinger { .. } if binding.outputs.first() == Some(&id) => binding
-                    .outputs
-                    .get(2)
-                    .copied()
-                    .map(|companion| BandFillSpec {
-                        companion,
-                        mode: BandFillMode::Uniform { alpha: 0.2 },
-                    }),
-                IndicatorKind::Keltner { .. } | IndicatorKind::Donchian { .. }
-                    if binding.outputs.first() == Some(&id) =>
-                {
-                    binding
-                        .outputs
-                        .get(2)
-                        .copied()
-                        .map(|companion| BandFillSpec {
-                            companion,
-                            mode: BandFillMode::Uniform { alpha: 0.14 },
-                        })
-                }
-                IndicatorKind::OpeningRange { .. } if binding.outputs.first() == Some(&id) => {
-                    binding
-                        .outputs
-                        .get(1)
-                        .copied()
-                        .map(|companion| BandFillSpec {
-                            companion,
-                            mode: BandFillMode::Uniform { alpha: 0.10 },
-                        })
-                }
-                IndicatorKind::VwapBands { .. } if binding.outputs.get(1) == Some(&id) => binding
-                    .outputs
-                    .get(2)
-                    .copied()
-                    .map(|companion| BandFillSpec {
-                        companion,
-                        mode: BandFillMode::Uniform { alpha: 0.12 },
-                    }),
-                IndicatorKind::VwapBands { .. } if binding.outputs.get(3) == Some(&id) => binding
-                    .outputs
-                    .get(4)
-                    .copied()
-                    .map(|companion| BandFillSpec {
-                        companion,
-                        mode: BandFillMode::Uniform { alpha: 0.07 },
-                    }),
-                IndicatorKind::Ichimoku if binding.outputs.get(2) == Some(&id) => binding
-                    .outputs
-                    .get(3)
-                    .copied()
-                    .map(|companion| BandFillSpec {
-                        companion,
-                        mode: BandFillMode::Directional {
-                            bullish: Color::rgba(market.up.r(), market.up.g(), market.up.b(), 46),
-                            bearish: Color::rgba(
-                                market.down.r(),
-                                market.down.g(),
-                                market.down.b(),
-                                46,
-                            ),
-                        },
-                    }),
-                _ => None,
-            })
-    }
-
-    /// Sorted UTC timestamps where segmented period/session studies break their stroke & fills.
-    pub(crate) fn series_segment_break_times(&self, id: SeriesId) -> &[i64] {
-        self.indicators
-            .iter()
-            .find(|binding| binding.outputs.contains(&id))
-            .map_or(&[], |binding| binding.segment_break_times.as_slice())
-    }
-
     /// Drop every indicator binding that reads from or writes to `id`, returning the output series
     /// ids those bindings owned so the caller can tombstone them alongside `id`. Used by
     /// `remove_series`: removing a source drops its derived indicators; removing an indicator's own
@@ -2897,110 +1249,27 @@ impl ChartEngine {
         volume_source: Option<SeriesId>,
         mtf_interval_seconds: Option<u32>,
     ) -> Vec<SeriesId> {
-        if !structure_kind_is_valid(&kind)
-            || self.series_entry(source).is_none()
+        if self.series_entry(source).is_none()
             || match &kind {
-                IndicatorKind::Obv
-                | IndicatorKind::RelativeVolume { .. }
-                | IndicatorKind::Cmf { .. }
-                | IndicatorKind::Mfi { .. } => volume_source.is_none_or(|id| {
-                    id == source
-                        || self
-                            .series_entry(id)
-                            .is_none_or(|series| !series.kind.stores_scalar_values())
-                }),
                 // The volume series may also be the source: its columns then follow traded
                 // volume even where a presentation leaves the price rows as whitespace.
                 IndicatorKind::Volume { .. } => volume_source.is_none_or(|id| {
                     self.series_entry(id)
                         .is_none_or(|series| !series.kind.stores_scalar_values())
                 }),
-                IndicatorKind::Vwap
-                | IndicatorKind::VwapBands { .. }
-                | IndicatorKind::Vwma { .. } => volume_source.is_some_and(|id| {
-                    id == source
-                        || self
-                            .series_entry(id)
-                            .is_none_or(|series| !series.kind.stores_scalar_values())
-                }),
                 _ => volume_source.is_some(),
             }
             || match &kind {
                 IndicatorKind::Sma { period }
                 | IndicatorKind::Ema { period }
-                | IndicatorKind::Vwma { period }
-                | IndicatorKind::Donchian { period }
-                | IndicatorKind::Rsi { period }
-                | IndicatorKind::Atr { period }
-                | IndicatorKind::AdxDmi { period }
-                | IndicatorKind::Cci { period }
-                | IndicatorKind::RelativeVolume { period }
-                | IndicatorKind::Cmf { period }
-                | IndicatorKind::Mfi { period }
                 | IndicatorKind::Volume { period, .. } => *period == 0,
-                IndicatorKind::Bollinger { period, deviation } => {
-                    *period == 0 || !deviation.is_finite() || *deviation < 0.0
-                }
-                IndicatorKind::Keltner { period, multiplier }
-                | IndicatorKind::SuperTrend { period, multiplier } => {
-                    *period == 0 || !multiplier.is_finite() || *multiplier < 0.0
-                }
-                IndicatorKind::StochasticRsi {
-                    rsi_period,
-                    stochastic_period,
-                } => *rsi_period == 0 || *stochastic_period == 0,
-                IndicatorKind::ParabolicSar
-                | IndicatorKind::PivotPoints { .. }
-                | IndicatorKind::Ichimoku
-                | IndicatorKind::Vwap
-                | IndicatorKind::Obv
-                | IndicatorKind::SessionLevels { .. }
-                | IndicatorKind::PreviousPeriodLevels { .. } => false,
-                IndicatorKind::Macd { fast, slow, signal } => {
-                    *fast == 0 || *slow == 0 || *signal == 0
-                }
-                IndicatorKind::Stochastic { k_period, d_period } => {
-                    *k_period == 0 || *d_period == 0
-                }
-                IndicatorKind::VwapBands {
-                    standard_deviation,
-                    percent,
-                    ..
-                } => {
-                    !standard_deviation.is_finite()
-                        || *standard_deviation < 0.0
-                        || !percent.is_finite()
-                        || *percent < 0.0
-                }
-                IndicatorKind::SwingPoints { .. } => !structure_kind_is_valid(&kind),
-                IndicatorKind::OpeningRange {
-                    duration_seconds, ..
-                } => *duration_seconds == 0,
-                IndicatorKind::AdrLevels { period, .. } => *period == 0,
-                IndicatorKind::Twap { .. } => false,
-                IndicatorKind::SqueezeMomentum {
-                    bb_period,
-                    bb_mult,
-                    kc_period,
-                    kc_mult,
-                } => {
-                    *bb_period == 0
-                        || *kc_period == 0
-                        || !bb_mult.is_finite()
-                        || *bb_mult < 0.0
-                        || !kc_mult.is_finite()
-                        || *kc_mult < 0.0
-                }
                 IndicatorKind::Custom { .. } => true,
             }
         {
             return Vec::new();
         }
         let runtime = incremental_state(&kind);
-        let output_count = session_output_count(&kind)
-            .or_else(|| structure_output_count(&kind))
-            .unwrap_or_else(|| runtime.output_count());
-        let structure = structure_study_kind(&kind).map(StructureStudy::new);
+        let output_count = runtime.output_count();
         // Volume columns and their average are quantities, formatted like the volume they read.
         let format_source = match kind {
             IndicatorKind::Volume { .. } => volume_source.unwrap_or(source),
@@ -3013,9 +1282,6 @@ impl ChartEngine {
                 series.price_format.min_move,
             )
         });
-        let source_placement = self
-            .series_entry(source)
-            .map(|series| (series.pane_index, series.price_scale_target));
         let ma_cycle_index = if is_moving_average_kind(&kind) {
             self.indicators
                 .iter()
@@ -3030,8 +1296,7 @@ impl ChartEngine {
         // Indicator chrome defaults: no candle-close countdown (theirs is a line value, not a
         // bar close), the auto-generated name chip shows (platforms override the name through
         // the series `title` option — custom-script indicators will set their own), and each
-        // output gets its semantic default palette, stroke style, break policy, reference lines,
-        // and level tag — every visual default remains overridable through ordinary series options.
+        // output gets its semantic default palette and stroke width — every visual default remains overridable through ordinary series options.
         for (output_index, &id) in ids.iter().enumerate() {
             if let Some(s) = self.series.iter_mut().find(|s| s.id == id) {
                 s.countdown_visible = false;
@@ -3051,63 +1316,9 @@ impl ChartEngine {
                     s.line_type = LineType::WithSteps;
                 }
                 s.line_width = Some(indicator_default_line_width(&kind, output_index));
-                s.line_style = indicator_default_line_style(&kind, output_index);
-                let (tone, default_color) =
-                    indicator_default_color(&kind, output_index, ma_cycle_index);
-                s.market_tone = tone;
-                s.default_line_color = default_color;
-                s.line_break_mode = indicator_default_line_break_mode(&kind);
-                s.bar_offset = indicator_default_bar_offset(&kind, output_index);
-                s.level_tag = indicator_default_level_tag(&kind, output_index);
-                s.reference_lines = indicator_default_reference_lines(&kind, output_index);
-                if matches!(kind, IndicatorKind::ParabolicSar) {
-                    s.line_visible = false;
-                    s.point_markers = true;
-                    s.point_marker_shape = PointMarkerShape::Circle;
-                    s.point_markers_radius = Some(2.5);
-                }
-                if matches!(kind, IndicatorKind::SqueezeMomentum { .. }) && output_index == 1 {
-                    s.line_visible = false;
-                    s.point_markers = true;
-                    s.point_marker_shape = PointMarkerShape::Cross;
-                    s.point_markers_radius = Some(3.0);
-                }
-                if matches!(
-                    kind,
-                    IndicatorKind::SwingPoints { .. }
-                        | IndicatorKind::SessionLevels { .. }
-                        | IndicatorKind::PreviousPeriodLevels { .. }
-                        | IndicatorKind::OpeningRange { .. }
-                        | IndicatorKind::AdrLevels { .. }
-                ) && let Some((pane_index, price_scale_target)) = source_placement
-                {
-                    s.pane_index = pane_index;
-                    s.price_scale_target = price_scale_target;
-                }
-                if matches!(kind, IndicatorKind::SwingPoints { .. }) {
-                    s.line_type = LineType::WithSteps;
-                }
+                s.default_line_color = indicator_default_color(&kind, output_index, ma_cycle_index);
                 // The last-price pulse marks the traded series, never a derived study line.
                 s.last_price_animation = false;
-                if output_index == 0 {
-                    s.threshold_region = match kind {
-                        IndicatorKind::Rsi { .. } => Some(SeriesThresholdRegion {
-                            lower: 30.0,
-                            upper: 70.0,
-                        }),
-                        IndicatorKind::Stochastic { .. }
-                        | IndicatorKind::StochasticRsi { .. }
-                        | IndicatorKind::Mfi { .. } => Some(SeriesThresholdRegion {
-                            lower: 20.0,
-                            upper: 80.0,
-                        }),
-                        IndicatorKind::Cci { .. } => Some(SeriesThresholdRegion {
-                            lower: -100.0,
-                            upper: 100.0,
-                        }),
-                        _ => None,
-                    };
-                }
                 if let Some((kind, precision, min_move)) = source_price_format {
                     s.price_format.kind = kind;
                     s.price_format.precision = precision;
@@ -3116,14 +1327,6 @@ impl ChartEngine {
             }
             self.adopt_scale_price_format(id);
         }
-        let calendar = match &kind {
-            IndicatorKind::SessionLevels { calendar }
-            | IndicatorKind::PreviousPeriodLevels { calendar, .. }
-            | IndicatorKind::OpeningRange { calendar, .. }
-            | IndicatorKind::AdrLevels { calendar, .. } => Some(*calendar),
-            _ => None,
-        };
-        let session = session_study_kind(&kind).map(SessionStudyState::new);
         self.indicators.push(IndicatorBinding {
             source,
             source_input,
@@ -3132,14 +1335,9 @@ impl ChartEngine {
             outputs: ids.clone(),
             volume_source,
             mtf_interval_seconds,
-            annotations: None,
-            structure,
-            session,
-            calendar,
             source_generation: 0,
             volume_generation: None,
             inputs: BindingInputs::default(),
-            segment_break_times: Vec::new(),
         });
         self.rebuild_indicator(self.indicators.len() - 1, 0, true);
         ids
@@ -3272,195 +1470,6 @@ impl ChartEngine {
             })
     }
 
-    fn rebuild_structure_indicator(
-        &mut self,
-        index: usize,
-        from: usize,
-        full_replace: bool,
-        outputs: [Option<SeriesId>; aeris_charts_indicators::MAX_OUTPUTS],
-    ) -> [Option<(SeriesId, IndicatorChange)>; aeris_charts_indicators::MAX_OUTPUTS] {
-        let mut changes = [None; aeris_charts_indicators::MAX_OUTPUTS];
-        let source = self.indicators[index].source;
-        let Some((times, values)) = self.data.series_data(source) else {
-            return changes;
-        };
-        let len = times.len();
-        let existing_starts: [usize; aeris_charts_indicators::MAX_OUTPUTS] =
-            std::array::from_fn(|slot| {
-                outputs[slot]
-                    .and_then(|output| self.data.series_data(output))
-                    .and_then(|(output_times, _)| output_times.first().copied())
-                    .and_then(|first| times.binary_search(&first).ok())
-                    .unwrap_or(len)
-            });
-        let source_generation = self.data.series_generation(source).unwrap_or(0);
-        let start = if full_replace { 0 } else { from.min(len) };
-        let input = aeris_charts_indicators::IndicatorInput {
-            times,
-            open: values[0],
-            high: values[1],
-            low: values[2],
-            close: values[3],
-            volume: &[],
-        };
-        let binding = &mut self.indicators[index];
-        let structure = binding.structure.as_mut().expect("structure runtime");
-        // Only a full replacement or a discontinuous source requires a fresh runtime.
-        // Appends and tip replacements preserve its bounded checkpoint state.
-        let replace = full_replace || start > structure.len();
-        let output_start = if replace { 0 } else { start };
-        if replace {
-            *structure = StructureStudy::new(structure_study_kind(&binding.kind).unwrap());
-        }
-        structure.update(input, output_start);
-        binding.source_generation = source_generation;
-        for (output_index, output) in outputs.iter().flatten().copied().enumerate() {
-            let previous_generation = self.data.series_generation(output).unwrap_or(0);
-            let output_replace = replace || start <= existing_starts[output_index];
-            let mut values = structure.outputs()[output_index][output_start..len]
-                .iter()
-                .map(|value| value.unwrap_or(f64::NAN))
-                .collect::<Vec<_>>();
-            let output_from = if output_replace {
-                let first = values
-                    .iter()
-                    .position(|value| !value.is_nan())
-                    .unwrap_or(values.len());
-                values.drain(..first);
-                self.data
-                    .set_single_data_aligned(output, source, output_start + first, values);
-                0
-            } else {
-                self.data
-                    .update_single_aligned(output, source, output_start, &values)
-                    .expect("structure output remains aligned to source")
-            };
-
-            if self.data.series_generation(output).unwrap_or(0) != previous_generation {
-                changes[output_index] = Some((
-                    output,
-                    IndicatorChange {
-                        from: output_from,
-                        previous_generation,
-                        full_replace: output_replace,
-                    },
-                ));
-            }
-        }
-        changes
-    }
-
-    fn rebuild_session_indicator(
-        &mut self,
-        index: usize,
-        from: usize,
-        full_replace: bool,
-        outputs: [Option<SeriesId>; aeris_charts_indicators::MAX_OUTPUTS],
-    ) -> [Option<(SeriesId, IndicatorChange)>; aeris_charts_indicators::MAX_OUTPUTS] {
-        let mut changes = [None; aeris_charts_indicators::MAX_OUTPUTS];
-        let source = self.indicators[index].source;
-        let Some((times, values)) = self.data.series_data(source) else {
-            return changes;
-        };
-        let existing_starts: [usize; aeris_charts_indicators::MAX_OUTPUTS] =
-            std::array::from_fn(|slot| {
-                outputs[slot]
-                    .and_then(|output| self.data.series_data(output))
-                    .and_then(|(output_times, _)| output_times.first().copied())
-                    .and_then(|first| times.binary_search(&first).ok())
-                    .unwrap_or(times.len())
-            });
-        let session_source = if self.indicators[index].calendar == Some(StudyCalendarPolicy::Host) {
-            SessionSource::Host(&self.study_calendar_spans)
-        } else {
-            SessionSource::Utc
-        };
-        let kind = session_study_kind(&self.indicators[index].kind).expect("session kind");
-        {
-            let binding = &mut self.indicators[index];
-            update_segment_break_times(
-                &mut binding.segment_break_times,
-                &binding.kind,
-                binding.calendar,
-                &self.study_calendar_spans,
-                times,
-                from,
-                full_replace,
-            );
-        }
-        let state = self.indicators[index]
-            .session
-            .as_mut()
-            .expect("session runtime");
-        if full_replace {
-            *state = SessionStudyState::new(kind);
-        }
-        state.update(
-            aeris_charts_indicators::IndicatorInput {
-                times,
-                open: values[0],
-                high: values[1],
-                low: values[2],
-                close: values[3],
-                volume: &[],
-            },
-            session_source,
-            if full_replace { 0 } else { from },
-        );
-        let points = state.outputs();
-        let source_generation = self.data.series_generation(source).unwrap_or(0);
-        let start = if full_replace {
-            0
-        } else {
-            from.min(points.len())
-        };
-        for (output_index, output) in outputs.iter().flatten().copied().enumerate() {
-            let previous_generation = self.data.series_generation(output).unwrap_or(0);
-            let output_replace = full_replace || start <= existing_starts[output_index];
-            let mut values = points[start..]
-                .iter()
-                .map(|p| {
-                    match output_index {
-                        0 => p.high,
-                        1 => p.low,
-                        2 if matches!(kind, SessionStudy::OpeningRange { .. }) => {
-                            p.high.zip(p.low).map(|(high, low)| (high + low) * 0.5)
-                        }
-                        2 => p.close,
-                        _ => None,
-                    }
-                    .unwrap_or(f64::NAN)
-                })
-                .collect::<Vec<_>>();
-            let output_from = if output_replace {
-                let first = values
-                    .iter()
-                    .position(|value| !value.is_nan())
-                    .unwrap_or(values.len());
-                values.drain(..first);
-                self.data
-                    .set_single_data_aligned(output, source, start + first, values);
-                0
-            } else {
-                self.data
-                    .update_single_aligned(output, source, start, &values)
-                    .expect("session output remains aligned to source")
-            };
-            if self.data.series_generation(output).unwrap_or(0) != previous_generation {
-                changes[output_index] = Some((
-                    output,
-                    IndicatorChange {
-                        from: output_from,
-                        previous_generation,
-                        full_replace: output_replace,
-                    },
-                ));
-            }
-        }
-        self.indicators[index].source_generation = source_generation;
-        changes
-    }
-
     fn rebuild_mtf_indicator(
         &mut self,
         index: usize,
@@ -3472,7 +1481,6 @@ impl ChartEngine {
         let source_input = self.indicators[index].source_input;
         let volume_source = self.indicators[index].volume_source;
         let kind = self.indicators[index].kind.clone();
-        let calendar = self.indicators[index].calendar;
         let source_generation = self.data.series_generation(source).unwrap_or(0);
         let volume_generation = volume_source.and_then(|id| self.data.series_generation(id));
         let Some((ltf_times, ltf_values)) = self.data.series_data(source) else {
@@ -3480,18 +1488,8 @@ impl ChartEngine {
         };
         let ltf_len = ltf_times.len();
         let interval = i64::from(interval_seconds.max(1));
-        let missing_volume = if matches!(
-            &kind,
-            IndicatorKind::Obv
-                | IndicatorKind::RelativeVolume { .. }
-                | IndicatorKind::Cmf { .. }
-                | IndicatorKind::Mfi { .. }
-                | IndicatorKind::Volume { .. }
-        ) {
-            0.0
-        } else {
-            1.0
-        };
+        // Missing volume counts as no volume.
+        let missing_volume = 0.0;
         let volume_data = volume_source
             .and_then(|id| self.data.series_data(id))
             .map(|(t, v)| (t, v[3]));
@@ -3577,28 +1575,7 @@ impl ChartEngine {
         };
         let output_count = outputs.iter().filter(|o| o.is_some()).count();
         let mut htf_cols: Vec<Vec<f64>> = vec![vec![f64::NAN; htf_len]; output_count];
-        let mut htf_squeeze_flags: Option<Vec<u8>> = None;
-        if let Some(study) = session_study_kind(&kind) {
-            let points =
-                aeris_charts_indicators::session_study(htf_input, SessionSource::Utc, study);
-            for (i, p) in points.iter().enumerate() {
-                if output_count > 0 {
-                    htf_cols[0][i] = p.high.unwrap_or(f64::NAN);
-                }
-                if output_count > 1 {
-                    htf_cols[1][i] = p.low.unwrap_or(f64::NAN);
-                }
-                if output_count > 2 {
-                    htf_cols[2][i] = if matches!(study, SessionStudy::OpeningRange { .. }) {
-                        p.high
-                            .zip(p.low)
-                            .map_or(f64::NAN, |(high, low)| (high + low) * 0.5)
-                    } else {
-                        p.close.unwrap_or(f64::NAN)
-                    };
-                }
-            }
-        } else {
+        {
             let mut state = incremental_state(&kind);
             state.rebuild_from(htf_input, 0);
             for (slot, col) in htf_cols.iter_mut().enumerate() {
@@ -3608,16 +1585,6 @@ impl ChartEngine {
                         *dst = value;
                     }
                 }
-            }
-            if let Some(flags) = state.squeeze_flags() {
-                let mut aligned = vec![0u8; htf_len];
-                let start = state.output_from(1);
-                for (offset, &flag) in flags.iter().enumerate() {
-                    if let Some(dst) = aligned.get_mut(start + offset) {
-                        *dst = flag;
-                    }
-                }
-                htf_squeeze_flags = Some(aligned);
             }
         }
 
@@ -3632,25 +1599,10 @@ impl ChartEngine {
         }
         {
             let binding = &mut self.indicators[index];
-            update_segment_break_times(
-                &mut binding.segment_break_times,
-                &binding.kind,
-                calendar,
-                &self.study_calendar_spans,
-                ltf_times,
-                0,
-                true,
-            );
             binding.source_generation = source_generation;
             binding.volume_generation = volume_generation;
         }
 
-        let market = self.market_colors();
-        let ltf_closes = self
-            .data
-            .series_data(source)
-            .map(|(_, v)| v[3].to_vec())
-            .unwrap_or_default();
         for (output_index, output) in outputs.iter().flatten().copied().enumerate() {
             let previous_generation = self.data.series_generation(output).unwrap_or(0);
             let mut projected: Vec<f64> = completed_for_ltf
@@ -3666,40 +1618,8 @@ impl ChartEngine {
                 .position(|value| !value.is_nan())
                 .unwrap_or(projected.len());
             projected.drain(..first);
-            let colors = if (output_index == 2 && matches!(kind, IndicatorKind::Macd { .. }))
-                || (output_index == 0 && matches!(kind, IndicatorKind::SqueezeMomentum { .. }))
-            {
-                Some(momentum_histogram_colors(&projected, market))
-            } else if output_index == 1 && matches!(kind, IndicatorKind::SqueezeMomentum { .. }) {
-                htf_squeeze_flags.as_ref().map(|flags| {
-                    let projected_flags: Vec<u8> = completed_for_ltf[first..]
-                        .iter()
-                        .map(|completed| completed.and_then(|c| flags.get(c).copied()).unwrap_or(0))
-                        .collect();
-                    squeeze_flag_colors(&projected_flags, market)
-                })
-            } else if output_index == 0 && matches!(kind, IndicatorKind::RelativeVolume { .. }) {
-                Some(rvol_histogram_colors(&projected, market))
-            } else if output_index == 0
-                && matches!(
-                    kind,
-                    IndicatorKind::SuperTrend { .. } | IndicatorKind::ParabolicSar
-                )
-            {
-                Some(directional_vs_close_colors(
-                    &projected,
-                    ltf_closes.get(first..).unwrap_or(&[]),
-                    market,
-                ))
-            } else {
-                None
-            };
             self.data
                 .set_single_data_aligned(output, source, first, projected);
-            if let Some(colors) = colors {
-                self.data
-                    .set_point_colors(output, [Some(colors), None, None]);
-            }
             if self.data.series_generation(output).unwrap_or(0) != previous_generation {
                 changes[output_index] = Some((
                     output,
@@ -3734,39 +1654,16 @@ impl ChartEngine {
         if let Some(interval_seconds) = self.indicators[index].mtf_interval_seconds {
             return self.rebuild_mtf_indicator(index, interval_seconds, outputs);
         }
-        if self.indicators[index].structure.is_some() {
-            return self.rebuild_structure_indicator(index, from, full_replace, outputs);
-        }
-        if session_output_count(&self.indicators[index].kind).is_some() {
-            return self.rebuild_session_indicator(index, from, full_replace, outputs);
-        }
         if matches!(self.indicators[index].runtime, BindingRuntime::Custom(_)) {
             return self.rebuild_custom_indicator(index, from, full_replace, outputs);
-        }
-        if (full_replace || self.indicators[index].source_generation != source_generation)
-            && let Some(annotations) = self.indicators[index].annotations.as_mut()
-        {
-            annotations.rebuild_from(if full_replace { 0 } else { from });
         }
         let leading_source = {
             let Some((times, values)) = self.data.series_data(source) else {
                 return changes;
             };
             let binding = &mut self.indicators[index];
-            // Missing volume counts as no volume for the volume studies and as unit weight for
-            // the volume-weighted averages.
-            let missing_volume = if matches!(
-                &binding.kind,
-                IndicatorKind::Obv
-                    | IndicatorKind::RelativeVolume { .. }
-                    | IndicatorKind::Cmf { .. }
-                    | IndicatorKind::Mfi { .. }
-                    | IndicatorKind::Volume { .. }
-            ) {
-                0.0
-            } else {
-                1.0
-            };
+            // Missing volume counts as no volume.
+            let missing_volume = 0.0;
             binding.inputs.refresh(
                 if full_replace { 0 } else { from },
                 source_input,
@@ -3798,23 +1695,12 @@ impl ChartEngine {
                 },
                 if reset { 0 } else { from - first_source },
             );
-            update_segment_break_times(
-                &mut binding.segment_break_times,
-                &binding.kind,
-                binding.calendar,
-                &self.study_calendar_spans,
-                times,
-                from,
-                full_replace,
-            );
             first_source
         };
         self.indicators[index].source_generation = source_generation;
         self.indicators[index].volume_generation =
             volume_source.and_then(|id| self.data.series_generation(id));
 
-        let mut full_histogram_colors = None;
-        let mut full_squeeze_colors = None;
         for (output_index, output) in outputs.iter().flatten().copied().enumerate() {
             let previous_generation = self.data.series_generation(output).unwrap_or(0);
             let source_from = leading_source
@@ -3848,56 +1734,6 @@ impl ChartEngine {
                     .position(|value| !value.is_nan())
                     .unwrap_or(values.len());
                 values.drain(..first);
-                if (output_index == 2
-                    && matches!(self.indicators[index].kind, IndicatorKind::Macd { .. }))
-                    || (output_index == 0
-                        && matches!(
-                            self.indicators[index].kind,
-                            IndicatorKind::SqueezeMomentum { .. }
-                        ))
-                {
-                    full_histogram_colors =
-                        Some(momentum_histogram_colors(&values, self.market_colors()));
-                } else if output_index == 1
-                    && matches!(
-                        self.indicators[index].kind,
-                        IndicatorKind::SqueezeMomentum { .. }
-                    )
-                {
-                    let market = self.market_colors();
-                    let flags = self.indicators[index]
-                        .runtime
-                        .built_in()
-                        .squeeze_flags()
-                        .unwrap_or(&[]);
-                    let aligned = flags.get(first..first + values.len()).unwrap_or(&[]);
-                    full_squeeze_colors = Some(squeeze_flag_colors(aligned, market));
-                } else if output_index == 0
-                    && matches!(
-                        self.indicators[index].kind,
-                        IndicatorKind::RelativeVolume { .. }
-                    )
-                {
-                    full_histogram_colors =
-                        Some(rvol_histogram_colors(&values, self.market_colors()));
-                } else if output_index == 0
-                    && matches!(
-                        self.indicators[index].kind,
-                        IndicatorKind::SuperTrend { .. } | IndicatorKind::ParabolicSar
-                    )
-                {
-                    let aligned_start = source_from + first;
-                    let src_close = self
-                        .data
-                        .series_data(source)
-                        .and_then(|(_, vals)| vals[3].get(aligned_start..))
-                        .unwrap_or(&[]);
-                    full_histogram_colors = Some(directional_vs_close_colors(
-                        &values,
-                        src_close,
-                        self.market_colors(),
-                    ));
-                }
                 self.data
                     .set_single_data_aligned(output, source, source_from + first, values);
                 0
@@ -3922,182 +1758,12 @@ impl ChartEngine {
             }
         }
 
-        let point_colored = match self.indicators[index].kind {
-            IndicatorKind::Macd { .. } => Some((outputs[2].unwrap(), 2, 0u8)),
-            IndicatorKind::SqueezeMomentum { .. } => Some((outputs[0].unwrap(), 0, 0u8)),
-            IndicatorKind::RelativeVolume { .. } => Some((outputs[0].unwrap(), 0, 1u8)),
-            IndicatorKind::SuperTrend { .. } | IndicatorKind::ParabolicSar => {
-                Some((outputs[0].unwrap(), 0, 2u8))
-            }
-            _ => None,
-        };
-        if let Some((colored_id, output_index, mode)) = point_colored {
-            if let Some(colors) = full_histogram_colors {
-                self.data
-                    .set_point_colors(colored_id, [Some(colors), None, None]);
-            } else {
-                let market = self.market_colors();
-                let runtime = self.indicators[index].runtime.built_in();
-                let slice = runtime.output(output_index);
-                let source_from = leading_source + runtime.output_from(output_index);
-                let output_start = source_from.saturating_sub(
-                    self.data
-                        .series_data(colored_id)
-                        .and_then(|(output_times, _)| output_times.first().copied())
-                        .and_then(|first| {
-                            self.data
-                                .series_data(source)
-                                .and_then(|(times, _)| times.binary_search(&first).ok())
-                        })
-                        .unwrap_or(source_from),
-                );
-                match mode {
-                    0 => {
-                        let mut previous = output_start.checked_sub(1).and_then(|row| {
-                            self.data
-                                .series_data(colored_id)
-                                .and_then(|(_, values)| values[3].get(row).copied())
-                        });
-                        for (offset, &value) in slice.iter().enumerate() {
-                            let color = momentum_histogram_color(value, previous, market);
-                            self.data.set_point_color(
-                                colored_id,
-                                PointColorChannel::Body,
-                                output_start + offset,
-                                color,
-                            );
-                            previous = Some(value);
-                        }
-                    }
-                    1 => {
-                        for (offset, &value) in slice.iter().enumerate() {
-                            let color = rvol_histogram_color(value, market);
-                            self.data.set_point_color(
-                                colored_id,
-                                PointColorChannel::Body,
-                                output_start + offset,
-                                color,
-                            );
-                        }
-                    }
-                    _ => {
-                        let closes: Vec<f64> = self
-                            .data
-                            .series_data(source)
-                            .and_then(|(_, values)| {
-                                values[3].get(source_from..source_from + slice.len())
-                            })
-                            .map_or_else(Vec::new, |s| s.to_vec());
-                        for (offset, &value) in slice.iter().enumerate() {
-                            let close = closes.get(offset).copied().unwrap_or(f64::NAN);
-                            let color = directional_vs_close_color(value, close, market);
-                            self.data.set_point_color(
-                                colored_id,
-                                PointColorChannel::Body,
-                                output_start + offset,
-                                color,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if matches!(
-            self.indicators[index].kind,
-            IndicatorKind::SqueezeMomentum { .. }
-        ) && let Some(squeeze_id) = outputs[1]
-        {
-            if let Some(colors) = full_squeeze_colors {
-                self.data
-                    .set_point_colors(squeeze_id, [Some(colors), None, None]);
-            } else {
-                let market = self.market_colors();
-                let runtime = self.indicators[index].runtime.built_in();
-                let source_from = leading_source + runtime.output_from(1);
-                let flags = runtime.squeeze_flags().unwrap_or(&[]).to_vec();
-                let output_start = source_from.saturating_sub(
-                    self.data
-                        .series_data(squeeze_id)
-                        .and_then(|(output_times, _)| output_times.first().copied())
-                        .and_then(|first| {
-                            self.data
-                                .series_data(source)
-                                .and_then(|(times, _)| times.binary_search(&first).ok())
-                        })
-                        .unwrap_or(source_from),
-                );
-                for (offset, &flag) in flags.iter().enumerate() {
-                    let color = squeeze_flag_color(flag, market);
-                    self.data.set_point_color(
-                        squeeze_id,
-                        PointColorChannel::Body,
-                        output_start + offset,
-                        color,
-                    );
-                }
-            }
-        }
         self.indicators[index]
             .runtime
             .built_in()
             .release_transfer_capacity();
         changes
     }
-}
-
-fn rvol_histogram_color(value: f64, market: crate::frame::MarketColors) -> u32 {
-    if !value.is_finite() || value < 1.0 {
-        Color::rgba(0x78, 0x7b, 0x86, 0x8c).0
-    } else if value >= 1.5 {
-        Color::rgb(0xff, 0x98, 0x00).0
-    } else {
-        market.up.0
-    }
-}
-
-fn squeeze_flag_color(flag: u8, market: crate::frame::MarketColors) -> u32 {
-    match flag {
-        1 => market.down.solid().0,
-        2 => market.up.solid().0,
-        _ => aeris_charts_core::model::data_layer::POINT_COLOR_ABSENT,
-    }
-}
-
-fn squeeze_flag_colors(flags: &[u8], market: crate::frame::MarketColors) -> Vec<u32> {
-    flags
-        .iter()
-        .map(|&flag| squeeze_flag_color(flag, market))
-        .collect()
-}
-
-fn rvol_histogram_colors(values: &[f64], market: crate::frame::MarketColors) -> Vec<u32> {
-    values
-        .iter()
-        .map(|&value| rvol_histogram_color(value, market))
-        .collect()
-}
-
-fn directional_vs_close_color(value: f64, close: f64, market: crate::frame::MarketColors) -> u32 {
-    if value.is_finite() && close.is_finite() && value <= close {
-        market.up.0
-    } else {
-        market.down.0
-    }
-}
-
-fn directional_vs_close_colors(
-    values: &[f64],
-    closes: &[f64],
-    market: crate::frame::MarketColors,
-) -> Vec<u32> {
-    values
-        .iter()
-        .enumerate()
-        .map(|(i, &value)| {
-            let close = closes.get(i).copied().unwrap_or(f64::NAN);
-            directional_vs_close_color(value, close, market)
-        })
-        .collect()
 }
 
 fn momentum_histogram_colors(values: &[f64], market: crate::frame::MarketColors) -> Vec<u32> {
@@ -4117,176 +1783,21 @@ fn momentum_histogram_colors(values: &[f64], market: crate::frame::MarketColors)
 
 fn indicator_kind_name(kind: &IndicatorKind) -> &'static str {
     match kind {
-        IndicatorKind::SwingPoints { .. } => "swing_points",
-        IndicatorKind::SessionLevels { .. } => "session_levels",
-        IndicatorKind::PreviousPeriodLevels { .. } => "previous_period_levels",
-        IndicatorKind::OpeningRange { .. } => "opening_range",
         IndicatorKind::Sma { .. } => "sma",
         IndicatorKind::Ema { .. } => "ema",
-        IndicatorKind::Vwma { .. } => "vwma",
-        IndicatorKind::Cci { .. } => "cci",
-        IndicatorKind::StochasticRsi { .. } => "stochastic_rsi",
-        IndicatorKind::Donchian { .. } => "donchian",
-        IndicatorKind::PivotPoints { .. } => "pivot_points",
-        IndicatorKind::Keltner { .. } => "keltner",
-        IndicatorKind::AdxDmi { .. } => "adx_dmi",
-        IndicatorKind::ParabolicSar => "parabolic_sar",
-        IndicatorKind::SuperTrend { .. } => "supertrend",
-        IndicatorKind::Ichimoku => "ichimoku",
-        IndicatorKind::Bollinger { .. } => "bollinger",
-        IndicatorKind::Rsi { .. } => "rsi",
-        IndicatorKind::Macd { .. } => "macd",
-        IndicatorKind::Stochastic { .. } => "stochastic",
-        IndicatorKind::Atr { .. } => "atr",
-        IndicatorKind::Vwap => "vwap",
-        IndicatorKind::Obv => "obv",
-        IndicatorKind::RelativeVolume { .. } => "relative_volume",
-        IndicatorKind::Cmf { .. } => "cmf",
-        IndicatorKind::Mfi { .. } => "mfi",
         IndicatorKind::Volume { .. } => "volume",
-        IndicatorKind::VwapBands { .. } => "vwap_bands",
-        IndicatorKind::Twap { .. } => "twap",
-        IndicatorKind::SqueezeMomentum { .. } => "squeeze_momentum",
-        IndicatorKind::AdrLevels { .. } => "adr_levels",
         IndicatorKind::Custom { .. } => "custom",
-    }
-}
-
-fn structure_output_count(kind: &IndicatorKind) -> Option<usize> {
-    match kind {
-        IndicatorKind::SwingPoints { .. } => Some(2),
-        _ => None,
-    }
-}
-
-fn session_output_count(kind: &IndicatorKind) -> Option<usize> {
-    match kind {
-        IndicatorKind::SessionLevels { .. } | IndicatorKind::AdrLevels { .. } => Some(2),
-        IndicatorKind::PreviousPeriodLevels { .. } | IndicatorKind::OpeningRange { .. } => Some(3),
-        _ => None,
-    }
-}
-
-fn session_study_kind(kind: &IndicatorKind) -> Option<SessionStudy> {
-    match kind {
-        IndicatorKind::SessionLevels { .. } => Some(SessionStudy::SessionLevels),
-        IndicatorKind::PreviousPeriodLevels { period, .. } => {
-            Some(SessionStudy::PreviousPeriodLevels(match period {
-                PreviousPeriod::Day => aeris_charts_indicators::PreviousPeriod::Day,
-                PreviousPeriod::Week => aeris_charts_indicators::PreviousPeriod::Week,
-                PreviousPeriod::Month => aeris_charts_indicators::PreviousPeriod::Month,
-            }))
-        }
-        IndicatorKind::OpeningRange {
-            duration_seconds, ..
-        } => Some(SessionStudy::OpeningRange {
-            duration_seconds: i64::from(*duration_seconds),
-        }),
-        IndicatorKind::AdrLevels { period, .. } => {
-            Some(SessionStudy::AdrLevels { period: *period })
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn structure_kind_is_valid(kind: &IndicatorKind) -> bool {
-    structure_study_kind(kind).is_none_or(StructureStudyKind::is_valid)
-}
-
-fn structure_study_kind(kind: &IndicatorKind) -> Option<StructureStudyKind> {
-    match kind {
-        IndicatorKind::SwingPoints { left, right } => {
-            Some(StructureStudyKind::swing_points(*left, *right))
-        }
-        _ => None,
-    }
-}
-
-fn pivot_kind_index(kind: aeris_charts_indicators::PivotKind) -> usize {
-    match kind {
-        aeris_charts_indicators::PivotKind::Standard => 1,
-        aeris_charts_indicators::PivotKind::Fibonacci => 2,
-        aeris_charts_indicators::PivotKind::Camarilla => 3,
-        aeris_charts_indicators::PivotKind::Woodie => 4,
-        aeris_charts_indicators::PivotKind::DeMark => 5,
     }
 }
 
 pub(crate) fn incremental_state(kind: &IndicatorKind) -> aeris_charts_indicators::IncrementalState {
     match *kind {
-        // Structural and session bindings execute their own scanners, not this scalar placeholder.
-        IndicatorKind::SwingPoints { .. }
-        | IndicatorKind::SessionLevels { .. }
-        | IndicatorKind::PreviousPeriodLevels { .. }
-        | IndicatorKind::OpeningRange { .. }
-        | IndicatorKind::AdrLevels { .. } => aeris_charts_indicators::IncrementalState::sma(1),
         IndicatorKind::Sma { period } => aeris_charts_indicators::IncrementalState::sma(period),
         IndicatorKind::Ema { period } => aeris_charts_indicators::IncrementalState::ema(period),
-        IndicatorKind::Vwma { period } => aeris_charts_indicators::IncrementalState::vwma(period),
-        IndicatorKind::Donchian { period } => {
-            aeris_charts_indicators::IncrementalState::donchian(period)
-        }
-        IndicatorKind::PivotPoints { variant } => {
-            aeris_charts_indicators::IncrementalState::pivot_points(variant)
-        }
-        IndicatorKind::Keltner { period, multiplier } => {
-            aeris_charts_indicators::IncrementalState::keltner(period, multiplier)
-        }
-        IndicatorKind::AdxDmi { period } => {
-            aeris_charts_indicators::IncrementalState::adx_dmi(period)
-        }
-        IndicatorKind::Cci { period } => aeris_charts_indicators::IncrementalState::cci(period),
-        IndicatorKind::StochasticRsi {
-            rsi_period,
-            stochastic_period,
-        } => {
-            aeris_charts_indicators::IncrementalState::stochastic_rsi(rsi_period, stochastic_period)
-        }
-        IndicatorKind::ParabolicSar => aeris_charts_indicators::IncrementalState::parabolic_sar(),
-        IndicatorKind::SuperTrend { period, multiplier } => {
-            aeris_charts_indicators::IncrementalState::supertrend(period, multiplier)
-        }
-        IndicatorKind::Ichimoku => aeris_charts_indicators::IncrementalState::ichimoku(),
-        IndicatorKind::Bollinger { period, deviation } => {
-            aeris_charts_indicators::IncrementalState::bollinger(period, deviation)
-        }
-        IndicatorKind::Rsi { period } => aeris_charts_indicators::IncrementalState::rsi(period),
-        IndicatorKind::Macd { fast, slow, signal } => {
-            aeris_charts_indicators::IncrementalState::macd(fast, slow, signal)
-        }
-        IndicatorKind::Stochastic { k_period, d_period } => {
-            aeris_charts_indicators::IncrementalState::stochastic(k_period, d_period)
-        }
-        IndicatorKind::Atr { period } => aeris_charts_indicators::IncrementalState::atr(period),
-        IndicatorKind::Vwap => aeris_charts_indicators::IncrementalState::vwap(),
-        IndicatorKind::Obv => aeris_charts_indicators::IncrementalState::obv(),
-        IndicatorKind::RelativeVolume { period } => {
-            aeris_charts_indicators::IncrementalState::relative_volume(period)
-        }
-        IndicatorKind::Cmf { period } => aeris_charts_indicators::IncrementalState::cmf(period),
-        IndicatorKind::Mfi { period } => aeris_charts_indicators::IncrementalState::mfi(period),
         IndicatorKind::Volume {
             period,
             exponential,
         } => aeris_charts_indicators::IncrementalState::volume(period, exponential),
-        IndicatorKind::VwapBands {
-            reset,
-            standard_deviation,
-            percent,
-        } => aeris_charts_indicators::IncrementalState::vwap_bands(
-            reset,
-            standard_deviation,
-            percent,
-        ),
-        IndicatorKind::Twap { reset } => aeris_charts_indicators::IncrementalState::twap(reset),
-        IndicatorKind::SqueezeMomentum {
-            bb_period,
-            bb_mult,
-            kc_period,
-            kc_mult,
-        } => aeris_charts_indicators::IncrementalState::squeeze_momentum(
-            bb_period, bb_mult, kc_period, kc_mult,
-        ),
         IndicatorKind::Custom { .. } => unreachable!("custom runtime is dispatched separately"),
     }
 }
@@ -4328,103 +1839,19 @@ pub(crate) fn format_mtf_badge(interval_seconds: u32) -> String {
     }
 }
 
-/// An indicator parameter in its compact title form (`2`, `1.5`).
-fn indicator_title_param(d: f64) -> String {
-    if d.fract() == 0.0 {
-        format!("{}", d as i64)
-    } else {
-        format!("{d}")
-    }
-}
-
 /// The auto-generated indicator name behind the (hidden-by-default) name chip — what
 /// the public reference shows in its indicator legend ("SMA 20", "MACD 12 26 9") — in the
 /// chart's display language. Platforms can read it via the series options or override it with
 /// their own `title`; a custom study keeps its host type id.
 pub(crate) fn indicator_title(kind: &IndicatorKind, language: ChartLanguage) -> String {
     use crate::text::indicators as t;
-    use aeris_charts_indicators::PivotKind;
-    let params = indicator_title_param;
-    let fixed = |phrase: crate::text::Phrase| phrase.text(language).to_string();
     let period_only = |template: crate::text::Template, period: &usize| {
         template.format(language, &[("period", period)])
     };
     match kind {
-        IndicatorKind::SwingPoints { left, right } => {
-            t::SWING_POINTS.format(language, &[("left", left), ("right", right)])
-        }
-        IndicatorKind::SessionLevels { .. } => fixed(t::SESSION_LEVELS),
-        IndicatorKind::PreviousPeriodLevels { period, .. } => fixed(match period {
-            PreviousPeriod::Day => t::PREVIOUS_DAY_LEVELS,
-            PreviousPeriod::Week => t::PREVIOUS_WEEK_LEVELS,
-            PreviousPeriod::Month => t::PREVIOUS_MONTH_LEVELS,
-        }),
-        IndicatorKind::OpeningRange {
-            duration_seconds, ..
-        } => t::OPENING_RANGE.format(language, &[("seconds", duration_seconds)]),
         IndicatorKind::Sma { period } => period_only(t::SMA, period),
         IndicatorKind::Ema { period } => period_only(t::EMA, period),
-        IndicatorKind::Vwma { period } => period_only(t::VWMA, period),
-        IndicatorKind::Cci { period } => period_only(t::CCI, period),
-        IndicatorKind::StochasticRsi {
-            rsi_period,
-            stochastic_period,
-        } => t::STOCHASTIC_RSI.format(
-            language,
-            &[
-                ("rsi_period", rsi_period),
-                ("stochastic_period", stochastic_period),
-            ],
-        ),
-        IndicatorKind::Donchian { period } => period_only(t::DONCHIAN, period),
-        IndicatorKind::PivotPoints { variant } => fixed(match variant {
-            PivotKind::Standard => t::PIVOT_POINTS_STANDARD,
-            PivotKind::Fibonacci => t::PIVOT_POINTS_FIBONACCI,
-            PivotKind::Camarilla => t::PIVOT_POINTS_CAMARILLA,
-            PivotKind::Woodie => t::PIVOT_POINTS_WOODIE,
-            PivotKind::DeMark => t::PIVOT_POINTS_DEMARK,
-        }),
-        IndicatorKind::Keltner { period, multiplier } => t::KELTNER.format(
-            language,
-            &[("period", period), ("multiplier", &params(*multiplier))],
-        ),
-        IndicatorKind::AdxDmi { period } => period_only(t::ADX_DMI, period),
-        IndicatorKind::ParabolicSar => fixed(t::PARABOLIC_SAR),
-        IndicatorKind::SuperTrend { period, multiplier } => t::SUPERTREND.format(
-            language,
-            &[("period", period), ("multiplier", &params(*multiplier))],
-        ),
-        IndicatorKind::Ichimoku => fixed(t::ICHIMOKU),
-        IndicatorKind::Bollinger { period, deviation } => t::BOLLINGER.format(
-            language,
-            &[("period", period), ("deviation", &params(*deviation))],
-        ),
-        IndicatorKind::Rsi { period } => period_only(t::RSI, period),
-        IndicatorKind::Macd { fast, slow, signal } => t::MACD.format(
-            language,
-            &[("fast", fast), ("slow", slow), ("signal", signal)],
-        ),
-        IndicatorKind::Stochastic { k_period, d_period } => {
-            t::STOCHASTIC.format(language, &[("k_period", k_period), ("d_period", d_period)])
-        }
-        IndicatorKind::Atr { period } => period_only(t::ATR, period),
-        IndicatorKind::Vwap => fixed(t::VWAP),
-        IndicatorKind::Obv => fixed(t::OBV),
-        IndicatorKind::RelativeVolume { period } => period_only(t::RELATIVE_VOLUME, period),
-        IndicatorKind::Cmf { period } => period_only(t::CMF, period),
-        IndicatorKind::Mfi { period } => period_only(t::MFI, period),
-        IndicatorKind::Volume { .. } => fixed(t::VOLUME),
-        IndicatorKind::VwapBands { .. } => fixed(t::VWAP_BANDS),
-        IndicatorKind::Twap { .. } => fixed(t::TWAP),
-        IndicatorKind::AdrLevels { period, .. } => period_only(t::ADR_LEVELS, period),
-        IndicatorKind::SqueezeMomentum {
-            bb_period,
-            kc_period,
-            ..
-        } => t::SQUEEZE_MOMENTUM.format(
-            language,
-            &[("bb_period", bb_period), ("kc_period", kc_period)],
-        ),
+        IndicatorKind::Volume { .. } => t::VOLUME.text(language).to_string(),
         IndicatorKind::Custom { type_id, .. } => type_id.clone(),
     }
 }
@@ -4463,53 +1890,7 @@ pub fn indicator_output_label(
 ) -> String {
     use crate::text::indicators as t;
     let phrase = match (kind, output_index) {
-        (IndicatorKind::SwingPoints { .. }, 0) => t::OUTPUT_SWING_HIGH,
-        (IndicatorKind::SwingPoints { .. }, 1) => t::OUTPUT_SWING_LOW,
-        (
-            IndicatorKind::SessionLevels { .. }
-            | IndicatorKind::PreviousPeriodLevels { .. }
-            | IndicatorKind::OpeningRange { .. }
-            | IndicatorKind::AdrLevels { .. },
-            0,
-        ) => t::OUTPUT_HIGH,
-        (
-            IndicatorKind::SessionLevels { .. }
-            | IndicatorKind::PreviousPeriodLevels { .. }
-            | IndicatorKind::OpeningRange { .. }
-            | IndicatorKind::AdrLevels { .. },
-            1,
-        ) => t::OUTPUT_LOW,
-        (IndicatorKind::PreviousPeriodLevels { .. }, 2) => t::OUTPUT_CLOSE,
-        (IndicatorKind::OpeningRange { .. }, 2) => t::OUTPUT_MID,
-        (
-            IndicatorKind::Donchian { .. }
-            | IndicatorKind::Keltner { .. }
-            | IndicatorKind::Bollinger { .. },
-            index,
-        ) if index < 3 => [t::OUTPUT_UPPER, t::OUTPUT_BASIS, t::OUTPUT_LOWER][index],
-        (IndicatorKind::PivotPoints { .. }, 0) => t::OUTPUT_PIVOT,
-        (IndicatorKind::Ichimoku, index) if index < 5 => [
-            t::OUTPUT_CONVERSION,
-            t::OUTPUT_BASE,
-            t::OUTPUT_LEADING_A,
-            t::OUTPUT_LEADING_B,
-            t::OUTPUT_LAGGING,
-        ][index],
-        (IndicatorKind::Macd { .. }, 1) => t::OUTPUT_SIGNAL,
-        (IndicatorKind::Macd { .. }, 2) => t::OUTPUT_HISTOGRAM,
         (IndicatorKind::Volume { .. }, 0) => t::OUTPUT_VOLUME,
-        (IndicatorKind::VwapBands { .. }, index) if index < 5 => [
-            t::OUTPUT_BASIS,
-            t::OUTPUT_STD_UPPER,
-            t::OUTPUT_STD_LOWER,
-            t::OUTPUT_PERCENT_UPPER,
-            t::OUTPUT_PERCENT_LOWER,
-        ][index],
-        (IndicatorKind::StochasticRsi { .. }, 0) => t::OUTPUT_STOCH_RSI,
-        (IndicatorKind::SuperTrend { .. }, 0) => t::OUTPUT_SUPERTREND,
-        (IndicatorKind::RelativeVolume { .. }, 0) => t::OUTPUT_RELATIVE_VOLUME,
-        (IndicatorKind::SqueezeMomentum { .. }, 0) => t::OUTPUT_MOMENTUM,
-        (IndicatorKind::SqueezeMomentum { .. }, 1) => t::OUTPUT_SQUEEZE,
         _ => return indicator_output_name(kind, output_index).to_string(),
     };
     phrase.text(language).to_string()
@@ -4551,49 +1932,16 @@ fn style_color_is_valid(value: Option<&str>) -> bool {
 
 fn indicator_output_name(kind: &IndicatorKind, output_index: usize) -> &'static str {
     match kind {
-        IndicatorKind::SwingPoints { .. } => ["swing_high", "swing_low"][output_index],
-        IndicatorKind::SessionLevels { .. } => ["high", "low"][output_index],
-        IndicatorKind::PreviousPeriodLevels { .. } => ["high", "low", "close"][output_index],
-        IndicatorKind::OpeningRange { .. } => ["high", "low", "mid"][output_index],
         IndicatorKind::Sma { .. } => "SMA",
         IndicatorKind::Ema { .. } => "EMA",
-        IndicatorKind::Vwma { .. } => "VWMA",
-        IndicatorKind::Cci { .. } => "CCI",
-        IndicatorKind::StochasticRsi { .. } => "Stoch RSI",
-        IndicatorKind::Donchian { .. } => ["Upper", "Basis", "Lower"][output_index],
-        IndicatorKind::PivotPoints { .. } => ["Pivot", "R1", "S1", "R2", "S2"][output_index],
-        IndicatorKind::Keltner { .. } => ["Upper", "Basis", "Lower"][output_index],
-        IndicatorKind::AdxDmi { .. } => ["+DI", "-DI", "ADX"][output_index],
-        IndicatorKind::ParabolicSar => "SAR",
-        IndicatorKind::SuperTrend { .. } => "SuperTrend",
-        IndicatorKind::Ichimoku => {
-            ["Conversion", "Base", "Leading A", "Leading B", "Lagging"][output_index]
-        }
-        IndicatorKind::Bollinger { .. } => ["Upper", "Basis", "Lower"][output_index],
-        IndicatorKind::Rsi { .. } => "RSI",
-        IndicatorKind::Macd { .. } => ["MACD", "Signal", "Histogram"][output_index],
-        IndicatorKind::Stochastic { .. } => ["%K", "%D"][output_index],
-        IndicatorKind::Atr { .. } => "ATR",
-        IndicatorKind::Vwap => "VWAP",
-        IndicatorKind::Obv => "OBV",
-        IndicatorKind::RelativeVolume { .. } => "Relative Volume",
-        IndicatorKind::Cmf { .. } => "CMF",
-        IndicatorKind::Mfi { .. } => "MFI",
         IndicatorKind::Volume { .. } => ["Volume", "MA"][output_index],
-        IndicatorKind::VwapBands { .. } => {
-            ["Basis", "Std Upper", "Std Lower", "% Upper", "% Lower"][output_index]
-        }
-        IndicatorKind::Twap { .. } => "TWAP",
-        IndicatorKind::SqueezeMomentum { .. } => ["Momentum", "Squeeze"][output_index],
-        IndicatorKind::AdrLevels { .. } => ["high", "low"][output_index],
         IndicatorKind::Custom { .. } => "Custom",
     }
 }
 
 #[cfg(test)]
-mod annotation_binding_tests {
+mod schema_revision_tests {
     use super::*;
-    use aeris_charts_indicators::study_annotations::{StudyMarker, StudyMarkerKind};
 
     #[test]
     fn schema_revision_two_exposes_only_choice_options() {
@@ -4617,84 +1965,6 @@ mod annotation_binding_tests {
                 .all(|parameter| parameter.options.is_none())
         );
     }
-
-    #[test]
-    fn binding_snapshot_repairs_on_source_changes_and_drops_on_removal() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let values = [10.0, 11.0, 12.0, 13.0];
-        chart
-            .set_series_data(0, &[1.0, 2.0, 3.0, 4.0], &values, &values, &values, &values)
-            .unwrap();
-        let binding = chart.add_sma(0, 2).unwrap();
-        assert_eq!(
-            chart.study_annotations(binding).unwrap_err().code(),
-            ErrorCode::UnsupportedOperation
-        );
-        assert_eq!(
-            chart.study_annotations(0).unwrap_err().code(),
-            ErrorCode::InvalidHandle
-        );
-        let mut annotations = StudyAnnotations::default();
-        for confirm_row in [1, 3] {
-            annotations.push_marker(StudyMarker {
-                row: confirm_row,
-                confirm_row,
-                price: values[confirm_row],
-                kind: StudyMarkerKind::SwingHigh,
-            });
-        }
-        assert!(chart.inject_study_annotations_for_test(binding, annotations.clone()));
-        let snapshot = chart.study_annotations(binding).unwrap();
-        assert_eq!(snapshot, annotations);
-        let json = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(json["markers"].as_array().unwrap().len(), 2);
-        assert!(json.get("zones").is_none());
-        assert!(chart.update_series_bar(0, 4.0, [14.0; 4]));
-        let repaired = chart.study_annotations(binding).unwrap();
-        assert_eq!(repaired.markers().len(), 1);
-        assert_eq!(repaired.markers()[0].confirm_row, 1);
-        assert_eq!(snapshot.markers().len(), 2); // The returned snapshot does not alias the binding.
-        assert!(chart.remove_indicator_binding(binding));
-        assert_eq!(
-            chart.study_annotations(binding).unwrap_err().code(),
-            ErrorCode::InvalidHandle
-        );
-    }
-
-    #[test]
-    fn full_source_replacement_clears_test_annotations() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let values = [10.0, 11.0, 12.0];
-        chart
-            .set_series_data(0, &[1.0, 2.0, 3.0], &values, &values, &values, &values)
-            .unwrap();
-        let binding = chart.add_sma(0, 2).unwrap();
-        let mut annotations = StudyAnnotations::default();
-        annotations.push_marker(StudyMarker {
-            row: 1,
-            confirm_row: 2,
-            price: 11.0,
-            kind: StudyMarkerKind::SwingLow,
-        });
-        assert!(chart.inject_study_annotations_for_test(binding, annotations));
-        chart
-            .set_series_data(
-                0,
-                &[2.0, 3.0],
-                &values[..2],
-                &values[..2],
-                &values[..2],
-                &values[..2],
-            )
-            .unwrap();
-        assert!(
-            chart
-                .study_annotations(binding)
-                .unwrap()
-                .markers()
-                .is_empty()
-        );
-    }
 }
 
 #[cfg(test)]
@@ -4703,24 +1973,11 @@ mod schema_mapping_tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn named_schema_uses_canonical_multi_parameter_defaults() {
-        // These are the public TS query's implicit (period=14, deviation=2) arguments.
-        // Every independent parameter must match the Rust study definition, not a
-        // repetition or arithmetic derivation of the query's one period argument.
+    fn named_schema_uses_canonical_defaults_and_rejects_removed_kinds() {
         for (name, expected) in [
-            (
-                "stochastic_rsi",
-                json!({"rsi_period":14,"stochastic_period":14}),
-            ),
-            ("keltner", json!({"period":14,"multiplier":2.0})),
-            ("supertrend", json!({"period":14,"multiplier":3.0})),
-            ("bollinger", json!({"period":14,"deviation":2.0})),
-            ("macd", json!({"fast":12,"slow":26,"signal":9})),
-            ("stochastic", json!({"k_period":14,"d_period":3})),
-            (
-                "vwap_bands",
-                json!({"standard_deviation":1.0,"percent":10.0,"volume_source":null}),
-            ),
+            ("sma", json!({"period":14})),
+            ("ema", json!({"period":14})),
+            ("volume", json!({"period":14,"exponential":false})),
         ] {
             let definition = IndicatorKind::schema_definition(name, 14, 2.0).unwrap();
             let schema = ChartEngine::indicator_schema(&definition);
@@ -4728,51 +1985,33 @@ mod schema_mapping_tests {
             let actual: serde_json::Map<String, Value> = schema
                 .parameters
                 .into_iter()
-                .filter(|parameter| parameter.name != "source")
+                .filter(|parameter| parameter.name != "source" && parameter.name != "volume_source")
                 .map(|parameter| (parameter.name, parameter.default))
                 .collect();
             let expected = expected.as_object().unwrap();
             for (parameter, default) in expected {
                 assert_eq!(actual.get(parameter), Some(default), "{name}.{parameter}");
             }
-            // No unexpected parameters other than the reset enum descriptor, if present.
-            assert_eq!(
-                actual.len(),
-                expected.len() + usize::from(name == "vwap_bands"),
-                "{name}"
+            assert_eq!(actual.len(), expected.len(), "{name}");
+        }
+        assert_eq!(
+            IndicatorKind::schema_definition("sma", 21, 2.0),
+            Some(IndicatorKind::Sma { period: 21 })
+        );
+        for removed in [
+            "unknown",
+            "rsi",
+            "macd",
+            "bollinger",
+            "vwap",
+            "pivot_points",
+            "aroon",
+        ] {
+            assert!(
+                IndicatorKind::schema_definition(removed, 14, 2.0).is_none(),
+                "{removed}"
             );
         }
-    }
-
-    #[test]
-    fn named_schema_retains_legacy_overrides_and_unknowns() {
-        fn schema(name: &str, period: usize, deviation: f64) -> IndicatorSchema {
-            ChartEngine::indicator_schema(
-                &IndicatorKind::schema_definition(name, period, deviation).unwrap(),
-            )
-        }
-        fn default(name: &str, period: usize, deviation: f64, parameter: &str) -> Value {
-            schema(name, period, deviation)
-                .parameters
-                .into_iter()
-                .find(|item| item.name == parameter)
-                .unwrap()
-                .default
-        }
-        assert_eq!(default("stochastic", 21, 2.0, "k_period"), json!(21));
-        assert_eq!(default("stochastic", 21, 2.0, "d_period"), json!(21));
-        assert_eq!(default("macd", 21, 2.0, "fast"), json!(21));
-        assert_eq!(default("macd", 21, 2.0, "slow"), json!(42));
-        assert_eq!(default("macd", 21, 2.0, "signal"), json!(21));
-        assert_eq!(default("bollinger", 21, 2.5, "deviation"), json!(2.5));
-        assert_eq!(
-            default("vwap_bands", 14, 2.5, "standard_deviation"),
-            json!(2.5)
-        );
-        assert!(IndicatorKind::schema_definition("unknown", 14, 2.0).is_none());
-        assert!(IndicatorKind::schema_definition("pivot_points", 14, 2.0).is_none());
-        assert!(IndicatorKind::schema_definition("aroon", 14, 2.0).is_none());
-        assert!(IndicatorKind::schema_definition("wma", 14, 2.0).is_none());
     }
 
     #[test]
@@ -4802,199 +2041,5 @@ mod schema_mapping_tests {
             chart.series_entry(outputs[0]).unwrap().pane_index,
             chart.series_entry(outputs[1]).unwrap().pane_index
         );
-    }
-}
-
-#[cfg(test)]
-mod structure_engine_tests {
-    use super::*;
-    use aeris_charts_indicators::structure_studies::StructureStudy;
-
-    #[test]
-    fn retained_source_bounds_annotations_and_attributes_their_bytes() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let n = 5_000;
-        let times: Vec<_> = (0..n).map(|i| i as f64 + 1.).collect();
-        let close = vec![100.0; n];
-        let high: Vec<_> = (0..n)
-            .map(|i| if i % 2 == 0 { 103.0 } else { 101.0 })
-            .collect();
-        let low: Vec<_> = (0..n)
-            .map(|i| if i % 2 == 0 { 99.0 } else { 97.0 })
-            .collect();
-        chart
-            .set_series_data(0, &times, &close, &high, &low, &close)
-            .unwrap();
-        let anchor = chart.add_swing_points(0, 1, 1)[0];
-        let before = chart.study_annotations(anchor).unwrap();
-        assert!(before.markers().len() > 4_096);
-        let large = chart.memory_usage().indicator_runtime_bytes;
-        assert!(
-            large
-                >= before.markers().len()
-                    * std::mem::size_of::<aeris_charts_indicators::StudyMarker>()
-        );
-        assert!(chart.set_series_max_points(0, Some(128)));
-        let after = chart.study_annotations(anchor).unwrap();
-        assert!(after.markers().len() < 128);
-        assert!(after.markers().iter().all(|marker| marker.row < 128));
-        assert!(chart.memory_usage().indicator_runtime_bytes < large);
-    }
-
-    #[test]
-    fn structure_bindings_align_confirmed_swing_levels() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let high = [12.0, 14.0, 13.0, 11.0, 13.0];
-        let low = [9.0, 10.0, 9.0, 8.0, 10.0];
-        let open = [10.0, 11.0, 10.0, 9.0, 11.0];
-        let close = [11.0, 12.0, 10.0, 10.0, 12.0];
-        chart
-            .set_series_data(0, &[1.0, 2.0, 3.0, 4.0, 5.0], &open, &high, &low, &close)
-            .unwrap();
-        let swings = chart.add_swing_points(0, 1, 1);
-        assert_eq!(swings.len(), 2);
-        assert!(
-            swings
-                .iter()
-                .all(|id| chart.series_entry(*id).unwrap().line_type == LineType::WithSteps)
-        );
-        let (high_times, high_values) = chart.data.series_data(swings[0]).unwrap();
-        assert_eq!(high_times[0], 3);
-        assert_eq!(high_values[3][0], 14.0);
-        assert_eq!(
-            chart.study_annotations(swings[0]).unwrap().markers()[0].row,
-            1
-        );
-    }
-
-    #[test]
-    fn invalid_structure_parameters_do_not_create_outputs() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        for (left, right) in [(0, 5), (5, 0), (51, 5), (5, 51)] {
-            assert!(chart.add_swing_points(0, left, right).is_empty());
-        }
-        assert!(
-            chart
-                .add_indicator_kind_with_input(
-                    0,
-                    IndicatorInputSource::Hlc3,
-                    IndicatorKind::SwingPoints { left: 2, right: 2 },
-                    None,
-                )
-                .is_empty()
-        );
-        assert!(chart.indicator_bindings().is_empty());
-    }
-
-    #[test]
-    fn structure_schema_reports_exact_bounds() {
-        let kind = IndicatorKind::SwingPoints { left: 3, right: 7 };
-        let schema = ChartEngine::indicator_schema(&kind);
-        assert_eq!(schema.revision, 2);
-        assert_eq!(
-            schema
-                .outputs
-                .iter()
-                .map(|output| output.name.as_str())
-                .collect::<Vec<_>>(),
-            ["swing_high", "swing_low"]
-        );
-        assert_eq!(schema.parameters.len(), 2);
-        for (name, value) in [("left", 3), ("right", 7)] {
-            let descriptor = schema.parameters.iter().find(|p| p.name == name).unwrap();
-            assert_eq!(descriptor.default, serde_json::json!(value));
-            assert_eq!(descriptor.min, Some(1.0));
-            assert_eq!(descriptor.max, Some(50.0));
-        }
-    }
-
-    #[test]
-    fn structure_append_tip_and_history_repair_match_pure_study() {
-        let kinds = [
-            IndicatorKind::SwingPoints { left: 2, right: 1 },
-            IndicatorKind::SwingPoints { left: 1, right: 3 },
-        ];
-        let times = (1..=24).map(f64::from).collect::<Vec<_>>();
-        let mut close = (0..24)
-            .map(|row| 100.0 + ((row * 7) % 13) as f64)
-            .collect::<Vec<_>>();
-        let open = close.iter().map(|c| c - 0.5).collect::<Vec<_>>();
-        let high = close.iter().map(|c| c + 2.0).collect::<Vec<_>>();
-        let mut low = open.iter().map(|o| o - 2.0).collect::<Vec<_>>();
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        chart
-            .set_series_data(
-                0,
-                &times[..8],
-                &open[..8],
-                &high[..8],
-                &low[..8],
-                &close[..8],
-            )
-            .unwrap();
-        let bindings = kinds
-            .iter()
-            .map(|kind| chart.add_indicator_kind(0, kind.clone(), None))
-            .collect::<Vec<_>>();
-        let assert_equal = |chart: &ChartEngine, len: usize, close: &[f64], low: &[f64]| {
-            let integer_times = (1..=len as i64).collect::<Vec<_>>();
-            for (kind, ids) in kinds.iter().zip(&bindings) {
-                let mut expected = StructureStudy::new(structure_study_kind(kind).unwrap());
-                expected.update(
-                    aeris_charts_indicators::IndicatorInput {
-                        times: &integer_times,
-                        open: &open[..len],
-                        high: &high[..len],
-                        low: &low[..len],
-                        close: &close[..len],
-                        volume: &[],
-                    },
-                    0,
-                );
-                assert_eq!(
-                    chart.study_annotations(ids[0]).unwrap(),
-                    *expected.annotations(),
-                    "{kind:?}"
-                );
-                for (index, &id) in ids.iter().enumerate() {
-                    let (actual_times, actual) = chart.data.series_data(id).unwrap();
-                    let from = expected.outputs()[index]
-                        .iter()
-                        .position(Option::is_some)
-                        .unwrap_or(len);
-                    assert_eq!(
-                        actual_times,
-                        &integer_times[from..],
-                        "{kind:?} output {index}"
-                    );
-                    for (row, (actual, expected)) in actual[3]
-                        .iter()
-                        .zip(&expected.outputs()[index][from..])
-                        .enumerate()
-                    {
-                        assert!(
-                            expected.is_some_and(|value| *actual == value)
-                                || expected.is_none() && actual.is_nan(),
-                            "{kind:?} output {index}, row {row}"
-                        );
-                    }
-                }
-            }
-        };
-        assert_equal(&chart, 8, &close, &low);
-        for len in 9..=24 {
-            assert!(chart.update_series_bar(
-                0,
-                times[len - 1],
-                [open[len - 1], high[len - 1], low[len - 1], close[len - 1]]
-            ));
-            assert_equal(&chart, len, &close, &low);
-        }
-        close[23] -= 1.0;
-        assert!(chart.update_series_bar(0, times[23], [open[23], high[23], low[23], close[23]]));
-        assert_equal(&chart, 24, &close, &low);
-        low[10] -= 1.0;
-        assert!(chart.update_series_bar(0, times[10], [open[10], high[10], low[10], close[10]]));
-        assert_equal(&chart, 24, &close, &low);
     }
 }

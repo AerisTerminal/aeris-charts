@@ -32,54 +32,9 @@ const MAX_TEXT_BYTES: usize = 65_536;
 const MAX_TOTAL_TEXT_BYTES: usize = 1_048_576;
 const MAX_COLOR_BYTES: usize = 256;
 const MAX_STYLE_NUMBER: f64 = 1_000.0;
-/// Study kinds the engine no longer ships. Saved study layouts may still name them.
-const RETIRED_INDICATOR_KINDS: [&str; 45] = [
-    "ema_ribbon",
-    "market_structure",
-    "fair_value_gaps",
-    "order_blocks",
-    "aroon",
-    "awesome_oscillator",
-    "dpo",
-    "chande_momentum",
-    "dema",
-    "tema",
-    "smma",
-    "rma",
-    "hma",
-    "standard_deviation",
-    "williams_r",
-    "momentum",
-    "rate_of_change",
-    "roc",
-    "zig_zag",
-    "zigzag",
-    "bollinger_metrics",
-    "envelopes",
-    "alma",
-    "accumulation_distribution",
-    "price_volume_trend",
-    "chaikin_oscillator",
-    "klinger",
-    "kama",
-    "mcginley",
-    "linear_regression",
-    "choppiness",
-    "atr_bands",
-    "volume_oscillator",
-    "elder_force",
-    "ease_of_movement",
-    "historical_volatility",
-    "trix",
-    "kst",
-    "tsi",
-    "mass_index",
-    "vortex",
-    "coppock_curve",
-    "fisher_transform",
-    "ultimate_oscillator",
-    "wma",
-];
+/// Built-in study kinds the engine ships. A saved layout may name any other kind (retired
+/// built-ins are now platform scripts); import skips those and reports them.
+const SUPPORTED_INDICATOR_KINDS: [&str; 4] = ["sma", "ema", "volume", "custom"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistenceRestoreResult {
@@ -89,6 +44,9 @@ pub struct PersistenceRestoreResult {
     pub points: usize,
     /// Binding identities whose custom implementation was not registered at restore time.
     pub unresolved_custom_studies: Vec<SeriesId>,
+    /// Saved study kinds this engine no longer ships, skipped with every study that read
+    /// from their outputs, in document order. The rest of the layout restores normally.
+    pub skipped_indicators: Vec<String>,
 }
 
 /// Release-benchmark evidence for the bounded restore stages. This is not a stable product API.
@@ -638,24 +596,27 @@ fn validate_positive_number(value: f64, field: &str) -> Result<(), ChartError> {
     Ok(())
 }
 
-/// Removes retired study kinds from a V3 envelope so the rest of the layout still restores.
-/// A study whose price or volume source is a dropped study's output is dropped with it, and
-/// surviving output references are renumbered. Out-of-order references are left untouched for
-/// validation to reject.
-fn drop_retired_indicators(envelope: &mut serde_json::Value) {
+/// Removes unsupported study kinds from a V3 envelope so the rest of the layout still restores,
+/// returning the skipped kind names. A study whose price or volume source is a dropped study's
+/// output is dropped with it, and surviving output references are renumbered. Out-of-order
+/// references are left untouched for validation to reject.
+fn drop_unsupported_indicators(envelope: &mut serde_json::Value) -> Vec<String> {
+    let mut skipped = Vec::new();
     let Some(indicators) = envelope
         .get_mut("indicators")
         .and_then(serde_json::Value::as_array_mut)
     else {
-        return;
+        return skipped;
     };
     let mut remap: Vec<Option<usize>> = Vec::with_capacity(indicators.len());
     let mut kept = 0;
     for indicator in indicators.iter_mut() {
-        let mut dropped = indicator
+        let unsupported = indicator
             .pointer("/kind/kind")
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|kind| RETIRED_INDICATOR_KINDS.contains(&kind));
+            .filter(|kind| !SUPPORTED_INDICATOR_KINDS.contains(kind))
+            .map(str::to_owned);
+        let mut dropped = unsupported.is_some();
         for field in ["source", "volume_source"] {
             let Some(source) = indicator.get_mut(field) else {
                 continue;
@@ -674,6 +635,15 @@ fn drop_retired_indicators(envelope: &mut serde_json::Value) {
                 None => {}
             }
         }
+        if dropped {
+            skipped.push(unsupported.unwrap_or_else(|| {
+                indicator
+                    .pointer("/kind/kind")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            }));
+        }
         remap.push((!dropped).then(|| {
             kept += 1;
             kept - 1
@@ -684,40 +654,14 @@ fn drop_retired_indicators(envelope: &mut serde_json::Value) {
         index += 1;
         remap[index - 1].is_some()
     });
+    skipped
 }
 
 fn incremental_output_count(kind: &IndicatorKind) -> usize {
     match kind {
         IndicatorKind::Custom { output_count, .. } => *output_count,
-        IndicatorKind::SwingPoints { .. }
-        | IndicatorKind::SessionLevels { .. }
-        | IndicatorKind::AdrLevels { .. }
-        | IndicatorKind::SqueezeMomentum { .. } => 2,
-        IndicatorKind::PreviousPeriodLevels { .. } | IndicatorKind::OpeningRange { .. } => 3,
-        IndicatorKind::Sma { .. }
-        | IndicatorKind::Ema { .. }
-        | IndicatorKind::Vwma { .. }
-        | IndicatorKind::Cci { .. }
-        | IndicatorKind::StochasticRsi { .. }
-        | IndicatorKind::Rsi { .. }
-        | IndicatorKind::Atr { .. }
-        | IndicatorKind::Vwap
-        | IndicatorKind::Twap { .. }
-        | IndicatorKind::Obv
-        | IndicatorKind::RelativeVolume { .. }
-        | IndicatorKind::Cmf { .. }
-        | IndicatorKind::Mfi { .. }
-        | IndicatorKind::ParabolicSar
-        | IndicatorKind::SuperTrend { .. } => 1,
-        IndicatorKind::Volume { .. } | IndicatorKind::Stochastic { .. } => 2,
-        IndicatorKind::Donchian { .. }
-        | IndicatorKind::Keltner { .. }
-        | IndicatorKind::AdxDmi { .. }
-        | IndicatorKind::Bollinger { .. }
-        | IndicatorKind::Macd { .. } => 3,
-        IndicatorKind::PivotPoints { .. }
-        | IndicatorKind::Ichimoku
-        | IndicatorKind::VwapBands { .. } => 5,
+        IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } => 1,
+        IndicatorKind::Volume { .. } => 2,
     }
 }
 
@@ -764,61 +708,9 @@ fn indicator_kind_is_valid(kind: &IndicatorKind) -> bool {
                 })
                 && serde_json::to_vec(parameters).is_ok_and(|bytes| bytes.len() <= 65_536)
         }
-        IndicatorKind::SwingPoints { .. } => super::indicators::structure_kind_is_valid(kind),
-        IndicatorKind::SessionLevels { .. } | IndicatorKind::PreviousPeriodLevels { .. } => true,
-        IndicatorKind::OpeningRange {
-            duration_seconds, ..
-        } => *duration_seconds > 0,
-        IndicatorKind::AdrLevels { period, .. } => *period > 0,
-        IndicatorKind::SqueezeMomentum {
-            bb_period,
-            bb_mult,
-            kc_period,
-            kc_mult,
-        } => {
-            *bb_period > 0
-                && *kc_period > 0
-                && bb_mult.is_finite()
-                && *bb_mult >= 0.0
-                && kc_mult.is_finite()
-                && *kc_mult >= 0.0
-        }
         IndicatorKind::Sma { period }
         | IndicatorKind::Ema { period }
-        | IndicatorKind::Vwma { period }
-        | IndicatorKind::Cci { period }
-        | IndicatorKind::Donchian { period }
-        | IndicatorKind::Rsi { period }
-        | IndicatorKind::Atr { period }
-        | IndicatorKind::AdxDmi { period }
-        | IndicatorKind::RelativeVolume { period }
-        | IndicatorKind::Cmf { period }
-        | IndicatorKind::Mfi { period }
         | IndicatorKind::Volume { period, .. } => *period > 0,
-        IndicatorKind::PivotPoints { .. }
-        | IndicatorKind::ParabolicSar
-        | IndicatorKind::Ichimoku
-        | IndicatorKind::Vwap
-        | IndicatorKind::Twap { .. }
-        | IndicatorKind::Obv => true,
-        IndicatorKind::Keltner { period, multiplier }
-        | IndicatorKind::SuperTrend { period, multiplier } => {
-            *period > 0 && multiplier.is_finite() && *multiplier >= 0.0
-        }
-        IndicatorKind::StochasticRsi {
-            rsi_period,
-            stochastic_period,
-        } => *rsi_period > 0 && *stochastic_period > 0,
-        IndicatorKind::Bollinger { period, deviation } => {
-            *period > 0 && deviation.is_finite() && *deviation >= 0.0
-        }
-        IndicatorKind::Macd { fast, slow, signal } => *fast > 0 && *slow > 0 && *signal > 0,
-        IndicatorKind::Stochastic { k_period, d_period } => *k_period > 0 && *d_period > 0,
-        IndicatorKind::VwapBands {
-            standard_deviation,
-            percent,
-            ..
-        } => standard_deviation.is_finite() && percent.is_finite(),
     }
 }
 
@@ -2566,6 +2458,7 @@ impl ChartEngine {
             drawings: drawing_count,
             points,
             unresolved_custom_studies: Vec::new(),
+            skipped_indicators: Vec::new(),
         })
     }
 
@@ -2610,14 +2503,16 @@ impl ChartEngine {
                 ));
             }
             let mut envelope = envelope;
-            drop_retired_indicators(&mut envelope);
+            let skipped = drop_unsupported_indicators(&mut envelope);
             let state: StateV3 = serde_json::from_value(envelope).map_err(|error| {
                 ChartError::new(
                     ErrorCode::SerializationError,
                     format!("invalid study persistence document: {error}"),
                 )
             })?;
-            return self.import_state_v3(state);
+            let mut result = self.import_state_v3(state)?;
+            result.skipped_indicators = skipped;
+            return Ok(result);
         }
         if is_v2 {
             if envelope.get("schema").and_then(serde_json::Value::as_str)
@@ -2681,10 +2576,7 @@ impl ChartEngine {
             return Err(resource("custom study binding limit"));
         }
         for (study, indicator) in state.indicators.iter().enumerate() {
-            if !indicator_kind_is_valid(&indicator.kind)
-                || matches!(indicator.kind, IndicatorKind::SwingPoints { .. })
-                    && indicator.source_input != IndicatorInputSource::Close
-            {
+            if !indicator_kind_is_valid(&indicator.kind) {
                 return Err(invalid(format!("indicator {study} has invalid parameters")));
             }
             if indicator.styles.len() > aeris_charts_indicators::MAX_OUTPUTS {
@@ -3199,144 +3091,34 @@ mod tests {
     }
 
     #[test]
-    fn unknown_custom_study_restores_pending_with_ordered_output_references() {
-        let mut original = settled_chart();
-        let scalar = original.add_sma(0, 2).unwrap();
-        let custom_outputs = original.add_stochastic(scalar, 3, 2);
-        assert_eq!(custom_outputs.len(), 2);
-        assert!(original.add_sma(custom_outputs[0], 2).is_some());
-        let mut document: serde_json::Value =
-            serde_json::from_str(&original.export_state_json().unwrap()).unwrap();
-        document["indicators"][1]["kind"] = serde_json::json!({
-            "kind": "custom",
-            "type_id": "example.oscillator",
-            "version": 1,
-            "parameters": {"period": 3},
-            "output_count": 2
-        });
-        let json = serde_json::to_string(&document).unwrap();
-        let mut restored = settled_chart();
-        let result = restored.import_state_json(&json).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(result.schema_version, PERSISTENCE_SCHEMA_VERSION_STUDIES);
-        assert_eq!(
-            result.unresolved_custom_studies,
-            vec![bindings[1].outputs[0]]
-        );
-        assert!(!restored.custom_study_is_resolved(bindings[1].outputs[0]));
-        assert_eq!(bindings[1].outputs.len(), 2);
-        assert_eq!(bindings[1].source, bindings[0].outputs[0]);
-        assert_eq!(bindings[2].source, bindings[1].outputs[0]);
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&restored.export_state_json().unwrap())
-                .unwrap()["indicators"][1]["kind"],
-            document["indicators"][1]["kind"]
-        );
-    }
-
-    #[test]
-    fn custom_study_persistence_rejects_invalid_contract_before_install() {
-        let mut original = settled_chart();
-        assert_eq!(original.add_stochastic(0, 3, 2).len(), 2);
-        let mut document: serde_json::Value =
-            serde_json::from_str(&original.export_state_json().unwrap()).unwrap();
-        for kind in [
-            serde_json::json!({"kind": "custom", "type_id": "", "version": 1, "parameters": {}, "output_count": 2}),
-            serde_json::json!({"kind": "custom", "type_id": "valid", "version": 0, "parameters": {}, "output_count": 2}),
-            serde_json::json!({"kind": "custom", "type_id": "valid", "version": 1, "parameters": {}, "output_count": 0}),
-            serde_json::json!({"kind": "custom", "type_id": "valid", "version": 1, "parameters": {}, "output_count": 6}),
-            serde_json::json!({"kind": "custom", "type_id": "valid", "version": 1, "parameters": {"oversized": "x".repeat(65_536)}, "output_count": 2}),
-        ] {
-            document["indicators"][0]["kind"] = kind;
-            let mut target = settled_chart();
-            let before = target.export_state_json().unwrap();
-            assert!(
-                target
-                    .import_state_json(&serde_json::to_string(&document).unwrap())
-                    .is_err()
-            );
-            assert_eq!(target.export_state_json().unwrap(), before);
-        }
-    }
-
-    #[test]
-    fn structure_kinds_round_trip_without_annotations_and_reject_invalid_parameters() {
-        let mut chart = settled_chart();
-        let kinds = [
-            crate::IndicatorKind::SwingPoints { left: 2, right: 3 },
-            crate::IndicatorKind::SwingPoints { left: 1, right: 4 },
-        ];
-        for kind in &kinds {
-            assert!(!chart.add_indicator_kind(0, kind.clone(), None).is_empty());
-        }
-        let document = chart.export_state_json().unwrap();
-        assert!(!document.contains("\"annotations\""));
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        assert_eq!(
-            restored
-                .indicator_bindings()
-                .iter()
-                .map(|binding| &binding.kind)
-                .collect::<Vec<_>>(),
-            kinds.iter().collect::<Vec<_>>(),
-        );
-        for (index, field, value) in [
-            (0, "left", serde_json::json!(0)),
-            (1, "right", serde_json::json!(51)),
-        ] {
-            let mut invalid: serde_json::Value = serde_json::from_str(&document).unwrap();
-            invalid["indicators"][index]["kind"][field] = value;
-            assert!(
-                settled_chart()
-                    .import_state_json(&invalid.to_string())
-                    .is_err()
-            );
-        }
-        let mut invalid: serde_json::Value = serde_json::from_str(&document).unwrap();
-        invalid["indicators"][0]["source_input"] = serde_json::json!("hlc3");
-        assert!(
-            settled_chart()
-                .import_state_json(&invalid.to_string())
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn retired_study_kinds_are_dropped_with_their_dependents_on_import() {
+    fn removed_study_kinds_are_skipped_with_their_dependents_and_reported_on_import() {
         let mut chart = settled_chart();
         chart.add_sma(0, 3).unwrap();
-        let rsi = chart.add_rsi(0, 4).unwrap();
-        chart.add_sma(rsi, 2).unwrap();
+        let second = chart.add_ema(0, 4).unwrap();
+        chart.add_sma(second, 2).unwrap();
         let mut document: serde_json::Value =
             serde_json::from_str(&chart.export_state_json().unwrap()).unwrap();
         let saved = document["indicators"].as_array().unwrap().clone();
         assert_eq!(saved[2]["source"]["study"], serde_json::json!(1));
-        let style = saved[0]["styles"][0].clone();
+        let mut rsi = saved[0].clone();
+        rsi["kind"] = serde_json::json!({"kind": "rsi", "period": 14});
         let mut ribbon = saved[0].clone();
-        ribbon["kind"] = serde_json::json!({"kind": "ema_ribbon", "periods": [5, 10, 20, 50, 200]});
-        ribbon["styles"] = serde_json::Value::Array(vec![style.clone(); 5]);
-        let mut gaps = saved[0].clone();
-        gaps["kind"] = serde_json::json!({"kind": "fair_value_gaps", "min_size": 0.0});
-        let mut aroon = saved[0].clone();
-        aroon["kind"] = serde_json::json!({"kind": "aroon", "period": 14});
-        aroon["styles"] = serde_json::Value::Array(vec![style.clone(); 2]);
-        let mut wma = saved[0].clone();
-        wma["kind"] = serde_json::json!({"kind": "wma", "period": 9});
-        let mut zigzag = saved[0].clone();
-        zigzag["kind"] = serde_json::json!({"kind": "zig_zag", "deviation_percent": 5.0});
-        let mut ribbon_sma = saved[0].clone();
-        ribbon_sma["source"] = serde_json::json!({"kind": "output", "study": 0, "output": 2});
+        ribbon["kind"] = serde_json::json!({"kind": "ema_ribbon", "periods": [5, 10]});
+        ribbon["styles"] = serde_json::Value::Array(vec![saved[0]["styles"][0].clone(); 2]);
         let mut rsi_sma = saved[2].clone();
-        rsi_sma["source"]["study"] = serde_json::json!(7);
-        document["indicators"] = serde_json::json!([
-            ribbon, saved[0], gaps, aroon, wma, zigzag, ribbon_sma, saved[1], rsi_sma,
-        ]);
+        rsi_sma["source"]["study"] = serde_json::json!(0);
+        // Study order: removed rsi, sma, removed ribbon, ema, sma sourced from the removed rsi,
+        // sma sourced from the surviving ema.
+        let mut ema_sma = saved[2].clone();
+        ema_sma["source"]["study"] = serde_json::json!(3);
+        document["indicators"] =
+            serde_json::json!([rsi, saved[0], ribbon, saved[1], rsi_sma, ema_sma,]);
 
         let mut restored = settled_chart();
-        restored
+        let result = restored
             .import_state_json(&serde_json::to_string(&document).unwrap())
             .unwrap();
+        assert_eq!(result.skipped_indicators, ["rsi", "ema_ribbon", "sma"]);
         let bindings = restored.indicator_bindings();
         assert_eq!(
             bindings
@@ -3345,243 +3127,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 crate::IndicatorKind::Sma { period: 3 },
-                crate::IndicatorKind::Rsi { period: 4 },
+                crate::IndicatorKind::Ema { period: 4 },
                 crate::IndicatorKind::Sma { period: 2 },
             ]
         );
         assert_eq!(bindings[2].source, bindings[1].outputs[0]);
-    }
-
-    #[test]
-    fn study_persistence_round_trips_dependencies_inputs_volume_and_styles() {
-        let mut chart = settled_chart();
-        let volume = chart.add_series(crate::SeriesKind::Histogram);
-        let times = (0..10).map(|i| (i * 3600) as f64).collect::<Vec<_>>();
-        let values = [11.0, 12.0, 11.0, 10.0, 11.0, 12.0, 13.0, 12.0, 11.0, 10.0];
-        chart
-            .set_series_data(volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        let sma = chart
-            .add_indicator_kind_with_input(
-                0,
-                crate::IndicatorInputSource::Hlc3,
-                crate::IndicatorKind::Sma { period: 2 },
-                None,
-            )
-            .into_iter()
-            .next()
-            .unwrap();
-        let bands = chart.add_bollinger(sma, 3, 2.0);
-        let vwap = chart.add_vwap(0, Some(volume)).unwrap();
-        let style = IndicatorOutputStyle {
-            visible: false,
-            line_color: Some("#123456".into()),
-            line_width: Some(3.0),
-            line_style: 2,
-            point_markers: true,
-            up_color: Some("#00ff00".into()),
-            down_color: Some("#ff0000".into()),
-            area_top_color: Some("rgba(1, 2, 3, 0.4)".into()),
-            area_bottom_color: Some("rgba(4, 5, 6, 0.2)".into()),
-        };
-        assert!(chart.set_indicator_output_style(vwap, style.clone()));
-        let document = chart.export_state_json().unwrap();
-        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
-        assert_eq!(value["schema_version"], PERSISTENCE_SCHEMA_VERSION_STUDIES);
-        assert_eq!(value["indicators"].as_array().unwrap().len(), 3);
-
-        let mut restored = settled_chart();
-        let restored_volume = restored.add_series(crate::SeriesKind::Histogram);
-        restored
-            .set_series_data(restored_volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        assert_eq!(restored.export_state_json().unwrap(), document);
-        let bindings = restored.indicator_bindings();
-        assert_eq!(bindings.len(), 3);
-        assert_eq!(bindings[0].source_input, crate::IndicatorInputSource::Hlc3);
-        assert_eq!(bindings[1].source, bindings[0].outputs[0]);
-        assert_eq!(bindings[2].volume_source, Some(restored_volume));
-        assert_eq!(bindings[2].styles[0], style);
-        assert_eq!(bands.len(), 3);
-
-        let mut invalid_document: serde_json::Value = serde_json::from_str(&document).unwrap();
-        invalid_document["indicators"][0]["kind"]["period"] = serde_json::json!(0);
-        let invalid_document = serde_json::to_string(&invalid_document).unwrap();
-        let mut untouched = settled_chart();
-        untouched.add_series(crate::SeriesKind::Histogram);
-        let baseline = untouched.export_state_json().unwrap();
-        assert!(untouched.import_state_json(&invalid_document).is_err());
-        assert_eq!(untouched.export_state_json().unwrap(), baseline);
-    }
-
-    #[test]
-    fn f4_exit_fixture_round_trips_hlc3_rsi_sma_and_bollinger_fill() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let times = (0..16)
-            .map(|index| (index * 3_600) as f64)
-            .collect::<Vec<_>>();
-        let close = (0..16)
-            .map(|index| 100.0 + (index as f64 * 0.7).sin() * 3.0 + index as f64 * 0.2)
-            .collect::<Vec<_>>();
-        let high = close.iter().map(|value| value + 1.25).collect::<Vec<_>>();
-        let low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
-        let open = close.iter().map(|value| value - 0.15).collect::<Vec<_>>();
-        chart
-            .set_series_data(0, &times, &open, &high, &low, &close)
-            .unwrap();
-        let rsi = chart
-            .add_indicator_kind_with_input(
-                0,
-                crate::IndicatorInputSource::Hlc3,
-                crate::IndicatorKind::Rsi { period: 3 },
-                None,
-            )
-            .into_iter()
-            .next()
-            .unwrap();
-        let sma = chart.add_sma(rsi, 2).unwrap();
-        let bands = chart.add_bollinger(sma, 2, 2.0);
-        let fill_style = IndicatorOutputStyle {
-            area_top_color: Some("rgba(20, 120, 220, 0.24)".into()),
-            area_bottom_color: Some("rgba(20, 120, 220, 0.04)".into()),
-            ..IndicatorOutputStyle::default()
-        };
-        assert!(chart.set_indicator_output_style(bands[0], fill_style.clone()));
-        let document = chart.export_state_json().unwrap();
-        let original_frame = chart.build_frame();
-        let original_values = chart
-            .indicator_bindings()
-            .iter()
-            .flat_map(|binding| {
-                binding
-                    .outputs
-                    .iter()
-                    .map(|&id| chart.data.series_data(id).unwrap().1[3].to_vec())
-            })
-            .collect::<Vec<_>>();
-
-        let mut restored = ChartEngine::new(800.0, 500.0, 1.0);
-        restored
-            .set_series_data(0, &times, &open, &high, &low, &close)
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(bindings.len(), 3);
-        assert_eq!(bindings[0].source_input, crate::IndicatorInputSource::Hlc3);
-        assert_eq!(bindings[1].source, bindings[0].outputs[0]);
-        assert_eq!(bindings[2].source, bindings[1].outputs[0]);
-        assert_eq!(bindings[2].styles[0], fill_style);
-        let restored_values = bindings
-            .iter()
-            .flat_map(|binding| {
-                binding
-                    .outputs
-                    .iter()
-                    .map(|&id| restored.data.series_data(id).unwrap().1[3].to_vec())
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(restored_values, original_values);
-        assert_eq!(restored.build_frame(), original_frame);
-    }
-
-    #[test]
-    fn obv_persistence_round_trips_volume_source() {
-        let mut chart = settled_chart();
-        let volume = chart.add_series(crate::SeriesKind::Histogram);
-        let times = (0..10).map(|i| (i * 3600) as f64).collect::<Vec<_>>();
-        let values = [11.0, 12.0, 11.0, 10.0, 11.0, 12.0, 13.0, 12.0, 11.0, 10.0];
-        chart
-            .set_series_data(volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        let output = chart.add_obv(0, volume).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        let restored_volume = restored.add_series(crate::SeriesKind::Histogram);
-        restored
-            .set_series_data(restored_volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        let binding = &restored.indicator_bindings()[0];
-        assert_eq!(binding.kind, crate::IndicatorKind::Obv);
-        assert_eq!(binding.volume_source, Some(restored_volume));
-        assert_eq!(binding.outputs, vec![output]);
-    }
-
-    #[test]
-    fn relative_volume_persists_volume_binding_and_output_identity() {
-        let mut chart = settled_chart();
-        let volume = chart.add_series(crate::SeriesKind::Histogram);
-        let times = (0..10).map(|i| (i * 3600) as f64).collect::<Vec<_>>();
-        let values = [11.0, 12.0, 11.0, 10.0, 11.0, 12.0, 13.0, 12.0, 11.0, 10.0];
-        chart
-            .set_series_data(volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        let relative = chart.add_relative_volume(0, volume, 3).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        let restored_volume = restored.add_series(crate::SeriesKind::Histogram);
-        restored
-            .set_series_data(restored_volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(
-            bindings[0].kind,
-            crate::IndicatorKind::RelativeVolume { period: 3 }
-        );
-        assert_eq!(bindings[0].volume_source, Some(restored_volume));
-        assert_eq!(bindings[0].outputs, vec![relative]);
-    }
-
-    #[test]
-    fn cmf_persistence_round_trips_period_and_volume_source() {
-        let mut chart = settled_chart();
-        let volume = chart.add_series(crate::SeriesKind::Histogram);
-        let times = (0..10).map(|i| (i * 3600) as f64).collect::<Vec<_>>();
-        let values = [11.0, 12.0, 11.0, 10.0, 11.0, 12.0, 13.0, 12.0, 11.0, 10.0];
-        chart
-            .set_series_data(volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        let output = chart.add_cmf(0, volume, 3).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        let restored_volume = restored.add_series(crate::SeriesKind::Histogram);
-        restored
-            .set_series_data(restored_volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        let binding = &restored.indicator_bindings()[0];
-        assert_eq!(binding.kind, crate::IndicatorKind::Cmf { period: 3 });
-        assert_eq!(binding.volume_source, Some(restored_volume));
-        assert_eq!(binding.outputs, vec![output]);
-    }
-
-    #[test]
-    fn mfi_persistence_round_trips_period_and_volume_source() {
-        let mut chart = settled_chart();
-        let volume = chart.add_series(crate::SeriesKind::Histogram);
-        let times = (0..10).map(|i| (i * 3600) as f64).collect::<Vec<_>>();
-        let values = [11.0, 12.0, 11.0, 10.0, 11.0, 12.0, 13.0, 12.0, 11.0, 10.0];
-        chart
-            .set_series_data(volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        let output = chart.add_mfi(0, volume, 3).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        let restored_volume = restored.add_series(crate::SeriesKind::Histogram);
-        restored
-            .set_series_data(restored_volume, &times, &values, &values, &values, &values)
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        let binding = &restored.indicator_bindings()[0];
-        assert_eq!(binding.kind, crate::IndicatorKind::Mfi { period: 3 });
-        assert_eq!(binding.volume_source, Some(restored_volume));
-        assert_eq!(binding.outputs, vec![output]);
     }
 
     #[test]
@@ -3613,180 +3163,6 @@ mod tests {
         );
         assert_eq!(binding.volume_source, Some(restored_volume));
         assert_eq!(binding.outputs, outputs);
-    }
-
-    #[test]
-    fn keltner_study_persistence_round_trips_three_outputs() {
-        let mut chart = settled_chart();
-        let outputs = chart.add_keltner(0, 3, 1.5);
-        assert_eq!(outputs.len(), 3);
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(
-            bindings[0].kind,
-            crate::IndicatorKind::Keltner {
-                period: 3,
-                multiplier: 1.5,
-            }
-        );
-        assert_eq!(bindings[0].outputs.len(), 3);
-    }
-
-    #[test]
-    fn adx_dmi_study_persistence_round_trips_three_outputs() {
-        let mut chart = settled_chart();
-        let outputs = chart.add_adx_dmi(0, 3);
-        assert_eq!(outputs.len(), 3);
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(bindings[0].kind, crate::IndicatorKind::AdxDmi { period: 3 });
-        assert_eq!(bindings[0].outputs.len(), 3);
-    }
-
-    #[test]
-    fn parabolic_sar_persistence_round_trips_output() {
-        let mut chart = settled_chart();
-        let output = chart.add_parabolic_sar(0).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(bindings[0].kind, crate::IndicatorKind::ParabolicSar);
-        assert_eq!(bindings[0].outputs, vec![output]);
-    }
-
-    #[test]
-    fn supertrend_persistence_round_trips_parameters() {
-        let mut chart = settled_chart();
-        chart.add_supertrend(0, 3, 2.5).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        assert_eq!(
-            restored.indicator_bindings()[0].kind,
-            crate::IndicatorKind::SuperTrend {
-                period: 3,
-                multiplier: 2.5,
-            }
-        );
-    }
-
-    #[test]
-    fn ichimoku_persistence_round_trips_five_outputs() {
-        let mut chart = settled_chart();
-        let outputs = chart.add_ichimoku(0);
-        assert_eq!(outputs.len(), 5);
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        let bindings = restored.indicator_bindings();
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(bindings[0].kind, crate::IndicatorKind::Ichimoku);
-        assert_eq!(bindings[0].outputs.len(), 5);
-    }
-
-    #[test]
-    fn cci_persistence_round_trips_period_and_output() {
-        let mut chart = settled_chart();
-        let output = chart.add_cci(0, 3).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        let binding = &restored.indicator_bindings()[0];
-        assert_eq!(binding.kind, crate::IndicatorKind::Cci { period: 3 });
-        assert_eq!(binding.outputs, vec![output]);
-    }
-
-    #[test]
-    fn stochastic_rsi_persistence_round_trips_two_periods() {
-        let mut chart = settled_chart();
-        let output = chart.add_stochastic_rsi(0, 3, 4).unwrap();
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        let binding = &restored.indicator_bindings()[0];
-        assert_eq!(
-            binding.kind,
-            crate::IndicatorKind::StochasticRsi {
-                rsi_period: 3,
-                stochastic_period: 4,
-            }
-        );
-        assert_eq!(binding.outputs, vec![output]);
-    }
-
-    #[test]
-    fn pivot_points_persistence_round_trips_formula_family() {
-        let mut chart = settled_chart();
-        let outputs = chart.add_pivot_points(0, aeris_charts_indicators::PivotKind::Camarilla);
-        let document = chart.export_state_json().unwrap();
-        let mut restored = ChartEngine::new(800.0, 500.0, 1.0);
-        restored
-            .set_series_data(
-                0,
-                &[
-                    0.0, 3_600.0, 7_200.0, 10_800.0, 14_400.0, 18_000.0, 21_600.0, 25_200.0,
-                    28_800.0, 32_400.0,
-                ],
-                &[11.0; 10],
-                &[11.0; 10],
-                &[11.0; 10],
-                &[11.0; 10],
-            )
-            .unwrap();
-        restored.import_state_json(&document).unwrap();
-        let binding = &restored.indicator_bindings()[0];
-        assert_eq!(
-            binding.kind,
-            crate::IndicatorKind::PivotPoints {
-                variant: aeris_charts_indicators::PivotKind::Camarilla,
-            }
-        );
-        assert_eq!(binding.outputs.len(), 5);
-        assert_eq!(
-            restored.indicator_info(outputs[0]).unwrap().kind,
-            "pivot_points"
-        );
-    }
-
-    #[test]
-    fn vwap_bands_persistence_round_trips_reset_and_parameters() {
-        let mut chart = settled_chart();
-        let outputs = chart.add_vwap_bands(
-            0,
-            None,
-            aeris_charts_indicators::VwapReset::Monthly,
-            1.25,
-            7.5,
-        );
-        assert_eq!(outputs.len(), 5);
-        let document = chart.export_state_json().unwrap();
-
-        let mut restored = settled_chart();
-        restored.import_state_json(&document).unwrap();
-        assert_eq!(
-            restored.indicator_bindings()[0].kind,
-            crate::IndicatorKind::VwapBands {
-                reset: aeris_charts_indicators::VwapReset::Monthly,
-                standard_deviation: 1.25,
-                percent: 7.5,
-            }
-        );
-        assert_eq!(restored.indicator_bindings()[0].outputs, outputs);
     }
 
     #[test]

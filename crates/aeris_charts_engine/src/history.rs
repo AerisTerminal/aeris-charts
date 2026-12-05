@@ -812,8 +812,8 @@ impl ChartEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ChartInputEvent;
     use crate::drawings::DrawingKind;
-    use crate::{ChartInputEvent, ChartKey, InputModifiers};
 
     fn chart() -> ChartEngine {
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
@@ -830,26 +830,6 @@ mod tests {
         chart.fit_content();
         chart.build_frame();
         chart
-    }
-
-    fn kinds(chart: &ChartEngine) -> Vec<IndicatorKind> {
-        chart
-            .indicator_bindings()
-            .into_iter()
-            .map(|binding| binding.kind)
-            .collect()
-    }
-
-    fn pane_of(chart: &ChartEngine, id: SeriesId) -> usize {
-        chart.series_entry(id).unwrap().pane_index
-    }
-
-    fn red_line() -> IndicatorOutputStyle {
-        IndicatorOutputStyle {
-            line_color: Some("#ff0000".into()),
-            line_width: Some(3.0),
-            ..IndicatorOutputStyle::default()
-        }
     }
 
     #[test]
@@ -879,107 +859,6 @@ mod tests {
                 .contains(&ChartInputEvent::HistoryChanged)
         );
         assert!(!chart.can_redo());
-    }
-
-    #[test]
-    fn deleting_an_indicator_restores_it_and_its_dependents_with_their_styles() {
-        let mut chart = chart();
-        let rsi = chart.add_rsi(0, 14).unwrap();
-        let smoothed = chart.add_sma(rsi, 3).unwrap();
-        let bands = chart.add_bollinger(0, 20, 2.0);
-        assert!(chart.set_indicator_output_style(rsi, red_line()));
-        let before = kinds(&chart);
-        let rsi_pane = pane_of(&chart, rsi);
-        chart.take_input_events();
-        chart.set_selected_series(Some(rsi));
-        assert!(chart.input_key_down(ChartKey::Delete, InputModifiers::default(), false, 0.0));
-        assert_eq!(
-            chart.indicator_bindings().len(),
-            1,
-            "the smoothing left with its source"
-        );
-        assert_eq!(
-            chart.take_input_events(),
-            vec![ChartInputEvent::IndicatorRemoved(rsi)]
-        );
-
-        let control = InputModifiers {
-            control: true,
-            ..InputModifiers::default()
-        };
-        assert!(chart.input_key_down(ChartKey::Undo, control, false, 0.0));
-        assert_eq!(kinds(&chart), before, "creation order is restored");
-        let bindings = chart.indicator_bindings();
-        let restored_rsi = bindings[0].outputs[0];
-        assert_eq!(bindings[1].source, restored_rsi);
-        assert_eq!(bindings[0].styles[0], red_line());
-        assert_eq!(pane_of(&chart, restored_rsi), rsi_pane);
-        assert_eq!(
-            bindings[2].outputs, bands,
-            "untouched bindings keep their identities"
-        );
-        assert!(
-            chart
-                .take_input_events()
-                .contains(&ChartInputEvent::HistoryChanged)
-        );
-        assert_eq!(
-            chart.take_history_changes(),
-            vec![
-                ChartHistoryChange::IndicatorRestored {
-                    previous: rsi,
-                    binding: restored_rsi,
-                },
-                ChartHistoryChange::IndicatorRestored {
-                    previous: smoothed,
-                    binding: bindings[1].outputs[0],
-                },
-            ]
-        );
-
-        assert!(chart.redo());
-        assert_eq!(chart.indicator_bindings().len(), 1);
-        assert!(chart.undo());
-        assert_eq!(
-            kinds(&chart),
-            before,
-            "steps keep following the newest identities"
-        );
-    }
-
-    #[test]
-    fn a_restored_separate_pane_returns_to_its_slot() {
-        let mut chart = chart();
-        let rsi = chart.add_rsi(0, 14).unwrap();
-        let macd = chart.add_indicator_kind(
-            0,
-            IndicatorKind::Macd {
-                fast: 12,
-                slow: 26,
-                signal: 9,
-            },
-            None,
-        );
-        assert_eq!((pane_of(&chart, rsi), pane_of(&chart, macd[0])), (1, 2));
-        assert!(chart.remove_indicator_binding(rsi));
-        assert_eq!(pane_of(&chart, macd[0]), 1, "the emptied pane collapsed");
-        assert!(chart.undo());
-        let restored = chart.indicator_bindings()[0].outputs[0];
-        assert_eq!(
-            (pane_of(&chart, restored), pane_of(&chart, macd[0])),
-            (1, 2)
-        );
-    }
-
-    #[test]
-    fn clearing_every_indicator_is_one_undo_step() {
-        let mut chart = chart();
-        chart.add_sma(0, 5).unwrap();
-        chart.add_rsi(0, 14).unwrap();
-        let before = kinds(&chart);
-        assert!(chart.clear_indicator_bindings());
-        assert!(chart.undo());
-        assert_eq!(kinds(&chart), before);
     }
 
     #[test]

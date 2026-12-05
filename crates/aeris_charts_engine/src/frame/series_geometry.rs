@@ -3,7 +3,6 @@
 
 use super::*;
 use aeris_charts_core::TimePointIndex;
-use aeris_charts_indicators::study_annotations::{StudyAnnotations, StudyMarkerKind};
 
 /// The two-triangle/shaft arrow shared by ordinary series markers and structural swings.
 fn push_marker_arrow(
@@ -211,148 +210,6 @@ fn color_runs(colors: &[Color], break_on_change: bool) -> Vec<(usize, usize, Col
     out
 }
 
-/// Partition an ordered list of visible output rows into contiguous index ranges whenever any
-/// timestamp in `break_times` (sorted UTC seconds) falls in `(prev_time, curr_time]`.
-fn split_segment_ranges(
-    rows: &[usize],
-    times: Option<&[i64]>,
-    break_times: &[i64],
-) -> Vec<(usize, usize)> {
-    if rows.is_empty() {
-        return Vec::new();
-    }
-    let Some(times) = times else {
-        return vec![(0, rows.len())];
-    };
-    if break_times.is_empty() || rows.len() < 2 {
-        return vec![(0, rows.len())];
-    }
-    let mut ranges = Vec::new();
-    let mut start = 0usize;
-    let mut prev_t = times[rows[0]];
-    let mut break_ptr = break_times.partition_point(|&t| t <= prev_t);
-    for (i, &row) in rows.iter().enumerate().skip(1) {
-        let curr_t = times[row];
-        while break_ptr < break_times.len() && break_times[break_ptr] <= prev_t {
-            break_ptr += 1;
-        }
-        if break_times.get(break_ptr).is_some_and(|&t| t <= curr_t) {
-            ranges.push((start, i));
-            start = i;
-            while break_ptr < break_times.len() && break_times[break_ptr] <= curr_t {
-                break_ptr += 1;
-            }
-        }
-        prev_t = curr_t;
-    }
-    ranges.push((start, rows.len()));
-    ranges
-}
-
-#[derive(Clone, Copy)]
-struct BandPair {
-    upper_pt: [f32; 2],
-    lower_pt: [f32; 2],
-    upper_price: f64,
-    lower_price: f64,
-    time: Option<i64>,
-}
-
-fn push_band_fill_run(
-    out: &mut Vec<Prim>,
-    points: &mut Vec<[f32; 2]>,
-    upper: &[[f32; 2]],
-    lower: &[[f32; 2]],
-    fill: Color,
-) {
-    if upper.len() < 2 || upper.len() != lower.len() {
-        return;
-    }
-    let upper_first = points.len() as u32;
-    points.extend_from_slice(upper);
-    let lower_first = points.len() as u32;
-    points.extend_from_slice(lower);
-    out.push(Prim::BandFill {
-        line_type: LineType::Simple,
-        upper_first,
-        lower_first,
-        point_count: upper.len() as u32,
-        fill,
-    });
-}
-
-fn emit_directional_band_fill(
-    out: &mut Vec<Prim>,
-    points: &mut Vec<[f32; 2]>,
-    pairs: &[BandPair],
-    bullish: Color,
-    bearish: Color,
-) {
-    if pairs.len() < 2 {
-        return;
-    }
-    let mut cur_upper: Vec<[f32; 2]> = Vec::new();
-    let mut cur_lower: Vec<[f32; 2]> = Vec::new();
-    let mut cur_side: Option<bool> = None;
-
-    let flush = |out: &mut Vec<Prim>,
-                 points: &mut Vec<[f32; 2]>,
-                 u: &mut Vec<[f32; 2]>,
-                 l: &mut Vec<[f32; 2]>,
-                 side: &mut Option<bool>| {
-        if let Some(is_bull) = side.take() {
-            push_band_fill_run(out, points, u, l, if is_bull { bullish } else { bearish });
-        }
-        u.clear();
-        l.clear();
-    };
-
-    for seg in pairs.windows(2) {
-        let m0 = seg[0];
-        let m1 = seg[1];
-        let d0 = m0.upper_price - m0.lower_price;
-        let d1 = m1.upper_price - m1.lower_price;
-        let bull0 = d0 >= 0.0;
-        let bull1 = d1 >= 0.0;
-        if bull0 == bull1 || (d0 - d1).abs() <= 1e-12 {
-            if cur_side.is_some_and(|s| s != bull0) {
-                flush(out, points, &mut cur_upper, &mut cur_lower, &mut cur_side);
-            }
-            if cur_upper.is_empty() {
-                cur_upper.push(m0.upper_pt);
-                cur_lower.push(m0.lower_pt);
-                cur_side = Some(bull0);
-            }
-            cur_upper.push(m1.upper_pt);
-            cur_lower.push(m1.lower_pt);
-        } else {
-            let t = (d0 / (d0 - d1)).clamp(0.0, 1.0) as f32;
-            let cross = [
-                m0.upper_pt[0] + (m1.upper_pt[0] - m0.upper_pt[0]) * t,
-                m0.upper_pt[1] + (m1.upper_pt[1] - m0.upper_pt[1]) * t,
-            ];
-            if cur_side.is_some_and(|s| s != bull0) {
-                flush(out, points, &mut cur_upper, &mut cur_lower, &mut cur_side);
-            }
-            if cur_upper.is_empty() {
-                cur_upper.push(m0.upper_pt);
-                cur_lower.push(m0.lower_pt);
-                cur_side = Some(bull0);
-            }
-            cur_upper.push(cross);
-            cur_lower.push(cross);
-            flush(out, points, &mut cur_upper, &mut cur_lower, &mut cur_side);
-
-            cur_upper.push(cross);
-            cur_lower.push(cross);
-            cur_upper.push(m1.upper_pt);
-            cur_lower.push(m1.lower_pt);
-            cur_side = Some(bull1);
-        }
-    }
-    flush(out, points, &mut cur_upper, &mut cur_lower, &mut cur_side);
-}
-
 /// Up (`close >= open`) or down for the bar at `index`; `None` for a missing or whitespace row.
 fn bar_direction(plot: PlotListView<'_>, index: TimePointIndex) -> Option<bool> {
     let row = plot.search(index, MismatchDirection::None)?;
@@ -490,89 +347,6 @@ fn push_area_brush_fill(
 }
 
 impl ChartEngine {
-    /// Paint confirmed study annotations into the anchor series' ordered geometry layer.
-    /// Rows are source-series rows, not LOD rows: sparse time mappings remain exact. The caller
-    /// owns confirmation-time gating and invalidation; this painter only projects visible geometry.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn build_study_annotations_frame(
-        &self,
-        anchor: SeriesId,
-        source: SeriesId,
-        annotations: &StudyAnnotations,
-        from: i64,
-        to: i64,
-        width: i32,
-        hpr: f64,
-        vpr: f64,
-        out: &mut Vec<Prim>,
-    ) {
-        let Some(series) = self
-            .series
-            .iter()
-            .find(|s| s.id == anchor && s.visible && !s.removed)
-        else {
-            return;
-        };
-        let Some(pane) = self.panes.get(series.pane_index) else {
-            return;
-        };
-        let scale = pane_scale(pane, series_scale_target(series));
-        let Some(base) = self.series_base_value(source, from) else {
-            return;
-        };
-        if scale.is_empty() || from > to || width <= 0 {
-            return;
-        }
-        let plot = self.data.plot(source);
-        let visible_rows = plot.visible_rows(from, to);
-        let top = (pane.top * vpr).round() as i32;
-        let bottom = ((pane.top + pane.height) * vpr).round() as i32;
-        if bottom <= top {
-            return;
-        }
-        let market = self.market_colors();
-        let up_color = verbatim_color(&series.up_color, market.up);
-        let down_color = verbatim_color(&series.down_color, market.down);
-        let x_for_row = |row: usize| -> Option<i32> {
-            let logical = plot.index_at(row)?;
-            Some((self.time_scale.index_to_coordinate(logical) * hpr).round() as i32)
-        };
-        let y_for_price = |price: f64| -> Option<i32> {
-            let y = scale.price_to_coordinate(price, base) * vpr;
-            y.is_finite().then(|| y.round() as i32)
-        };
-        annotations.visit_visible_markers(visible_rows.start, visible_rows.end, |marker| {
-            let up = match marker.kind {
-                StudyMarkerKind::SwingHigh => false,
-                StudyMarkerKind::SwingLow => true,
-            };
-            if plot
-                .index_at(marker.row)
-                .is_none_or(|index| index < from || index > to)
-            {
-                return;
-            }
-            let (Some(x), Some(y)) = (x_for_row(marker.row), y_for_price(marker.price)) else {
-                return;
-            };
-            let size = marker_envelope_size(self.time_scale.bar_spacing());
-            let Some([x, glyph_y]) =
-                study_price_marker_center(x, y, size, (hpr, vpr), Some(up), (width, top, bottom))
-            else {
-                return;
-            };
-            push_marker_arrow(
-                out,
-                x,
-                glyph_y,
-                size,
-                hpr,
-                up,
-                if up { up_color } else { down_color },
-            );
-        });
-    }
-
     /// A custom Marker output is still a canonical scalar series; only its paint differs.
     /// Walk exact visible rows rather than LOD line points so gaps and marker prices survive.
     #[allow(clippy::too_many_arguments)]
@@ -1231,10 +1005,8 @@ impl ChartEngine {
             work.candidates,
         );
         let mut row_points: Vec<[f32; 2]> = Vec::with_capacity(rows.len());
-        let mut row_logicals: Vec<i64> = Vec::with_capacity(rows.len());
         for &r in &rows {
             let displaced = plot.index_at(r).expect("line row index") + offset;
-            row_logicals.push(displaced);
             row_points.push([
                 (self.time_scale.index_to_coordinate(displaced) * hpr) as f32,
                 (scale.price_to_coordinate(c[r], rs.base_value) * vpr) as f32,
@@ -1249,125 +1021,6 @@ impl ChartEngine {
         // Already the rendered stroke (see `series_stroke_color`).
         let color = rs.color;
         let point_colors = self.data.point_colors(rs.id);
-        let break_times = self.series_segment_break_times(rs.id);
-        let series_times = self.data.series_data(rs.id).map(|(times, _)| times);
-        // Generalized band & cloud fills (Bollinger, Keltner, Donchian, Opening Range, VWAP Bands,
-        // and directional crossover-split Ichimoku Kumo). Pairs rows by displaced logical index so
-        // bands with unequal warm-ups or bar displacement align point-for-point, and splits cleanly
-        // across session/period boundaries.
-        if let Some(spec) = self.band_fill_spec(rs.id)
-            && let Some(lower_series) = self
-                .series_entry(spec.companion)
-                .filter(|series| series.visible && !series.removed)
-        {
-            let lower_plot = self.data.plot(spec.companion);
-            let lower_close = lower_plot.column(PlotValueIndex::Close);
-            let lower_offset = i64::from(lower_series.bar_offset);
-            let mut work = conflation::DensityWork::default();
-            let lower_rows = visible_line_rows_with_work(
-                lower_plot,
-                from.saturating_sub(lower_offset),
-                to.saturating_sub(lower_offset),
-                self.time_scale.bar_spacing(),
-                hpr,
-                |index| self.time_scale.index_to_coordinate(index + lower_offset) * hpr,
-                &mut work,
-            );
-            self.record_lod_work(
-                work.selected_level,
-                work.summary_nodes,
-                work.raw_rows,
-                work.candidates,
-            );
-            let mut matched: Vec<BandPair> = Vec::with_capacity(rows.len().min(lower_rows.len()));
-            let mut ui = 0usize;
-            let mut li = 0usize;
-            while ui < rows.len() && li < lower_rows.len() {
-                let u_logical = row_logicals[ui];
-                let l_row = lower_rows[li];
-                let l_logical =
-                    lower_plot.index_at(l_row).expect("lower-band row index") + lower_offset;
-                if u_logical == l_logical {
-                    let u_row = rows[ui];
-                    matched.push(BandPair {
-                        upper_pt: row_points[ui],
-                        lower_pt: [
-                            (self.time_scale.index_to_coordinate(l_logical) * hpr) as f32,
-                            (scale.price_to_coordinate(lower_close[l_row], rs.base_value) * vpr)
-                                as f32,
-                        ],
-                        upper_price: c[u_row],
-                        lower_price: lower_close[l_row],
-                        time: series_times.and_then(|times| times.get(u_row).copied()),
-                    });
-                    ui += 1;
-                    li += 1;
-                } else if u_logical < l_logical {
-                    ui += 1;
-                } else {
-                    li += 1;
-                }
-            }
-            if matched.len() >= 2 {
-                // Split matched pairs on any session/period segment breaks.
-                let mut sub_ranges: Vec<(usize, usize)> = Vec::new();
-                if break_times.is_empty() {
-                    sub_ranges.push((0, matched.len()));
-                } else {
-                    let mut start = 0usize;
-                    let mut prev_t = matched[0].time;
-                    let mut break_ptr = prev_t
-                        .map(|t| break_times.partition_point(|&bt| bt <= t))
-                        .unwrap_or(break_times.len());
-                    for (idx, pair) in matched.iter().enumerate().skip(1) {
-                        if let (Some(pt), Some(ct)) = (prev_t, pair.time) {
-                            while break_ptr < break_times.len() && break_times[break_ptr] <= pt {
-                                break_ptr += 1;
-                            }
-                            if break_times.get(break_ptr).is_some_and(|&bt| bt <= ct) {
-                                sub_ranges.push((start, idx));
-                                start = idx;
-                                while break_ptr < break_times.len() && break_times[break_ptr] <= ct
-                                {
-                                    break_ptr += 1;
-                                }
-                            }
-                        }
-                        prev_t = pair.time;
-                    }
-                    sub_ranges.push((start, matched.len()));
-                }
-                for (sub_start, sub_end) in sub_ranges {
-                    let slice = &matched[sub_start..sub_end];
-                    if slice.len() < 2 {
-                        continue;
-                    }
-                    match spec.mode {
-                        crate::indicators::BandFillMode::Uniform { alpha } => {
-                            let upper_pts: Vec<[f32; 2]> =
-                                slice.iter().map(|p| p.upper_pt).collect();
-                            let lower_pts: Vec<[f32; 2]> =
-                                slice.iter().map(|p| p.lower_pt).collect();
-                            push_band_fill_run(
-                                out,
-                                points,
-                                &upper_pts,
-                                &lower_pts,
-                                Color::rgba(
-                                    color.r(),
-                                    color.g(),
-                                    color.b(),
-                                    (color.a() as f64 * alpha).round() as u8,
-                                ),
-                            );
-                        }
-                        crate::indicators::BandFillMode::Directional { bullish, bearish } => {
-                            emit_directional_band_fill(out, points, slice, bullish, bearish);
-                        }
-                    }
-                }
-            }
-        }
         // reference data-item colors (series-bar-colorer.ts Line/Area arms — area reads `lineColor`,
         // mapped onto the body channel): a per-point color governs the stroke segment leaving
         // its point and the point marker. Resolved per visible point, falling back to the
@@ -1520,13 +1173,7 @@ impl ChartEngine {
                 }
             } else {
                 let width = (rs.line_width * vpr) as f32;
-                let segments = if rs.line_break_mode == LineBreakMode::OnSegmentBreak
-                    && !break_times.is_empty()
-                {
-                    split_segment_ranges(&rows, series_times, break_times)
-                } else {
-                    vec![(0, row_points.len())]
-                };
+                let segments = [(0, row_points.len())];
                 let break_on_flip = rs.line_break_mode == LineBreakMode::OnColorChange;
                 let single_segment_all =
                     segments.len() == 1 && segments[0] == (0, row_points.len()) && !break_on_flip;
@@ -2362,9 +2009,7 @@ impl ChartEngine {
                 stroke: fill,
             });
         };
-        let mut profile_points = self.volume_profile_selection_anchor_points(pane_index);
-        profile_points.extend(self.depth_selection_anchor_points(pane_index));
-        profile_points.extend(self.study_selection_anchor_points(pane_index));
+        let profile_points = self.volume_profile_selection_anchor_points(pane_index);
         if !profile_points.is_empty() {
             let fill = anchor_fill();
             for (x, y) in profile_points {

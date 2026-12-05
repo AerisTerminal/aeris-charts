@@ -323,91 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn idle_indicators_default_below_price_despite_insertion_order() {
-        let mut chart = chart_with_bars(30);
-        // Later-added Bollinger must not cover the primary candles by default.
-        let bb = chart.add_bollinger(0, 5, 2.0);
-        assert_eq!(bb.len(), 3);
-        assert_eq!(
-            chart.series_order(),
-            &[0, bb[0], bb[1], bb[2]],
-            "stable insertion order preserved"
-        );
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![bb[0], bb[1], bb[2], 0],
-            "idle BB group paints below ordinary price"
-        );
-        // SMA added even later stays in the idle-indicator tier, stable within the group.
-        let sma = chart.add_sma(0, 5).unwrap();
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![bb[0], bb[1], bb[2], sma, 0]
-        );
-    }
-
-    #[test]
-    fn hovering_any_band_promotes_the_complete_indicator_group() {
-        let mut chart = chart_with_bars(30);
-        let bb = chart.add_bollinger(0, 5, 2.0);
-        chart.set_hovered_series(Some(bb[1]));
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![0, bb[0], bb[1], bb[2]],
-            "hovered BB group (internal order kept) above ordinary"
-        );
-        assert_eq!(
-            chart.series_order(),
-            &[0, bb[0], bb[1], bb[2]],
-            "saved order untouched by promotion"
-        );
-        chart.set_hovered_series(None);
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![bb[0], bb[1], bb[2], 0],
-            "hover leave restores underlying order"
-        );
-    }
-
-    #[test]
-    fn five_output_study_is_one_group_and_explicit_order_overrides_grouping() {
-        let mut chart = chart_with_bars(250);
-        let study = chart.add_ichimoku(0);
-        assert_eq!(study.len(), 5);
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![study[0], study[1], study[2], study[3], study[4], 0]
-        );
-        chart.set_hovered_series(Some(study[3]));
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![0, study[0], study[1], study[2], study[3], study[4]],
-            "hovering any output promotes all five in order"
-        );
-        chart.set_hovered_series(None);
-        // Explicit override: idle paints verbatim, so the study can cover price when asked.
-        assert!(chart.set_series_order(vec![0, study[0], study[1], study[2], study[3], study[4]]));
-        assert!(chart.series_order_is_explicit());
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![0, study[0], study[1], study[2], study[3], study[4]]
-        );
-        // Hovering a middle output under explicit order still promotes the whole group
-        // intact — never [study[0], study[2], study[1]]-style splits.
-        chart.set_hovered_series(Some(study[1]));
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![0, study[0], study[1], study[2], study[3], study[4]],
-            "explicit hover keeps internal group order"
-        );
-        chart.set_hovered_series(None);
-        assert_eq!(
-            chart.effective_series_order(),
-            vec![0, study[0], study[1], study[2], study[3], study[4]]
-        );
-    }
-
-    #[test]
     fn selected_promotes_below_hovered_and_deselection_restores() {
         let mut chart = chart_with_bars(30);
         let sma = chart.add_sma(0, 5).unwrap();
@@ -521,24 +436,5 @@ mod tests {
             chart.drawings_json(),
             "saved drawing z-order never rewritten by promotion"
         );
-    }
-
-    #[test]
-    fn removal_releases_promotion_without_rewriting_saved_order() {
-        let mut chart = chart_with_bars(30);
-        let bb = chart.add_bollinger(0, 5, 2.0);
-        chart.set_hovered_series(Some(bb[0]));
-        chart.set_selected_series(Some(0));
-        // Removing any BB output drops the whole binding (all outputs tombstoned together);
-        // hovered/selected promotion releases with it, saved order only prunes tombstones.
-        assert!(chart.remove_series(bb[1]));
-        assert!(!chart.series_order().contains(&bb[0]));
-        assert!(!chart.series_order().contains(&bb[1]));
-        assert!(!chart.series_order().contains(&bb[2]));
-        assert_eq!(chart.series_order(), &[0]);
-        assert_eq!(chart.hovered_series(), None);
-        assert_eq!(chart.effective_series_order(), vec![0]);
-        // Saved order never rewritten by promotion itself (checked in hover test); removal
-        // only prunes.
     }
 }

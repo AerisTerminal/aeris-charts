@@ -5175,7 +5175,6 @@ impl ChartEngine {
         }
         if primary.is_some() {
             self.clear_volume_profile_selection();
-            self.clear_depth_selection();
         }
         changed
     }
@@ -5942,7 +5941,6 @@ impl ChartEngine {
             Some(id) => {
                 self.select_only_drawing(id);
                 self.clear_volume_profile_selection();
-                self.clear_depth_selection();
             }
             None => self.clear_drawing_selection_state(),
         }

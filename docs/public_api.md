@@ -137,24 +137,6 @@ invalidates the handle. Profiles are runtime-only distributions, not scalar outp
 not included in V1 state exports; recreate their bindings after restoring the source data.
 The older `create_volume_profile()` helper remains a drawing of caller-supplied bins.
 
-### Options volume
-
-```ts
-const flow = chart.add_options_volume(rows); // [{ time, calls, puts }], non-negative volumes
-flow.update({ time: liveBar.time, calls: 946, puts: 654 }); // append or replace the newest bar
-flow.set_visible(false);
-// flow.remove(); // removes both column series and the pane
-```
-
-The host supplies call and put volume per bar; the engine owns the rest. The study opens one
-compact separate pane, draws calls above zero in the positive color and puts below zero in the
-negative color (both follow theme switches), and formats the axis as volume (`4K`). `null`
-leaves one side of a bar empty; negative or nonfinite volume and bars older than the newest are
-rejected with `invalid_data` and change nothing. `series()` returns the call and put column
-series for styling; deleting either one on the chart removes the whole study. Rust hosts use
-`ChartEngine::set_options_volume` and `update_options_volume` with the external-study generation
-fence, and `remove_external_studies` to remove it.
-
 ### Fixed Range and Anchored Volume Profile drawings
 
 ```ts
@@ -446,7 +428,10 @@ sources are encoded as references to an earlier study output so restore does not
 series identities. Hosts must recreate the source series and their data before importing V3; import
 validates every dependency, parameter, output-style count, and resource limit before mutation.
 V1 and V2 documents remain accepted unchanged, and a V3 document restores into a fresh financial
-chart only.
+chart only. The engine ships only the `sma`, `ema`, `volume` and `custom` study kinds. A V3 document
+that names any other kind still imports: those studies, and every study sourced from their outputs,
+are skipped, and `persistence_restore_result.skipped_indicators` lists the skipped kind names so the
+host can offer to recreate them as scripts.
 
 ## Version policy
 

@@ -93,14 +93,14 @@ test("indicator metadata exposes stable bindings, complete parameters, values, a
 
   const result = await page.evaluate(() => {
     const chart = window.__chart;
-    const macd = chart.add_macd(window.__main, 12, 26, 9);
+    const ema = chart.add_ema(window.__main, 12);
     const volume = chart.add_series("histogram");
     const source = window.__main.data();
     volume.set_data(source.map((point) => ({ time: point.time, value: 10 })));
-    const vwap = chart.add_vwap(window.__main, volume);
+    const volume_study = chart.add_volume(window.__main, 5, volume);
     const snapshot = chart.value_snapshot();
     return {
-      macd: macd.map((series) => {
+      ema: [ema].map((series) => {
         const info = series.indicator_info();
         const value = snapshot.find((entry) => entry.series === series);
         return {
@@ -111,20 +111,21 @@ test("indicator metadata exposes stable bindings, complete parameters, values, a
           has_formatted_value: value.formatted_value !== null,
         };
       }),
-      vwap: (() => {
-        const info = vwap.indicator_info();
+      volume_study: volume_study.map((series) => {
+        const info = series.indicator_info();
         return { ...info, source: info.source.id, volume_source: info.volume_source?.id ?? null };
-      })(),
+      }),
       volume_id: volume.id,
     };
   });
 
-  expect(result.macd.map((info) => info.output_name)).toEqual(["MACD", "Signal", "Histogram"]);
-  expect(result.macd.map((info) => info.output_index)).toEqual([0, 1, 2]);
-  expect(result.macd.every((info) => info.binding_id === result.macd[0].binding_id)).toBe(true);
-  expect(result.macd.every((info) => info.output_count === 3)).toBe(true);
-  expect(result.macd.every((info) => info.parameters.fast === 12 && info.parameters.slow === 26 && info.parameters.signal === 9)).toBe(true);
-  expect(result.macd.every((info) => info.has_value && info.has_formatted_value)).toBe(true);
-  expect(result.vwap.output_name).toBe("VWAP");
-  expect(result.vwap.volume_source).toBe(result.volume_id);
+  expect(result.ema.map((info) => info.output_name)).toEqual(["EMA"]);
+  expect(result.ema.map((info) => info.output_index)).toEqual([0]);
+  expect(result.ema.every((info) => info.output_count === 1)).toBe(true);
+  expect(result.ema.every((info) => info.parameters.period === 12)).toBe(true);
+  expect(result.ema.every((info) => info.has_value && info.has_formatted_value)).toBe(true);
+  expect(result.volume_study.map((info) => info.output_name)).toEqual(["Volume", "MA"]);
+  expect(result.volume_study.map((info) => info.output_index)).toEqual([0, 1]);
+  expect(result.volume_study.every((info) => info.binding_id === result.volume_study[0].binding_id)).toBe(true);
+  expect(result.volume_study.every((info) => info.volume_source === result.volume_id)).toBe(true);
 });

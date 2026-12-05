@@ -4,8 +4,8 @@
 use super::inner_render::measure_text_ctx;
 use super::*;
 use aeris_charts_engine::{
-    ChartEngine, IndicatorInputSource, IndicatorKind, IndicatorOutputStyle, PivotKind,
-    PreviousPeriod, StudyCalendarPolicy, SyntheticBarOptions, SyntheticSourceBar, VwapReset,
+    ChartEngine, IndicatorInputSource, IndicatorKind, IndicatorOutputStyle, SyntheticBarOptions,
+    SyntheticSourceBar,
 };
 
 impl ChartInner {
@@ -235,18 +235,6 @@ impl ChartInner {
             .unwrap_or_else(|_| "null".into())
     }
 
-    pub fn study_annotations_json(&self, binding: u32) -> String {
-        match self.engine.study_annotations(binding) {
-            Ok(annotations) => {
-                serde_json::to_string(&annotations).expect("finite study annotations")
-            }
-            Err(error) => {
-                serde_json::json!({ "error": error.message(), "code": error.code().name() })
-                    .to_string()
-            }
-        }
-    }
-
     fn indicator_input_source(value: &str) -> Option<IndicatorInputSource> {
         match value {
             "open" => Some(IndicatorInputSource::Open),
@@ -259,131 +247,6 @@ impl ChartInner {
             "hlcc4" => Some(IndicatorInputSource::Hlcc4),
             _ => None,
         }
-    }
-
-    fn pivot_kind(value: u32) -> Option<PivotKind> {
-        Some(match value {
-            1 => PivotKind::Standard,
-            2 => PivotKind::Fibonacci,
-            3 => PivotKind::Camarilla,
-            4 => PivotKind::Woodie,
-            5 => PivotKind::DeMark,
-            _ => return None,
-        })
-    }
-
-    pub fn add_sma(&mut self, source_id: u32, period: u32) -> u32 {
-        self.engine
-            .add_sma(source_id as SeriesId, period as usize)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_swing_points(&mut self, source_id: u32, left: u32, right: u32) -> Vec<u32> {
-        self.engine
-            .add_swing_points(source_id as SeriesId, left as usize, right as usize)
-    }
-
-    fn study_calendar_policy(value: &str) -> Option<StudyCalendarPolicy> {
-        match value {
-            "utc" => Some(StudyCalendarPolicy::Utc),
-            "host" => Some(StudyCalendarPolicy::Host),
-            _ => None,
-        }
-    }
-
-    pub fn add_session_levels(&mut self, source_id: u32, calendar: &str) -> Vec<u32> {
-        let Some(calendar) = Self::study_calendar_policy(calendar) else {
-            return Vec::new();
-        };
-        self.engine
-            .add_session_levels(source_id as SeriesId, calendar)
-    }
-
-    pub fn add_previous_period_levels(
-        &mut self,
-        source_id: u32,
-        period: &str,
-        calendar: &str,
-    ) -> Vec<u32> {
-        let (Some(period), Some(calendar)) = (
-            match period {
-                "day" => Some(PreviousPeriod::Day),
-                "week" => Some(PreviousPeriod::Week),
-                "month" => Some(PreviousPeriod::Month),
-                _ => None,
-            },
-            Self::study_calendar_policy(calendar),
-        ) else {
-            return Vec::new();
-        };
-        self.engine
-            .add_previous_period_levels(source_id as SeriesId, period, calendar)
-    }
-
-    pub fn add_opening_range(
-        &mut self,
-        source_id: u32,
-        duration_seconds: u32,
-        calendar: &str,
-    ) -> Vec<u32> {
-        let Some(calendar) = Self::study_calendar_policy(calendar) else {
-            return Vec::new();
-        };
-        self.engine
-            .add_opening_range(source_id as SeriesId, duration_seconds, calendar)
-    }
-
-    pub fn add_adr_levels(&mut self, source_id: u32, period: u32, calendar: &str) -> Vec<u32> {
-        let Some(calendar) = Self::study_calendar_policy(calendar) else {
-            return Vec::new();
-        };
-        self.engine
-            .add_adr_levels(source_id as SeriesId, period as usize, calendar)
-    }
-
-    pub fn add_twap(&mut self, source_id: u32, reset: &str) -> u32 {
-        let reset = match reset {
-            "session" => VwapReset::Session,
-            "weekly" => VwapReset::Weekly,
-            "monthly" => VwapReset::Monthly,
-            _ => return u32::MAX,
-        };
-        self.engine
-            .add_twap(source_id as SeriesId, reset)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_squeeze_momentum(
-        &mut self,
-        source_id: u32,
-        bb_period: u32,
-        bb_mult: f64,
-        kc_period: u32,
-        kc_mult: f64,
-    ) -> Vec<u32> {
-        self.engine.add_squeeze_momentum(
-            source_id as SeriesId,
-            bb_period as usize,
-            bb_mult,
-            kc_period as usize,
-            kc_mult,
-        )
-    }
-
-    pub fn set_session_zones_json(&mut self, config_json: &str) -> String {
-        let config: aeris_charts_engine::SessionZonesConfig =
-            match serde_json::from_str(config_json) {
-                Ok(config) => config,
-                Err(error) => return error.to_string(),
-            };
-        match self.engine.set_session_zones(config) {
-            Ok(()) => String::new(),
-            Err(error) => error.message,
-        }
-    }
-
-    pub fn session_zones_json(&self) -> String {
-        serde_json::to_string(&self.engine.session_zones()).unwrap_or_else(|_| "null".to_string())
     }
 
     pub fn clear_session_zones(&mut self) -> bool {
@@ -406,6 +269,27 @@ impl ChartInner {
         let volume = (volume_source >= 0).then_some(volume_source as SeriesId);
         self.engine
             .add_mtf_indicator(source_id as SeriesId, interval_seconds, definition, volume)
+    }
+    pub fn add_sma(&mut self, source_id: u32, period: u32) -> u32 {
+        self.engine
+            .add_sma(source_id as SeriesId, period as usize)
+            .unwrap_or(u32::MAX)
+    }
+
+    pub fn session_zones_json(&self) -> String {
+        serde_json::to_string(&self.engine.session_zones()).unwrap_or_else(|_| "null".to_string())
+    }
+
+    pub fn set_session_zones_json(&mut self, config_json: &str) -> String {
+        let config: aeris_charts_engine::SessionZonesConfig =
+            match serde_json::from_str(config_json) {
+                Ok(config) => config,
+                Err(error) => return error.to_string(),
+            };
+        match self.engine.set_session_zones(config) {
+            Ok(()) => String::new(),
+            Err(error) => error.message,
+        }
     }
 
     pub fn add_sma_with_source(&mut self, source_id: u32, source: &str, period: u32) -> u32 {
@@ -432,203 +316,11 @@ impl ChartInner {
             .unwrap_or(u32::MAX)
     }
 
-    pub fn add_vwma(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        let volume = (volume_source >= 0).then_some(volume_source as SeriesId);
-        self.engine
-            .add_vwma(source_id as SeriesId, volume, period as usize)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_cci(&mut self, source_id: u32, period: u32) -> u32 {
-        self.engine
-            .add_cci(source_id as SeriesId, period as usize)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_stochastic_rsi(
-        &mut self,
-        source_id: u32,
-        rsi_period: u32,
-        stochastic_period: u32,
-    ) -> u32 {
-        self.engine
-            .add_stochastic_rsi(
-                source_id as SeriesId,
-                rsi_period as usize,
-                stochastic_period as usize,
-            )
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_donchian(&mut self, source_id: u32, period: u32) -> Vec<u32> {
-        self.engine
-            .add_donchian(source_id as SeriesId, period as usize)
-    }
-
-    pub fn add_pivot_points(&mut self, source_id: u32, variant: u32) -> Vec<u32> {
-        let Some(kind) = Self::pivot_kind(variant) else {
-            return Vec::new();
-        };
-        self.engine.add_pivot_points(source_id as SeriesId, kind)
-    }
-
-    pub fn add_keltner(&mut self, source_id: u32, period: u32, multiplier: f64) -> Vec<u32> {
-        self.engine
-            .add_keltner(source_id as SeriesId, period as usize, multiplier)
-    }
-
-    pub fn add_adx_dmi(&mut self, source_id: u32, period: u32) -> Vec<u32> {
-        self.engine
-            .add_adx_dmi(source_id as SeriesId, period as usize)
-    }
-
-    pub fn add_parabolic_sar(&mut self, source_id: u32) -> u32 {
-        self.engine
-            .add_parabolic_sar(source_id as SeriesId)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_supertrend(&mut self, source_id: u32, period: u32, multiplier: f64) -> u32 {
-        self.engine
-            .add_supertrend(source_id as SeriesId, period as usize, multiplier)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_ichimoku(&mut self, source_id: u32) -> Vec<u32> {
-        self.engine.add_ichimoku(source_id as SeriesId)
-    }
-
-    pub fn add_bollinger(&mut self, source_id: u32, period: u32, deviation: f64) -> Vec<u32> {
-        self.engine
-            .add_bollinger(source_id as SeriesId, period as usize, deviation)
-    }
-
-    pub fn add_bollinger_with_source(
-        &mut self,
-        source_id: u32,
-        source: &str,
-        period: u32,
-        deviation: f64,
-    ) -> Vec<u32> {
-        let Some(source_input) = Self::indicator_input_source(source) else {
-            return Vec::new();
-        };
-        self.engine.add_indicator_kind_with_input(
-            source_id as SeriesId,
-            source_input,
-            IndicatorKind::Bollinger {
-                period: period as usize,
-                deviation,
-            },
-            None,
-        )
-    }
-
-    pub fn add_rsi(&mut self, source_id: u32, period: u32) -> u32 {
-        self.engine
-            .add_rsi(source_id as SeriesId, period as usize)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_rsi_with_source(&mut self, source_id: u32, source: &str, period: u32) -> u32 {
-        let Some(source_input) = Self::indicator_input_source(source) else {
-            return u32::MAX;
-        };
-        self.engine
-            .add_indicator_kind_with_input(
-                source_id as SeriesId,
-                source_input,
-                IndicatorKind::Rsi {
-                    period: period as usize,
-                },
-                None,
-            )
-            .into_iter()
-            .next()
-            .unwrap_or(u32::MAX)
-    }
-
     pub fn set_indicator_input_source(&mut self, id: u32, source: &str) -> bool {
         Self::indicator_input_source(source).is_some_and(|source_input| {
             self.engine
                 .set_indicator_input_source(id as SeriesId, source_input)
         })
-    }
-
-    pub fn add_macd(&mut self, source_id: u32, fast: u32, slow: u32, signal: u32) -> Vec<u32> {
-        self.engine.add_macd(
-            source_id as SeriesId,
-            fast as usize,
-            slow as usize,
-            signal as usize,
-        )
-    }
-
-    pub fn add_stochastic(&mut self, source_id: u32, k_period: u32, d_period: u32) -> Vec<u32> {
-        self.engine
-            .add_stochastic(source_id as SeriesId, k_period as usize, d_period as usize)
-    }
-
-    pub fn add_atr(&mut self, source_id: u32, period: u32) -> u32 {
-        self.engine
-            .add_atr(source_id as SeriesId, period as usize)
-            .unwrap_or(u32::MAX)
-    }
-
-    /// `volume_source`: series id supplying the per-bar volume column, or -1 for unit weights.
-    pub fn add_vwap(&mut self, source_id: u32, volume_source: i32) -> u32 {
-        let volume = (volume_source >= 0).then_some(volume_source as SeriesId);
-        self.engine
-            .add_vwap(source_id as SeriesId, volume)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_obv(&mut self, source_id: u32, volume_source: i32) -> u32 {
-        if volume_source < 0 {
-            return u32::MAX;
-        }
-        self.engine
-            .add_obv(source_id as SeriesId, volume_source as SeriesId)
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_relative_volume(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        if volume_source < 0 {
-            return u32::MAX;
-        }
-        self.engine
-            .add_relative_volume(
-                source_id as SeriesId,
-                volume_source as SeriesId,
-                period as usize,
-            )
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_cmf(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        if volume_source < 0 {
-            return u32::MAX;
-        }
-        self.engine
-            .add_cmf(
-                source_id as SeriesId,
-                volume_source as SeriesId,
-                period as usize,
-            )
-            .unwrap_or(u32::MAX)
-    }
-
-    pub fn add_mfi(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        if volume_source < 0 {
-            return u32::MAX;
-        }
-        self.engine
-            .add_mfi(
-                source_id as SeriesId,
-                volume_source as SeriesId,
-                period as usize,
-            )
-            .unwrap_or(u32::MAX)
     }
 
     pub fn add_volume(&mut self, source_id: u32, volume_source: i32, period: u32) -> Vec<u32> {
@@ -639,30 +331,6 @@ impl ChartInner {
             source_id as SeriesId,
             volume_source as SeriesId,
             period as usize,
-        )
-    }
-
-    pub fn add_vwap_bands(
-        &mut self,
-        source_id: u32,
-        volume_source: i32,
-        reset: &str,
-        standard_deviation: f64,
-        percent: f64,
-    ) -> Vec<u32> {
-        let reset = match reset {
-            "session" => VwapReset::Session,
-            "weekly" => VwapReset::Weekly,
-            "monthly" => VwapReset::Monthly,
-            _ => return Vec::new(),
-        };
-        let volume = (volume_source >= 0).then_some(volume_source as SeriesId);
-        self.engine.add_vwap_bands(
-            source_id as SeriesId,
-            volume,
-            reset,
-            standard_deviation,
-            percent,
         )
     }
 
@@ -1472,6 +1140,7 @@ impl ChartInner {
                 if result.schema_version == 3 {
                     summary["unresolved_custom_studies"] =
                         serde_json::json!(result.unresolved_custom_studies);
+                    summary["skipped_indicators"] = serde_json::json!(result.skipped_indicators);
                 }
                 serde_json::json!({ "ok": true, "result": summary }).to_string()
             }

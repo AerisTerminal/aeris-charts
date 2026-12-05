@@ -1,73 +1,13 @@
 # 指标标题，除非宿主设置了自己的标题，否则以图表语言生成。
 # 缩写标题在所有语言中均可保留缩写。
-swing_points = 波段高低点 {left} {right}
-session_levels = 时段高低点
-previous_day_levels = 前日高低点
-previous_week_levels = 前周高低点
-previous_month_levels = 前月高低点
-opening_range = 开盘区间 {seconds}秒
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = 随机 RSI {rsi_period} {stochastic_period}
-donchian = 唐奇安 {period}
-pivot_points_standard = 枢轴点（标准）
-pivot_points_fibonacci = 枢轴点（斐波那契）
-pivot_points_camarilla = 枢轴点（Camarilla）
-pivot_points_woodie = 枢轴点（Woodie）
-pivot_points_demark = 枢轴点（DeMark）
-keltner = 肯特纳 {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = 抛物线 SAR
-supertrend = SuperTrend {period} {multiplier}
-ichimoku = 一目均衡表
-bollinger = 布林带 {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = 随机指标 {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = 相对成交量 {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = 成交量
-vwap_bands = VWAP 通道
 
 # 单个输出序列的标题。
 # `{average}` 为 SMA 或 EMA 缩写。
 volume_average = 成交量 {average} {period}
 
 # 图例和宿主设置中的输出标签。英文直接显示存储的输出名称。
-output_swing_high = 波段高点
-output_swing_low = 波段低点
-output_high = 最高
-output_low = 最低
-output_close = 收盘
-output_mid = 中值
-output_upper = 上轨
-output_basis = 中轨
-output_lower = 下轨
-output_pivot = 枢轴
-output_conversion = 转换线
-output_base = 基准线
-output_leading_a = 先行带 A
-output_leading_b = 先行带 B
-output_lagging = 迟行线
-output_signal = 信号
-output_histogram = 柱状图
 output_volume = 成交量
-output_std_upper = 标准差上轨
-output_std_lower = 标准差下轨
-output_percent_upper = 百分比上轨
-output_percent_lower = 百分比下轨
-output_stoch_rsi = 随机 RSI
-output_supertrend = SuperTrend
-output_relative_volume = 相对成交量
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = 挤压动量 {bb_period} {kc_period}
-output_momentum = 动量
-output_squeeze = 挤压

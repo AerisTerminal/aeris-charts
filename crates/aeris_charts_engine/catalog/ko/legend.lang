@@ -8,12 +8,3 @@ more_rows[other] = +{count}개 더 보기
 # 제목 없는 일반 시리즈의 기본 제목.
 series_fallback = 시리즈 {number}
 asset = 자산
-options_volume = 옵션 거래량
-calls = 콜
-puts = 풋
-delta = 델타
-open_interest = 미결제약정
-liquidations = 청산
-longs = 롱
-shorts = 숏
-net = 순청산

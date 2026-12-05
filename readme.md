@@ -27,11 +27,13 @@ as `aeris_charts_render_wgpu` or `aeris_charts_native` (see [Repository layout](
 
 ## Studies and order flow
 
-Built-in indicators share an engine-owned binding, typed schema, incremental calculation,
-rendering, and layout persistence path. The curated catalog includes core trend/overlay,
-momentum, volatility, volume (defaulting to a dedicated separate pane), and four structure/session
-studies: swing points, session highs/lows, previous period levels, and opening range. Session studies use UTC boundaries or a runtime-only host-supplied study calendar.
-See [studies.md](docs/studies.md) and the indicator sections of [architecture.md](docs/architecture.md).
+The engine ships a deliberately small built-in set: SMA, EMA, Volume (defaulting to a dedicated
+separate pane) and the Volume Profile family, sharing an engine-owned binding, typed schema,
+incremental calculation, rendering, and layout persistence path. Every other study (oscillators,
+bands, VWAP, session and structure levels, cumulative delta, big trades, depth and so on) is written
+as an Aeris Script or a custom study on the platform side. Saved layouts that reference a removed
+built-in kind still import: those studies are skipped and reported in `skipped_indicators`. See the
+indicator sections of [architecture.md](docs/architecture.md).
 
 Rust hosts can register typed custom studies with `ChartEngine::register_custom_study` and bind
 them with `add_custom_study`. The browser chart exposes `register_custom_study`,
@@ -39,8 +41,7 @@ them with `add_custom_study`. The browser chart exposes `register_custom_study`,
 The engine owns scheduling, output validation, styles and persistence; callbacks supply the
 calculation. A separate external-study path accepts values calculated by the host.
 
-The shared trade stream also supports footprint series and runtime-only auction markers for
-unfinished auctions, exhaustion and absorption. Rules, options and snapshot semantics are in
+The shared trade stream supports footprint series. Rules, options and snapshot semantics are in
 [footprint.md](docs/footprint.md).
 
 ## Browser package

@@ -2,7 +2,7 @@
 //! parameters, never by the history length.
 use super::*;
 
-/// Largest trailing lookback among the test parameters (Ichimoku's 52-row leading span).
+/// Upper bound on source rows one live update may read; held at the former catalog bound.
 const MAX_LOOKBACK_ROWS: usize = 52;
 
 /// Rows an update may re-emit (bounded by the largest lookback window).

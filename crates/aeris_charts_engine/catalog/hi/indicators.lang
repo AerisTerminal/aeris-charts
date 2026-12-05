@@ -1,73 +1,13 @@
 # Indicator titles, generated in the chart language unless the host sets its own title.
 # Acronym titles may keep the acronym in every language.
-swing_points = स्विंग पॉइंट {left} {right}
-session_levels = सेशन लेवल
-previous_day_levels = पिछले दिन के लेवल
-previous_week_levels = पिछले सप्ताह के लेवल
-previous_month_levels = पिछले महीने के लेवल
-opening_range = ओपनिंग रेंज {seconds}s
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = स्टोकेस्टिक RSI {rsi_period} {stochastic_period}
-donchian = डॉनचियन {period}
-pivot_points_standard = पिवट पॉइंट स्टैंडर्ड
-pivot_points_fibonacci = पिवट पॉइंट फ़िबोनाची
-pivot_points_camarilla = पिवट पॉइंट कैमरिला
-pivot_points_woodie = पिवट पॉइंट वुडी
-pivot_points_demark = पिवट पॉइंट डीमार्क
-keltner = केल्टनर {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = पैराबोलिक SAR
-supertrend = SuperTrend {period} {multiplier}
-ichimoku = इचिमोकू
-bollinger = बोलिंजर {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = स्टोकेस्टिक {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = रिलेटिव वॉल्यूम {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = वॉल्यूम
-vwap_bands = VWAP बैंड
 
 # Titles of individual output series.
 # `{average}` is the SMA or EMA acronym.
 volume_average = वॉल्यूम {average} {period}
 
 # Output labels in legends and host settings.
-output_swing_high = स्विंग हाई
-output_swing_low = स्विंग लो
-output_high = हाई
-output_low = लो
-output_close = क्लोज़
-output_mid = मध्य
-output_upper = ऊपरी
-output_basis = बेसिस
-output_lower = निचला
-output_pivot = पिवट
-output_conversion = कन्वर्ज़न
-output_base = बेस
-output_leading_a = लीडिंग A
-output_leading_b = लीडिंग B
-output_lagging = लैगिंग
-output_signal = सिग्नल
-output_histogram = हिस्टोग्राम
 output_volume = वॉल्यूम
-output_std_upper = Std ऊपरी
-output_std_lower = Std निचला
-output_percent_upper = % ऊपरी
-output_percent_lower = % निचला
-output_stoch_rsi = Stoch RSI
-output_supertrend = SuperTrend
-output_relative_volume = रिलेटिव वॉल्यूम
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = स्क्वीज़ मोमेंटम {bb_period} {kc_period}
-output_momentum = मोमेंटम
-output_squeeze = स्क्वीज़

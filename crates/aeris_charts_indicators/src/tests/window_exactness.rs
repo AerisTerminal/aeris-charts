@@ -23,23 +23,7 @@ const N: usize = 1_300;
 const REPAIR_FROM: usize = 1_021;
 
 /// Kinds whose value at a row depends only on a bounded trailing window of source rows.
-const WINDOW_KINDS: [TestKind; 11] = [
-    TestKind::Sma,
-    TestKind::Vwma,
-    TestKind::Cci,
-    TestKind::Donchian,
-    TestKind::Ichimoku,
-    TestKind::Bollinger,
-    TestKind::Stochastic,
-    TestKind::RelativeVolume,
-    TestKind::Cmf,
-    TestKind::Mfi,
-    TestKind::Volume,
-];
-
-/// Window kinds fed by a recursive stage (RSI). Their value depends on
-/// all history, so no finite-window reference exists; every path must still match dense.
-const RECURSIVE_WINDOW_KINDS: [TestKind; 1] = [TestKind::StochasticRsi];
+const WINDOW_KINDS: [TestKind; 2] = [TestKind::Sma, TestKind::Volume];
 
 struct Bars {
     times: Vec<i64>,
@@ -390,7 +374,7 @@ fn exact(value: f64, scale: f64) -> Reference {
 /// Hand-written compensated references for the summation kinds. Each value is defined only when
 /// its `span` source rows are whitespace-free (whitespace semantics are covered elsewhere).
 fn handwritten(kind: TestKind, bars: &Bars) -> Option<Vec<Column>> {
-    let (c, h, l, v) = (&bars.close, &bars.high, &bars.low, &bars.volume);
+    let (c, v) = (&bars.close, &bars.volume);
     let window = |span: usize, value: &dyn Fn(usize) -> Reference| -> Column {
         (0..N)
             .map(|row| (row + 1 >= span && bars.clear(row + 1 - span, row)).then(|| value(row)))
@@ -399,51 +383,6 @@ fn handwritten(kind: TestKind, bars: &Bars) -> Option<Vec<Column>> {
     let mean_of = |values: &[f64]| exact(exact_mean(values), mean_abs(values.iter().copied()));
     Some(match kind {
         TestKind::Sma => vec![window(5, &|row| mean_of(&c[row - 4..=row]))],
-        TestKind::Vwma => vec![window(5, &|row| {
-            let rows = row - 4..=row;
-            let volume = neumaier(rows.clone().map(|i| v[i].max(0.0)));
-            let value = if volume > 0.0 {
-                neumaier(rows.clone().map(|i| c[i] * v[i].max(0.0))) / volume
-            } else {
-                exact_mean(&c[rows.clone()])
-            };
-            exact(value, mean_abs(c[rows].iter().copied()))
-        })],
-        TestKind::Cmf => vec![window(5, &|row| {
-            let rows = row - 4..=row;
-            let flow = neumaier(rows.clone().map(|i| {
-                let range = h[i] - l[i];
-                let location = if range != 0.0 {
-                    ((c[i] - l[i]) - (h[i] - c[i])) / range
-                } else {
-                    0.0
-                };
-                location * v[i].max(0.0)
-            }));
-            let volume = neumaier(rows.map(|i| v[i].max(0.0)));
-            exact(if volume > 0.0 { flow / volume } else { 0.0 }, 1.0)
-        })],
-        TestKind::Mfi => vec![window(6, &|row| {
-            let typical = |i: usize| (h[i] + l[i] + c[i]) / 3.0;
-            let (mut positive, mut negative) = (Vec::new(), Vec::new());
-            for (i, volume) in v.iter().enumerate().take(row + 1).skip(row - 4) {
-                let flow = typical(i) * volume.max(0.0);
-                if typical(i) > typical(i - 1) {
-                    positive.push(flow);
-                } else if typical(i) < typical(i - 1) {
-                    negative.push(flow);
-                }
-            }
-            let (positive, negative) = (neumaier(positive), neumaier(negative));
-            exact(
-                if negative == 0.0 {
-                    if positive == 0.0 { 50.0 } else { 100.0 }
-                } else {
-                    100.0 - 100.0 / (1.0 + positive / negative)
-                },
-                100.0,
-            )
-        })],
         TestKind::Volume => vec![
             window(1, &|row| exact(v[row].max(0.0), 0.0)),
             window(5, &|row| {
@@ -454,16 +393,7 @@ fn handwritten(kind: TestKind, bars: &Bars) -> Option<Vec<Column>> {
                 mean_of(&volumes)
             }),
         ],
-        TestKind::RelativeVolume => vec![window(6, &|row| {
-            let previous = neumaier(v[row - 5..row].iter().map(|value| value.max(0.0)));
-            let value = if previous > 0.0 {
-                v[row].max(0.0) * 5.0 / previous
-            } else {
-                f64::NAN
-            };
-            exact(value, value.abs())
-        })],
-        _ => return None,
+        TestKind::Ema => return None,
     })
 }
 
@@ -595,91 +525,6 @@ fn set_provisional_tip(scratch: &mut Bars, bars: &Bars, row: usize) {
     scratch.volume[row] = bars.volume[row] * 2.0 + 7.0;
 }
 
-/// Kinds whose update carries session state across UTC day boundaries.
-const REPAINT_KINDS: [TestKind; 1] = [TestKind::PivotPoints];
-
-/// Apply one update's emitted suffix to engine-style output columns: rows before `output_from`
-/// are kept, later rows are replaced.
-fn apply(state: &IncrementalState, columns: &mut [Vec<f64>], rows: usize) {
-    for (column, values) in columns.iter_mut().enumerate() {
-        let from = state.output_from(column);
-        values.truncate(from);
-        values.extend_from_slice(state.output(column));
-        assert_eq!(
-            values.len(),
-            rows,
-            "column {column} emitted through row {rows}"
-        );
-    }
-}
-
-/// Every update path, applied to maintained columns, must equal dense on the current prefix after
-/// each step.
-fn repaint_audit(kind: TestKind, bars: &Bars, fail: &mut dyn FnMut(&str, String)) {
-    let dense_prefix = |rows: usize, bars: &Bars| -> Vec<Vec<f64>> {
-        expected(kind, bars.input(0..=rows - 1))
-            .into_iter()
-            .map(|column| column.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect())
-            .collect()
-    };
-    let compare = |step: usize, actual: &[Vec<f64>], bars: &Bars| -> Option<String> {
-        let rows = actual[0].len();
-        for (column, (actual, expected)) in actual.iter().zip(dense_prefix(rows, bars)).enumerate()
-        {
-            for (row, (&actual, &expected)) in actual.iter().zip(&expected).enumerate() {
-                if !within(actual, expected, 0.0) {
-                    return Some(format!(
-                        "after row {step}: col {column} row {row}: {actual:e} != {expected:e}"
-                    ));
-                }
-            }
-        }
-        None
-    };
-    let check = |fail: &mut dyn FnMut(&str, String),
-                 path: &str,
-                 step: usize,
-                 actual: &[Vec<f64>],
-                 bars: &Bars| {
-        if let Some(detail) = compare(step, actual, bars) {
-            fail(path, detail);
-        }
-    };
-    let empty = || vec![Vec::new(); dense_prefix(N, bars).len()];
-
-    let mut state = fresh_state(kind);
-    let mut rebuilt = empty();
-    state.rebuild_from(bars.input(0..=N - 1), 0);
-    apply(&state, &mut rebuilt, N);
-    check(fail, "incremental rebuild", N - 1, &rebuilt, bars);
-    state.rebuild_from(bars.input(0..=N - 1), REPAIR_FROM);
-    apply(&state, &mut rebuilt, N);
-    check(fail, "historical repair", N - 1, &rebuilt, bars);
-
-    let mut live_state = fresh_state(kind);
-    let mut live = empty();
-    let mut tip_state = fresh_state(kind);
-    let mut tip = empty();
-    let mut scratch = with_gaps(bars, &[]);
-    for row in 0..N {
-        live_state.rebuild_from(bars.input(0..=row), row);
-        apply(&live_state, &mut live, row + 1);
-        check(fail, "live append", row, &live, bars);
-
-        set_provisional_tip(&mut scratch, bars, row);
-        tip_state.rebuild_from(scratch.input(0..=row), row);
-        apply(&tip_state, &mut tip, row + 1);
-        check(fail, "live provisional tip", row, &tip, &scratch);
-        scratch.close[row] = bars.close[row];
-        scratch.high[row] = bars.high[row];
-        scratch.low[row] = bars.low[row];
-        scratch.volume[row] = bars.volume[row];
-        tip_state.rebuild_from(scratch.input(0..=row), row);
-        apply(&tip_state, &mut tip, row + 1);
-        check(fail, "live tip replace", row, &tip, bars);
-    }
-}
-
 fn within(actual: f64, expected: f64, extra: f64) -> bool {
     if expected.is_nan() {
         return actual.is_nan();
@@ -700,15 +545,13 @@ fn audit(shape: usize) {
     {
         for (gaps, rows) in gap_sets() {
             let bars = with_gaps(&base, &rows);
-            for kind in WINDOW_KINDS.into_iter().chain(RECURSIVE_WINDOW_KINDS) {
+            for kind in WINDOW_KINDS {
                 let paths = paths(kind, &bars);
                 let mut references = Vec::new();
                 if let Some(columns) = handwritten(kind, &bars) {
                     references.push(("compensated formula", columns, 1e-14));
                 }
-                if WINDOW_KINDS.contains(&kind) {
-                    references.push(("fresh window", fresh_window(kind, &bars), 0.0));
-                }
+                references.push(("fresh window", fresh_window(kind, &bars), 0.0));
                 let dense = paths[0].1.clone();
                 for (path, values) in &paths {
                     // Every path also follows the approved incremental == dense rule on every row.
@@ -757,14 +600,6 @@ fn audit(shape: usize) {
                         }
                     }
                 }
-            }
-            for kind in REPAINT_KINDS {
-                repaint_audit(kind, &bars, &mut |path, detail| {
-                    fail(
-                        format!("{kind:?} {path}"),
-                        format!("[{shape}, {gaps}] {detail}"),
-                    );
-                });
             }
         }
     }

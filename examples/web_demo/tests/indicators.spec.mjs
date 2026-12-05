@@ -124,64 +124,6 @@ test("indicator sources recover from empty, short, and retention-trimmed warm-up
   expect(result.retained_rows).toBe(0);
 });
 
-test("RSI and EMA continue through an interior whitespace item across append and correction", async ({ page }) => {
-  await page.goto("/?backend=canvas2d");
-  await wait_grid(page);
-  const result = await page.evaluate(() => {
-    const chart = window.__chart;
-    const source = chart.add_series("line", { visible: false });
-    const rows = Array.from({ length: 25 }, (_, index) => ({
-      time: 1_701_000_000 + index * 60,
-      ...(index === 9 ? {} : { value: 100 + index * 0.15 + Math.sin(index * 0.7) * 4 }),
-    }));
-    source.set_data(rows);
-    const rsi = chart.add_rsi(source, 4);
-    const ema = chart.add_ema(source, 4);
-    const check = () => ({ rows: rows.map((row) => ({ ...row })), rsi: rsi.data(), ema: ema.data() });
-    const stages = [check()];
-    const append = { time: 1_701_000_000 + 25 * 60, value: 112.5 };
-    rows.push(append);
-    source.update(append);
-    stages.push(check());
-    const correction = { ...rows[5], value: 95.25 };
-    rows[5] = correction;
-    source.update(correction);
-    stages.push(check());
-    return stages;
-  });
-  for (const { rows, rsi, ema } of result) {
-    const valid = rows.filter((row) => row.value !== undefined);
-    const expected = { rsi: new Map(), ema: new Map() };
-    let avg, gain = 0, loss = 0;
-    for (let i = 0; i < valid.length; i++) {
-      if (i === 3) avg = valid.slice(0, 4).reduce((sum, row) => sum + row.value, 0) / 4;
-      else if (i > 3) avg += (valid[i].value - avg) * 0.4;
-      if (i >= 3) expected.ema.set(valid[i].time, avg);
-      if (i > 0) {
-        const change = valid[i].value - valid[i - 1].value;
-        if (i <= 4) {
-          gain += Math.max(change, 0) / 4;
-          loss += Math.max(-change, 0) / 4;
-        } else {
-          gain = (gain * 3 + Math.max(change, 0)) / 4;
-          loss = (loss * 3 + Math.max(-change, 0)) / 4;
-        }
-        if (i >= 4) expected.rsi.set(valid[i].time,
-          loss === 0 ? (gain === 0 ? 50 : 100) : 100 - 100 / (1 + gain / loss));
-      }
-    }
-    for (const [kind, actual] of [["rsi", rsi], ["ema", ema]]) {
-      expect(actual.find((row) => row.time === rows[9].time)?.value).toBeUndefined();
-      for (const row of actual) {
-        const value = expected[kind].get(row.time);
-        if (value === undefined) expect(row.value).toBeUndefined();
-        else expect(Math.abs(row.value - value)).toBeLessThan(1e-9 * Math.max(1, Math.abs(value)));
-      }
-      expect(actual.at(-1).value).toBeDefined();
-    }
-  }
-});
-
 /** Chart screenshot decoded to a PNG plus a row-crop counter (geometry is CSS px, shots are device px). */
 async function shot(page) {
   const { url, chart_width } = await page.evaluate(() => ({
@@ -202,66 +144,15 @@ async function shot(page) {
   return { png, dsf, crop };
 }
 
-test("bollinger bands paint their background fill between upper and lower", async ({ page }) => {
-  // Pin the light theme: the expected fill is #2196f3 at 0.2 alpha over white.
-  await page.goto("/?theme=light");
-  await wait_grid(page);
-  await page.evaluate(() => {
-    window.__bands = window.__chart.add_bollinger(window.__main, 20, 2);
-  });
-  await wait_grid(page);
-  const { png } = await shot(page);
-  // Band color #2196f3 at 0.2 alpha over the white background blends to ~(211, 234, 253).
-  expect(count_color(png, [211, 234, 253], 8), "band fill pixels").toBeGreaterThan(200);
-});
-
-test("rsi and macd stack their own panes with channel strip and four-state histogram", async ({ page }) => {
-  await page.goto("/");
-  await wait_grid(page);
-
-  const added = await page.evaluate(() => {
-    const events = [];
-    window.__chart.subscribe_series_added((e) => events.push({ id: e.series.id, pane: e.pane_index }));
-    window.__rsi = window.__chart.add_rsi(window.__main, 14);
-    window.__macd = window.__chart.add_macd(window.__main, 12, 26, 9);
-    return {
-      events: events.length,
-      rsi_pane: events[0].pane,
-      macd_panes: events.slice(1).map((e) => e.pane),
-      rsi_kind: window.__rsi.indicator_info().kind,
-      hist_type: window.__macd[2].series_type(),
-      hist_slot: window.__macd[2].indicator_info().output_index,
-      panes: window.__chart.panes().length,
-    };
-  });
-  expect(added.events).toBe(4); // 1 rsi + 3 macd outputs
-  expect(added.rsi_pane).toBe(1);
-  expect(added.macd_panes).toEqual([2, 2, 2]);
-  expect(added.rsi_kind).toBe("rsi");
-  expect(added.hist_type).toBe("histogram");
-  expect(added.hist_slot).toBe(2);
-  expect(added.panes).toBe(3);
-
-  await wait_grid(page);
-  const geo = await page.evaluate(() => window.__chart.panes().map((p) => p.get_geometry()));
-  const { crop } = await shot(page);
-  // RSI channel strip rgba(120,123,134,0.2) over the canonical #000000 dark surface.
-  const rsi_strip = count_color(crop(geo[1].top, geo[1].top + geo[1].height), [24, 25, 27], 6);
-  expect(rsi_strip, "rsi 30/70 channel strip pixels").toBeGreaterThan(500);
-  // MACD histogram strong-up columns paint the opaque `--positive` (#55b891).
-  const macd_green = count_color(crop(geo[2].top, geo[2].top + geo[2].height), [85, 184, 145], 10);
-  expect(macd_green, "macd histogram strong-state pixels").toBeGreaterThan(20);
-});
-
 test("indicator chips: auto-name on, no countdown, 2px default, style overrides", async ({ page }) => {
   await page.goto("/");
   await wait_grid(page);
   const out = await page.evaluate(() => {
-    const rsi = window.__chart.add_rsi(window.__main, 14);
-    const before = rsi.options();
+    const sma = window.__chart.add_sma(window.__main, 14);
+    const before = sma.options();
     // The platform surfaces its own chip: custom name, chip visible, dotted 1px override.
-    rsi.apply_options({ title: "RSI(14) 1h", title_visible: true, line_style: 1, line_width: 1 });
-    const after = rsi.options();
+    sma.apply_options({ title: "SMA(14) 1h", title_visible: true, line_style: 1, line_width: 1 });
+    const after = sma.options();
     return {
       before: {
         title: before.title,
@@ -282,7 +173,7 @@ test("indicator chips: auto-name on, no countdown, 2px default, style overrides"
     };
   });
   expect(out.before).toEqual({
-    title: "RSI 14",
+    title: "SMA 14",
     title_visible: true,
     countdown: false,
     width: 2,
@@ -291,7 +182,7 @@ test("indicator chips: auto-name on, no countdown, 2px default, style overrides"
     price_line_width: 1,
     price_line_style: 1,
   });
-  expect(out.after).toEqual({ title: "RSI(14) 1h", title_visible: true, line_style: 1, line_width: 1 });
+  expect(out.after).toEqual({ title: "SMA(14) 1h", title_visible: true, line_style: 1, line_width: 1 });
 });
 
 test("demo-created indicators and feature companions never enable candle countdowns", async ({ page }) => {
@@ -301,7 +192,7 @@ test("demo-created indicators and feature companions never enable candle countdo
     window.__demo_catalogs.series.activate("shaded-background");
     window.__demo_catalogs.lab.activate("overlay-scale");
     document.getElementById("sma_toggle").click(); // Catalog indicators are created on demand.
-    document.getElementById("rsi_toggle").click();
+    document.getElementById("ema_toggle").click();
     return window.__chart.series_order()
       .filter((series) => series !== window.__main)
       .map((series) => ({
@@ -310,7 +201,7 @@ test("demo-created indicators and feature companions never enable candle countdo
         countdown_visible: series.options().countdown_visible,
       }));
   });
-  expect(outputs.length).toBeGreaterThanOrEqual(5);
+  expect(outputs.length).toBeGreaterThanOrEqual(2);
   expect(outputs.every((series) => series.countdown_visible === false)).toBe(true);
 });
 
@@ -389,7 +280,7 @@ test("indicator values inherit source precision at creation", async ({ page }) =
   await wait_grid(page);
   const values = await page.evaluate(() => {
     window.__main.apply_options({ price_format: { type: "price", precision: 0, min_move: 1 } });
-    const [upper] = window.__chart.add_bollinger(window.__main, 20, 2);
+    const upper = window.__chart.add_sma(window.__main, 20);
     const inherited = upper.price_formatter()(65475.46);
     upper.apply_options({ price_format: { type: "price", precision: 4, min_move: 0.0001 } });
     return { inherited, overridden: upper.price_formatter()(65475.46) };
@@ -444,67 +335,13 @@ for (const backend of ["canvas2d", "webgpu"]) {
   });
 }
 
-test("stochastic, atr, vwap, and vwma register with lineage and placement", async ({ page }) => {
-  await page.goto("/");
-  await wait_grid(page);
-  const out = await page.evaluate(() => {
-    const panes_before = window.__chart.panes().length;
-    const stoch = window.__chart.add_stochastic(window.__main, 14, 3);
-    const atr = window.__chart.add_atr(window.__main, 14);
-    const vwap = window.__chart.add_vwap(window.__main, null);
-    const vwma = window.__chart.add_vwma(window.__main, 20);
-    const info = (s) => {
-      const i = s.indicator_info();
-      return { kind: i.kind, period: i.period, deviation: i.deviation, output_index: i.output_index };
-    };
-    return {
-      panes_before,
-      panes_after: window.__chart.panes().length,
-      stoch: [info(stoch[0]), info(stoch[1])],
-      atr: info(atr),
-      vwap: info(vwap),
-      vwma: info(vwma),
-      overlays_on_price_pane: [vwap, vwma].map((s) =>
-        window.__chart.panes()[0].get_series().some((p) => p.id === s.id),
-      ),
-      stoch_same_pane: window.__chart
-        .panes()
-        .map((p) => p.get_series().some((s) => s.id === stoch[0].id || s.id === stoch[1].id)),
-    };
-  });
-  expect(out.panes_after).toBe(out.panes_before + 2); // stochastic + atr each own a pane
-  expect(out.stoch[0]).toEqual({ kind: "stochastic", period: 14, deviation: 3, output_index: 0 });
-  expect(out.stoch[1].output_index).toBe(1);
-  expect(out.atr.kind).toBe("atr");
-  expect(out.vwap).toEqual({ kind: "vwap", period: 0, deviation: null, output_index: 0 });
-  expect(out.vwma).toEqual({ kind: "vwma", period: 20, deviation: null, output_index: 0 });
-  expect(out.overlays_on_price_pane).toEqual([true, true]);
-  // Both stochastic lines share one pane (and it is not the price pane).
-  const stoch_pane = out.stoch_same_pane.findIndex(Boolean);
-  expect(stoch_pane).toBeGreaterThan(0);
-});
-
 test("browser schemas retain every multi-parameter Rust canonical default", async ({ page }) => {
   await page.goto("/");
   await wait_grid(page);
   // Explicit browser contract, independent of the engine's schema builder and indicator functions.
   // Includes volume-source descriptors when they are the second parameter.
   const defaults = {
-    swing_points: { left: 5, right: 5 },
-    previous_period_levels: { period: "day", calendar: "utc" },
-    opening_range: { duration_seconds: 1800, calendar: "utc" },
-    stochastic_rsi: { rsi_period: 14, stochastic_period: 14 },
-    keltner: { period: 14, multiplier: 2 },
-    supertrend: { period: 14, multiplier: 3 },
-    bollinger: { period: 14, deviation: 2 },
-    macd: { fast: 12, slow: 26, signal: 9 },
-    stochastic: { k_period: 14, d_period: 3 },
-    relative_volume: { period: 14, volume_source: null },
-    cmf: { period: 14, volume_source: null },
-    mfi: { period: 14, volume_source: null },
     volume: { period: 14, exponential: false, volume_source: null },
-    vwma: { period: 14, volume_source: null },
-    vwap_bands: { reset: "session", standard_deviation: 1, percent: 10, volume_source: null },
   };
   const actual = await page.evaluate((names) => Object.fromEntries(names.map((name) => {
     const schema = window.__chart.indicator_schema(name);

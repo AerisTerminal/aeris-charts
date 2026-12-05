@@ -290,23 +290,21 @@ fn fixture() -> ChartEngine {
         .set_series_data(0, &times, &open, &high, &low, &close)
         .unwrap();
     chart.series[0].kind = SeriesKind::Line;
-    let rsi = chart
+    let ema = chart
         .add_indicator_kind_with_input(
             0,
             IndicatorInputSource::Hlc3,
-            IndicatorKind::Rsi { period: 3 },
+            IndicatorKind::Ema { period: 3 },
             None,
         )
         .into_iter()
         .next()
-        .expect("RSI output");
-    let sma = chart.add_sma(rsi, 2).expect("SMA output");
-    let bands = chart.add_bollinger(sma, 2, 2.0);
+        .expect("EMA output");
+    let sma = chart.add_sma(ema, 2).expect("SMA output");
     assert!(chart.set_indicator_output_style(
-        bands[0],
+        sma,
         IndicatorOutputStyle {
-            area_top_color: Some("rgba(20, 120, 220, 0.24)".into()),
-            area_bottom_color: Some("rgba(20, 120, 220, 0.04)".into()),
+            line_color: Some("rgba(20, 120, 220, 0.9)".into()),
             ..IndicatorOutputStyle::default()
         }
     ));
@@ -1149,81 +1147,6 @@ fn group_builder_keeps_images_on_their_dedicated_atlas_pipeline() {
         ]
     );
     assert_runs_tile_buffers(&group);
-}
-
-#[test]
-fn engine_depth_heatmap_reaches_webgpu_on_the_nearest_image_pipeline() {
-    use aeris_charts_engine::{DepthHeatmapOptions, DepthLevel, DepthOptions, DepthSnapshot};
-    let mut chart = ChartEngine::new(400.0, 300.0, 1.0);
-    let times = [60.0, 120.0, 180.0];
-    chart
-        .set_series_data(0, &times, &[100.0; 3], &[101.0; 3], &[99.0; 3], &[100.0; 3])
-        .unwrap();
-    chart.time_scale.set_width(400.0);
-    chart.fit_content();
-    let stream = chart
-        .add_depth_stream(
-            "contract-depth",
-            DepthOptions {
-                history_bucket_micros: 60_000_000,
-                ..DepthOptions::default()
-            },
-        )
-        .unwrap();
-    for (sequence, time) in [(1, 60), (2, 120), (3, 180)] {
-        chart
-            .set_depth_snapshot(
-                stream,
-                DepthSnapshot {
-                    timestamp_micros: time * 1_000_000,
-                    sequence,
-                    bids: vec![DepthLevel {
-                        price: 99.0,
-                        size: 500.0,
-                        order_count: None,
-                    }],
-                    asks: vec![DepthLevel {
-                        price: 101.0,
-                        size: 500.0,
-                        order_count: None,
-                    }],
-                },
-            )
-            .unwrap();
-    }
-    chart
-        .add_depth_heatmap(
-            stream,
-            DepthHeatmapOptions {
-                price_min: 99.0,
-                price_max: 101.0,
-                ..DepthHeatmapOptions::default()
-            },
-        )
-        .unwrap();
-    let frame = chart.build_frame();
-    let images: Vec<_> = frame.panes[0]
-        .under
-        .iter()
-        .filter(|prim| matches!(prim, Prim::Image { .. }))
-        .cloned()
-        .collect();
-    assert!(!images.is_empty(), "the heatmap must emit images");
-    let mut group = DrawGroup::default();
-    prims_to_group(&images, &[], &mut group, &mut |_| None, &mut |_| {
-        Some(TexQuadInstance {
-            rect: [0.0; 4],
-            uv: [0.0, 0.0, 1.0, 1.0],
-            color: [1.0; 4],
-        })
-    });
-    assert!(!group.runs.is_empty());
-    assert!(
-        group
-            .runs
-            .iter()
-            .all(|run| run.pipeline == RunPipeline::NearestImageQuad)
-    );
 }
 
 #[test]

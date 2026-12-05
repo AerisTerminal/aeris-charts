@@ -9,12 +9,3 @@ more_rows[other] = +{count} más
 # El título de reserva de una serie general sin título.
 series_fallback = Serie {number}
 asset = Activo
-options_volume = Volumen de opciones
-calls = Calls
-puts = Puts
-delta = Delta
-open_interest = Interés abierto
-liquidations = Liquidaciones
-longs = Largos
-shorts = Cortos
-net = Neto

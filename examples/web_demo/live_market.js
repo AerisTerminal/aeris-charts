@@ -8,16 +8,12 @@ export const LIVE_SPEEDS = [1, 10, 60];
 
 const HISTORY_BARS = 720;
 const TAPE_BARS = 180;
-const DEPTH_HISTORY_BARS = 180;
-const DEPTH_BUCKET_SECONDS = 15;
 // Series retention for an open-ended session; at 60x this is about five and a half hours of play.
 const MAX_BARS = 20_000;
 // Hidden tabs get no animation frames; past this many queued prints the batches apply at once so
 // the queue stays bounded.
 const MAX_PENDING_TRADES = 50_000;
 const TRADE_STREAM_KEY = "DEMO:LIVE_TAPE";
-const DEPTH_STREAM_KEY = "DEMO:LIVE_BOOK";
-const UINT32 = 2 ** 32;
 
 function concat(parts, Type) {
   let length = 0;
@@ -51,7 +47,7 @@ function trim(rows) {
 
 /**
  * `volume_series()` returns every histogram that mirrors the main series' volume; `catalogs`
- * rebuilds order-flow layers around a history install. `seed` pins the simulated market.
+ * rebuilds market-bound layers around a history install. `seed` pins the simulated market.
  */
 export function create_live_market({ chart, main, catalogs, volume_series, seed, on_state, on_frame }) {
   let worker = null;
@@ -60,40 +56,14 @@ export function create_live_market({ chart, main, catalogs, volume_series, seed,
   let pending = [];
   let pending_trades = 0;
   let trade_stream = null;
-  let depth_stream = null;
-  let depth_sequence = 0;
   let installed = false;
   let bars = [];
   let volumes = [];
   let quote = null;
   let sim_time = null;
-  const stats = { histories: 0, batches: 0, frames: 0, trades: 0, depth_rows: 0, bar_updates: 0 };
+  const stats = { histories: 0, batches: 0, frames: 0, trades: 0, bar_updates: 0 };
 
   const emit_state = () => on_state?.({ running: worker !== null, installed, speed });
-
-  function apply_depth(rows) {
-    const count = rows.timestamps_micros.length;
-    if (count === 0) return;
-    const sequences = { high: new Uint32Array(count), low: new Uint32Array(count) };
-    const previous_sequences = { high: new Uint32Array(count), low: new Uint32Array(count) };
-    for (let index = 0; index < count; index += 1) {
-      const previous = depth_sequence + index;
-      previous_sequences.high[index] = Math.floor(previous / UINT32);
-      previous_sequences.low[index] = previous % UINT32;
-      sequences.high[index] = Math.floor((previous + 1) / UINT32);
-      sequences.low[index] = (previous + 1) % UINT32;
-    }
-    chart.update_depth_typed(depth_stream, {
-      timestamps_micros: rows.timestamps_micros,
-      sequences,
-      previous_sequences,
-      sides: rows.sides,
-      prices: rows.prices,
-      sizes: rows.sizes,
-    });
-    depth_sequence += count;
-    stats.depth_rows += count;
-  }
 
   function apply_bar(bar) {
     const last = bars.at(-1);
@@ -121,21 +91,6 @@ export function create_live_market({ chart, main, catalogs, volume_series, seed,
         interval_seconds: LIVE_INTERVAL_SECONDS,
       });
       chart.set_trade_stream_trades_typed(trade_stream, message.trades);
-      if (depth_stream !== null) chart.remove_depth_stream(depth_stream);
-      depth_stream = chart.add_depth_stream(DEPTH_STREAM_KEY, {
-        tick_size: LIVE_TICK_SIZE,
-        max_levels_per_side: 64,
-        history_bucket_micros: DEPTH_BUCKET_SECONDS * 1_000_000,
-        max_history_buckets: 4096,
-        max_history_cells: 400_000,
-      });
-      depth_sequence = 1;
-      chart.set_depth_snapshot_typed(depth_stream, {
-        ...message.depth_snapshot,
-        sequence_high: 0,
-        sequence_low: depth_sequence,
-      });
-      apply_depth(message.depth);
 
       const columns = message.bars;
       bars = Array.from(columns.times, (time, index) => ({
@@ -184,8 +139,7 @@ export function create_live_market({ chart, main, catalogs, volume_series, seed,
     quote = last.quote;
     sim_time = last.sim_time;
     on_frame?.({ bar: bars.at(-1), quote });
-    // Depth last: the depth call repaints synchronously, which also paints this frame's bars.
-    apply_depth(concat_columns(batches.map((batch) => batch.depth)));
+    chart.render();
     stats.batches += batches.length;
     stats.frames += 1;
   }
@@ -223,8 +177,6 @@ export function create_live_market({ chart, main, catalogs, volume_series, seed,
       interval_seconds: LIVE_INTERVAL_SECONDS,
       history_bars: HISTORY_BARS,
       tape_bars: TAPE_BARS,
-      depth_history_bars: DEPTH_HISTORY_BARS,
-      depth_bucket_seconds: DEPTH_BUCKET_SECONDS,
       now_seconds: Date.now() / 1000,
     });
     emit_state();
@@ -256,26 +208,14 @@ export function create_live_market({ chart, main, catalogs, volume_series, seed,
     volume_data: () => (installed ? volumes : null),
     bars: () => bars,
     sim_time: () => sim_time,
-    stats: () => ({ ...stats, installed, running: worker !== null, trade_stream, depth_stream }),
-    // What the order-flow catalog binds to once live data has replaced the deterministic set.
+    stats: () => ({ ...stats, installed, running: worker !== null, trade_stream }),
+    // The live tape the catalog binds to once live data has replaced the deterministic set.
     source() {
-      if (!installed || trade_stream === null || depth_stream === null) return null;
+      if (!installed || trade_stream === null) return null;
       return {
         tick_size: LIVE_TICK_SIZE,
         interval_seconds: LIVE_INTERVAL_SECONDS,
         trade_stream,
-        depth_stream,
-        price_range() {
-          let low = Infinity;
-          let high = -Infinity;
-          for (const bar of bars) {
-            low = Math.min(low, bar.low);
-            high = Math.max(high, bar.high);
-          }
-          const margin = Math.max((high - low) * 0.5, high * 0.04);
-          const snap = (price) => Math.round(price / LIVE_TICK_SIZE) * LIVE_TICK_SIZE;
-          return [snap(Math.max(LIVE_TICK_SIZE, low - margin)), snap(high + margin)];
-        },
       };
     },
   };

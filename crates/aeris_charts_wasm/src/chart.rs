@@ -17,7 +17,6 @@
 
 mod custom_series;
 mod custom_studies;
-mod depth;
 mod feature_series;
 mod footprint;
 mod general_charts;
@@ -236,15 +235,6 @@ fn trading_result_json(result: Result<(), aeris_charts_engine::ChartError>) -> S
         })
         .to_string(),
     }
-}
-
-/// Whole UTC seconds as the engine's nanosecond study timestamps; `None` for anything else.
-fn seconds_to_unix_nanos(seconds: f64) -> Option<i64> {
-    const NANOS_PER_SECOND: f64 = 1_000_000_000.0;
-    (seconds.is_finite()
-        && seconds.fract() == 0.0
-        && (seconds * NANOS_PER_SECOND).abs() < i64::MAX as f64)
-        .then(|| seconds as i64 * 1_000_000_000)
 }
 
 fn input_device_from_u8(value: u8) -> InputDevice {
@@ -1642,180 +1632,6 @@ impl AerisChart {
         self.inner.borrow_mut().add_trade_stream(key, options_json)
     }
 
-    pub fn add_depth_stream(&mut self, key: &str, options_json: &str) -> u32 {
-        self.inner.borrow_mut().add_depth_stream(key, options_json)
-    }
-
-    pub fn depth_stream_id(&self, key: &str) -> u32 {
-        self.inner.borrow().depth_stream_id(key)
-    }
-
-    pub fn remove_depth_stream(&mut self, stream_id: u32) -> bool {
-        self.inner.borrow_mut().remove_depth_stream(stream_id)
-    }
-
-    pub fn add_depth_heatmap(&mut self, stream_id: u32, options_json: &str) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_depth_heatmap(stream_id, options_json)
-    }
-
-    pub fn remove_depth_heatmap(&mut self, id: u32) -> bool {
-        self.inner.borrow_mut().remove_depth_heatmap(id)
-    }
-
-    pub fn add_depth_event_layer(&mut self, stream_id: u32, options_json: &str) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_depth_event_layer(stream_id, options_json)
-    }
-
-    pub fn remove_depth_event_layer(&mut self, id: u32) -> bool {
-        self.inner.borrow_mut().remove_depth_event_layer(id)
-    }
-
-    pub fn add_depth_profile(&mut self, stream_id: u32, options_json: &str) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_depth_profile(stream_id, options_json)
-    }
-
-    pub fn set_depth_profile_options(&mut self, id: u32, options_json: &str) -> bool {
-        self.inner
-            .borrow_mut()
-            .set_depth_profile_options(id, options_json)
-    }
-
-    pub fn remove_depth_profile(&mut self, id: u32) -> bool {
-        self.inner.borrow_mut().remove_depth_profile(id)
-    }
-
-    /// The selected depth profile id, or 0 when none is selected.
-    pub fn selected_depth_profile(&self) -> u32 {
-        self.inner
-            .borrow()
-            .engine
-            .selected_depth_profile()
-            .and_then(|id| u32::try_from(id).ok())
-            .unwrap_or(0)
-    }
-
-    /// Select a depth profile (0 clears a selected one). Returns `false` for an unknown id.
-    pub fn set_selected_depth_profile(&mut self, id: u32) -> bool {
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_selected_depth_profile((id != 0).then_some(u64::from(id)))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_depth_events_typed(
-        &mut self,
-        stream_id: u32,
-        timestamps_micros: &Float64Array,
-        prices: &Float64Array,
-        sizes: &Float64Array,
-        sides: &js_sys::Int8Array,
-        kinds: &js_sys::Uint8Array,
-        labels_json: &str,
-    ) -> String {
-        self.inner.borrow_mut().set_depth_events_typed(
-            stream_id,
-            timestamps_micros,
-            prices,
-            sizes,
-            sides,
-            kinds,
-            labels_json,
-        )
-    }
-
-    pub fn depth_ladder_json(
-        &self,
-        stream_id: u32,
-        levels_per_side: u32,
-        minimum_size: f64,
-        max_distance_ticks: u32,
-    ) -> String {
-        self.inner.borrow().depth_ladder_json(
-            stream_id,
-            levels_per_side,
-            minimum_size,
-            max_distance_ticks,
-        )
-    }
-
-    pub fn depth_study_json(
-        &self,
-        stream_id: u32,
-        levels_per_side: u32,
-        minimum_size: f64,
-        max_distance_ticks: u32,
-    ) -> String {
-        self.inner.borrow().depth_study_json(
-            stream_id,
-            levels_per_side,
-            minimum_size,
-            max_distance_ticks,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_depth_snapshot_typed(
-        &mut self,
-        stream_id: u32,
-        timestamp_micros: f64,
-        sequence_high: u32,
-        sequence_low: u32,
-        bid_prices: &Float64Array,
-        bid_sizes: &Float64Array,
-        bid_order_counts: &js_sys::Uint32Array,
-        ask_prices: &Float64Array,
-        ask_sizes: &Float64Array,
-        ask_order_counts: &js_sys::Uint32Array,
-    ) -> String {
-        self.inner.borrow_mut().set_depth_snapshot_typed(
-            stream_id,
-            timestamp_micros,
-            sequence_high,
-            sequence_low,
-            bid_prices,
-            bid_sizes,
-            bid_order_counts,
-            ask_prices,
-            ask_sizes,
-            ask_order_counts,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_depth_typed(
-        &mut self,
-        stream_id: u32,
-        timestamps_micros: &Float64Array,
-        sequence_high: &js_sys::Uint32Array,
-        sequence_low: &js_sys::Uint32Array,
-        previous_high: &js_sys::Uint32Array,
-        previous_low: &js_sys::Uint32Array,
-        sides: &js_sys::Uint8Array,
-        prices: &Float64Array,
-        sizes: &Float64Array,
-        order_counts: &js_sys::Uint32Array,
-    ) -> String {
-        self.inner.borrow_mut().update_depth_typed(
-            stream_id,
-            timestamps_micros,
-            sequence_high,
-            sequence_low,
-            previous_high,
-            previous_low,
-            sides,
-            prices,
-            sizes,
-            order_counts,
-        )
-    }
-
     pub fn replay_clock_micros(&self) -> f64 {
         self.inner.borrow().replay_clock_micros()
     }
@@ -1916,159 +1732,6 @@ impl AerisChart {
         self.inner
             .borrow_mut()
             .bind_trade_bar_series_to_stream(id, stream_id)
-    }
-
-    pub fn add_cvd_series(
-        &mut self,
-        stream_id: u32,
-        pane_index: usize,
-        reset: u8,
-        anchor_timestamp_micros: f64,
-        style: u8,
-    ) -> u32 {
-        self.inner.borrow_mut().add_cvd_series(
-            stream_id,
-            pane_index,
-            reset,
-            anchor_timestamp_micros,
-            style,
-        )
-    }
-
-    pub fn add_delta_series(&mut self, stream_id: u32, pane_index: usize) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_delta_series(stream_id, pane_index)
-    }
-
-    /// Draw a trade stream's large aggressive orders as volume bubbles over a price series.
-    /// Returns 0 when the stream, series, options, or indicator limit is rejected.
-    pub fn add_big_trades(&mut self, stream_id: u32, series_id: u32, options_json: &str) -> u32 {
-        let Ok(options) =
-            serde_json::from_str::<aeris_charts_engine::BigTradesOptions>(options_json)
-        else {
-            return 0;
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .add_big_trades(u64::from(stream_id), series_id, options)
-            .unwrap_or(0)
-    }
-
-    pub fn set_big_trades_options(&mut self, id: u32, options_json: &str) -> bool {
-        let Ok(options) =
-            serde_json::from_str::<aeris_charts_engine::BigTradesOptions>(options_json)
-        else {
-            return false;
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_big_trades_options(id, options)
-            .is_ok()
-    }
-
-    pub fn big_trades_options(&self, id: u32) -> String {
-        serde_json::to_string(&self.inner.borrow().engine.big_trades_options(id))
-            .expect("validated big-trades options serialize")
-    }
-
-    pub fn big_trades_snapshot(&self, id: u32) -> String {
-        serde_json::to_string(&self.inner.borrow().engine.big_trades_snapshot(id))
-            .expect("big-trades snapshot serializes")
-    }
-
-    pub fn remove_big_trades(&mut self, id: u32) -> bool {
-        self.inner.borrow_mut().engine.remove_big_trades(id)
-    }
-
-    /// Attach tape-derived auction markers to a footprint price series.
-    /// Returns 0 if the stream, series, options, or dependent limit is rejected.
-    pub fn add_auction_markers(
-        &mut self,
-        stream_id: u32,
-        series_id: u32,
-        options_json: &str,
-    ) -> u32 {
-        let Ok(options) =
-            serde_json::from_str::<aeris_charts_engine::AuctionMarkerOptions>(options_json)
-        else {
-            return 0;
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .add_auction_markers(u64::from(stream_id), series_id, options)
-            .unwrap_or(0)
-    }
-
-    pub fn set_auction_marker_options(&mut self, id: u32, options_json: &str) -> bool {
-        let Ok(options) =
-            serde_json::from_str::<aeris_charts_engine::AuctionMarkerOptions>(options_json)
-        else {
-            return false;
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_auction_marker_options(id, options)
-            .is_ok()
-    }
-
-    pub fn auction_marker_options(&self, id: u32) -> String {
-        serde_json::to_string(&self.inner.borrow().engine.auction_marker_options(id))
-            .expect("validated auction marker options serialize")
-    }
-
-    pub fn auction_markers_snapshot(&self, id: u32) -> String {
-        serde_json::to_string(
-            &self
-                .inner
-                .borrow_mut()
-                .engine
-                .auction_markers_snapshot(id)
-                .ok(),
-        )
-        .expect("auction markers snapshot serializes")
-    }
-
-    pub fn remove_auction_markers(&mut self, id: u32) -> bool {
-        self.inner
-            .borrow_mut()
-            .engine
-            .remove_auction_markers(id)
-            .is_ok()
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_footprint_trades_typed(
-        &mut self,
-        id: u32,
-        timestamps: &[f64],
-        prices: &[f64],
-        volumes: &[f64],
-        sides: &[u8],
-        bids: &[f64],
-        asks: &[f64],
-        sequences: &[f64],
-        trade_ids: &[f64],
-        conditions: &[u32],
-        session_ids: &[f64],
-    ) -> String {
-        self.inner.borrow_mut().set_footprint_trades_typed(
-            id,
-            timestamps,
-            prices,
-            volumes,
-            sides,
-            bids,
-            asks,
-            sequences,
-            trade_ids,
-            conditions,
-            session_ids,
-        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2543,80 +2206,6 @@ impl AerisChart {
         self.inner.borrow_mut().remove_series_tracked(id)
     }
 
-    /// Install or replace an engine-owned options-volume study from per-bar call and put volume.
-    /// `times` are UTC seconds and NaN leaves a bar empty. Returns an empty string once applied
-    /// (or skipped as stale), else the rejection reason.
-    pub fn set_options_volume(
-        &mut self,
-        study_id: u32,
-        generation: u32,
-        times: &[f64],
-        calls: &[f64],
-        puts: &[f64],
-    ) -> String {
-        let Some(nanos) = times
-            .iter()
-            .map(|&time| seconds_to_unix_nanos(time))
-            .collect::<Option<Vec<_>>>()
-        else {
-            return aeris_charts_engine::ExternalStudyError::UnsupportedTimestampPrecision
-                .to_string();
-        };
-        let present = |values: &[f64]| {
-            values
-                .iter()
-                .map(|&value| (!value.is_nan()).then_some(value))
-                .collect::<Vec<_>>()
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_options_volume(
-                u64::from(study_id),
-                u64::from(generation),
-                &nanos,
-                &present(calls),
-                &present(puts),
-            )
-            .map_or_else(|error| error.to_string(), |_| String::new())
-    }
-
-    /// Append or replace the newest options-volume bar; same result contract as
-    /// `set_options_volume`.
-    pub fn update_options_volume(
-        &mut self,
-        study_id: u32,
-        generation: u32,
-        time: f64,
-        calls: f64,
-        puts: f64,
-    ) -> String {
-        let Some(nanos) = seconds_to_unix_nanos(time) else {
-            return aeris_charts_engine::ExternalStudyError::UnsupportedTimestampPrecision
-                .to_string();
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .update_options_volume(
-                u64::from(study_id),
-                u64::from(generation),
-                nanos,
-                calls,
-                puts,
-            )
-            .map_or_else(|error| error.to_string(), |_| String::new())
-    }
-
-    /// The call and put series ids of a live options-volume study; empty when there is none.
-    pub fn options_volume_series(&self, study_id: u32) -> Vec<u32> {
-        self.inner
-            .borrow()
-            .engine
-            .options_volume_series(u64::from(study_id))
-            .map_or_else(Vec::new, Vec::from)
-    }
-
     pub fn options_volume_visible(&self, study_id: u32) -> bool {
         self.inner
             .borrow()
@@ -2630,103 +2219,6 @@ impl AerisChart {
             .borrow_mut()
             .engine
             .set_external_study_visible(u64::from(study_id), visible)
-    }
-
-    /// Remove an options-volume study and its pane; returns every removed series id.
-    pub fn remove_options_volume(&mut self, study_id: u32) -> Vec<u32> {
-        let mut inner = self.inner.borrow_mut();
-        let Some(series) = inner.engine.options_volume_series(u64::from(study_id)) else {
-            return Vec::new();
-        };
-        series
-            .into_iter()
-            .flat_map(|id| inner.remove_series_tracked(id))
-            .collect()
-    }
-
-    /// Install or replace an engine-owned candlestick Open Interest study from per-bar OHLC
-    /// arrays (`times` are UTC seconds; NaN in `open`/`high`/`low` lets the engine derive
-    /// continuous candlestick opens and intra-bar bounds). Returns an empty string once applied
-    /// (or skipped as stale), else the rejection reason.
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_open_interest(
-        &mut self,
-        study_id: u32,
-        generation: u32,
-        times: &[f64],
-        open: &[f64],
-        high: &[f64],
-        low: &[f64],
-        close: &[f64],
-    ) -> String {
-        if open.len() != times.len()
-            || high.len() != times.len()
-            || low.len() != times.len()
-            || close.len() != times.len()
-        {
-            return aeris_charts_engine::ExternalStudyError::LengthMismatch.to_string();
-        }
-        let mut bars = Vec::with_capacity(times.len());
-        for i in 0..times.len() {
-            let Some(timestamp_unix_nanos) = seconds_to_unix_nanos(times[i]) else {
-                return aeris_charts_engine::ExternalStudyError::UnsupportedTimestampPrecision
-                    .to_string();
-            };
-            bars.push(aeris_charts_engine::OpenInterestBar {
-                timestamp_unix_nanos,
-                open: (!open[i].is_nan()).then_some(open[i]),
-                high: (!high[i].is_nan()).then_some(high[i]),
-                low: (!low[i].is_nan()).then_some(low[i]),
-                close: close[i],
-            });
-        }
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_open_interest(u64::from(study_id), u64::from(generation), &bars)
-            .map_or_else(|error| error.to_string(), |_| String::new())
-    }
-
-    /// Append or replace the newest candlestick Open Interest bar; same result contract as
-    /// `set_open_interest`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_open_interest(
-        &mut self,
-        study_id: u32,
-        generation: u32,
-        time: f64,
-        open: f64,
-        high: f64,
-        low: f64,
-        close: f64,
-    ) -> String {
-        let Some(timestamp_unix_nanos) = seconds_to_unix_nanos(time) else {
-            return aeris_charts_engine::ExternalStudyError::UnsupportedTimestampPrecision
-                .to_string();
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .update_open_interest(
-                u64::from(study_id),
-                u64::from(generation),
-                aeris_charts_engine::OpenInterestBar {
-                    timestamp_unix_nanos,
-                    open: (!open.is_nan()).then_some(open),
-                    high: (!high.is_nan()).then_some(high),
-                    low: (!low.is_nan()).then_some(low),
-                    close,
-                },
-            )
-            .map_or_else(|error| error.to_string(), |_| String::new())
-    }
-
-    /// The candlestick series id of a live Open Interest study, or `None`.
-    pub fn open_interest_series(&self, study_id: u32) -> Option<u32> {
-        self.inner
-            .borrow()
-            .engine
-            .open_interest_series(u64::from(study_id))
     }
 
     pub fn open_interest_visible(&self, study_id: u32) -> bool {
@@ -2744,197 +2236,6 @@ impl AerisChart {
             .set_external_study_visible(u64::from(study_id), visible)
     }
 
-    /// Remove an Open Interest study and its pane; returns every removed series id.
-    pub fn remove_open_interest(&mut self, study_id: u32) -> Vec<u32> {
-        let mut inner = self.inner.borrow_mut();
-        let Some(id) = inner.engine.open_interest_series(u64::from(study_id)) else {
-            return Vec::new();
-        };
-        inner.remove_series_tracked(id)
-    }
-
-    /// Reconfigure an Open Interest study's rendering style (`0 = candles`, `1 = bars`,
-    /// `2 = line`, `3 = area`) and optional CSS colors (empty string follows theme defaults).
-    pub fn set_open_interest_options(
-        &mut self,
-        study_id: u32,
-        style: u32,
-        line_color: &str,
-        up_color: &str,
-        down_color: &str,
-    ) -> bool {
-        let style = match style {
-            0 => aeris_charts_engine::OpenInterestStyle::Candles,
-            1 => aeris_charts_engine::OpenInterestStyle::Bars,
-            2 => aeris_charts_engine::OpenInterestStyle::Line,
-            3 => aeris_charts_engine::OpenInterestStyle::Area,
-            _ => return false,
-        };
-        let parse_opt = |value: &str| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                Ok(None)
-            } else {
-                aeris_charts_render::color::Color::parse_css(trimmed)
-                    .map(Some)
-                    .ok_or(())
-            }
-        };
-        let (Ok(line_color), Ok(up_color), Ok(down_color)) = (
-            parse_opt(line_color),
-            parse_opt(up_color),
-            parse_opt(down_color),
-        ) else {
-            return false;
-        };
-        self.inner.borrow_mut().engine.set_open_interest_options(
-            u64::from(study_id),
-            aeris_charts_engine::OpenInterestOptions {
-                style,
-                line_color,
-                up_color,
-                down_color,
-            },
-        )
-    }
-
-    /// Install or replace an engine-owned Liquidations study from per-bar long/short volumes
-    /// (`times` are UTC seconds). Returns an empty string once applied (or skipped as stale),
-    /// else the rejection reason.
-    pub fn set_liquidations(
-        &mut self,
-        study_id: u32,
-        generation: u32,
-        times: &[f64],
-        longs: &[f64],
-        shorts: &[f64],
-    ) -> String {
-        if longs.len() != times.len() || shorts.len() != times.len() {
-            return aeris_charts_engine::ExternalStudyError::LengthMismatch.to_string();
-        }
-        let mut bars = Vec::with_capacity(times.len());
-        for i in 0..times.len() {
-            let Some(timestamp_unix_nanos) = seconds_to_unix_nanos(times[i]) else {
-                return aeris_charts_engine::ExternalStudyError::UnsupportedTimestampPrecision
-                    .to_string();
-            };
-            bars.push(aeris_charts_engine::LiquidationBar {
-                timestamp_unix_nanos,
-                long_volume: longs[i],
-                short_volume: shorts[i],
-            });
-        }
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_liquidations(u64::from(study_id), u64::from(generation), &bars)
-            .map_or_else(|error| error.to_string(), |_| String::new())
-    }
-
-    /// Append or replace the newest Liquidations bar; same result contract as `set_liquidations`.
-    pub fn update_liquidations(
-        &mut self,
-        study_id: u32,
-        generation: u32,
-        time: f64,
-        long_volume: f64,
-        short_volume: f64,
-    ) -> String {
-        let Some(timestamp_unix_nanos) = seconds_to_unix_nanos(time) else {
-            return aeris_charts_engine::ExternalStudyError::UnsupportedTimestampPrecision
-                .to_string();
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .update_liquidations(
-                u64::from(study_id),
-                u64::from(generation),
-                aeris_charts_engine::LiquidationBar {
-                    timestamp_unix_nanos,
-                    long_volume,
-                    short_volume,
-                },
-            )
-            .map_or_else(|error| error.to_string(), |_| String::new())
-    }
-
-    /// The primary and secondary series ids of a live Liquidations study.
-    pub fn liquidation_series(&self, study_id: u32) -> Vec<u32> {
-        self.inner
-            .borrow()
-            .engine
-            .liquidation_series(u64::from(study_id))
-            .map_or_else(Vec::new, Vec::from)
-    }
-
-    pub fn liquidations_visible(&self, study_id: u32) -> bool {
-        self.inner
-            .borrow()
-            .engine
-            .external_study_visible(u64::from(study_id))
-            .unwrap_or(false)
-    }
-
-    pub fn set_liquidations_visible(&mut self, study_id: u32, visible: bool) -> bool {
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_external_study_visible(u64::from(study_id), visible)
-    }
-
-    /// Remove a Liquidations study and its pane; returns every removed series id.
-    pub fn remove_liquidations(&mut self, study_id: u32) -> Vec<u32> {
-        let mut inner = self.inner.borrow_mut();
-        let Some(series) = inner.engine.liquidation_series(u64::from(study_id)) else {
-            return Vec::new();
-        };
-        let mut removed = Vec::new();
-        for id in series {
-            removed.extend(inner.remove_series_tracked(id));
-        }
-        removed
-    }
-
-    /// Reconfigure a Liquidations study's rendering style (`0 = split`, `1 = stacked`, `2 = net`)
-    /// and optional CSS colors (empty string follows theme defaults).
-    pub fn set_liquidation_options(
-        &mut self,
-        study_id: u32,
-        style: u32,
-        long_color: &str,
-        short_color: &str,
-    ) -> bool {
-        let style = match style {
-            0 => aeris_charts_engine::LiquidationStyle::Split,
-            1 => aeris_charts_engine::LiquidationStyle::Stacked,
-            2 => aeris_charts_engine::LiquidationStyle::Net,
-            _ => return false,
-        };
-        let parse_opt = |value: &str| {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                Ok(None)
-            } else {
-                aeris_charts_render::color::Color::parse_css(trimmed)
-                    .map(Some)
-                    .ok_or(())
-            }
-        };
-        let (Ok(long_color), Ok(short_color)) = (parse_opt(long_color), parse_opt(short_color))
-        else {
-            return false;
-        };
-        self.inner.borrow_mut().engine.set_liquidation_options(
-            u64::from(study_id),
-            aeris_charts_engine::LiquidationOptions {
-                style,
-                long_color,
-                short_color,
-            },
-        )
-    }
-
     /// JSON lineage of an indicator output series (`{"kind","period","deviation","source",
     /// "output_index"}`), or `null` for a plain/source series — platform chip chrome backing.
     pub fn series_indicator_info_json(&self, id: u32) -> String {
@@ -2945,24 +2246,6 @@ impl AerisChart {
         self.inner
             .borrow_mut()
             .set_indicator_output_style(id, style_json)
-    }
-
-    pub fn indicator_schema_json(&self, kind: &str, period: u32, deviation: f64) -> String {
-        self.inner
-            .borrow()
-            .indicator_schema_json(kind, period, deviation)
-    }
-
-    /// Register synchronous JavaScript callbacks for a chart-local study.
-    pub fn register_custom_study_result_json(
-        &mut self,
-        definition: &str,
-        init: js_sys::Function,
-        update: Option<js_sys::Function>,
-        rebuild: js_sys::Function,
-    ) -> String {
-        let mut inner = self.inner.borrow_mut();
-        register_custom_study(&mut inner.engine, definition, init, update, rebuild)
     }
 
     pub fn add_custom_study_result_json(
@@ -2993,10 +2276,6 @@ impl AerisChart {
                 .collect::<Vec<_>>()
         )
         .to_string()
-    }
-
-    pub fn study_annotations_json(&self, binding: u32) -> String {
-        self.inner.borrow().study_annotations_json(binding)
     }
 
     /// reference v5.2 `ISeriesApi.pop(count)`: remove the last `count` data points (count clamps
@@ -3035,68 +2314,6 @@ impl AerisChart {
         self.inner.borrow_mut().add_sma(source_id, period)
     }
 
-    pub fn add_swing_points(&mut self, source_id: u32, left: u32, right: u32) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_swing_points(source_id, left, right)
-    }
-    pub fn add_session_levels(&mut self, source_id: u32, calendar: &str) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_session_levels(source_id, calendar)
-    }
-    pub fn add_previous_period_levels(
-        &mut self,
-        source_id: u32,
-        period: &str,
-        calendar: &str,
-    ) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_previous_period_levels(source_id, period, calendar)
-    }
-    pub fn add_opening_range(
-        &mut self,
-        source_id: u32,
-        duration_seconds: u32,
-        calendar: &str,
-    ) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_opening_range(source_id, duration_seconds, calendar)
-    }
-
-    pub fn add_adr_levels(&mut self, source_id: u32, period: u32, calendar: &str) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_adr_levels(source_id, period, calendar)
-    }
-
-    pub fn add_twap(&mut self, source_id: u32, reset: &str) -> u32 {
-        self.inner.borrow_mut().add_twap(source_id, reset)
-    }
-
-    pub fn add_squeeze_momentum(
-        &mut self,
-        source_id: u32,
-        bb_period: u32,
-        bb_mult: f64,
-        kc_period: u32,
-        kc_mult: f64,
-    ) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_squeeze_momentum(source_id, bb_period, bb_mult, kc_period, kc_mult)
-    }
-
-    pub fn set_session_zones_json(&mut self, config_json: &str) -> String {
-        self.inner.borrow_mut().set_session_zones_json(config_json)
-    }
-
-    pub fn session_zones_json(&self) -> String {
-        self.inner.borrow().session_zones_json()
-    }
-
     pub fn default_session_zones_json(&self) -> String {
         serde_json::to_string(&aeris_charts_engine::SessionZonesConfig::default_killzones())
             .unwrap_or_else(|_| "null".to_string())
@@ -3124,6 +2341,61 @@ impl AerisChart {
             volume_source,
         )
     }
+    pub fn indicator_schema_json(&self, kind: &str, period: u32, deviation: f64) -> String {
+        self.inner
+            .borrow()
+            .indicator_schema_json(kind, period, deviation)
+    }
+
+    /// Register synchronous JavaScript callbacks for a chart-local study.
+    pub fn register_custom_study_result_json(
+        &mut self,
+        definition: &str,
+        init: js_sys::Function,
+        update: Option<js_sys::Function>,
+        rebuild: js_sys::Function,
+    ) -> String {
+        let mut inner = self.inner.borrow_mut();
+        register_custom_study(&mut inner.engine, definition, init, update, rebuild)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_footprint_trades_typed(
+        &mut self,
+        id: u32,
+        timestamps: &[f64],
+        prices: &[f64],
+        volumes: &[f64],
+        sides: &[u8],
+        bids: &[f64],
+        asks: &[f64],
+        sequences: &[f64],
+        trade_ids: &[f64],
+        conditions: &[u32],
+        session_ids: &[f64],
+    ) -> String {
+        self.inner.borrow_mut().set_footprint_trades_typed(
+            id,
+            timestamps,
+            prices,
+            volumes,
+            sides,
+            bids,
+            asks,
+            sequences,
+            trade_ids,
+            conditions,
+            session_ids,
+        )
+    }
+
+    pub fn session_zones_json(&self) -> String {
+        self.inner.borrow().session_zones_json()
+    }
+
+    pub fn set_session_zones_json(&mut self, config_json: &str) -> String {
+        self.inner.borrow_mut().set_session_zones_json(config_json)
+    }
 
     pub fn add_sma_with_source(&mut self, source_id: u32, source: &str, period: u32) -> u32 {
         self.inner
@@ -3136,137 +2408,10 @@ impl AerisChart {
         self.inner.borrow_mut().add_ema(source_id, period)
     }
 
-    pub fn add_vwma(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_vwma(source_id, volume_source, period)
-    }
-
-    pub fn add_cci(&mut self, source_id: u32, period: u32) -> u32 {
-        self.inner.borrow_mut().add_cci(source_id, period)
-    }
-
-    pub fn add_stochastic_rsi(
-        &mut self,
-        source_id: u32,
-        rsi_period: u32,
-        stochastic_period: u32,
-    ) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_stochastic_rsi(source_id, rsi_period, stochastic_period)
-    }
-
-    pub fn add_donchian(&mut self, source_id: u32, period: u32) -> Vec<u32> {
-        self.inner.borrow_mut().add_donchian(source_id, period)
-    }
-
-    /// Add five previous-session pivot levels. `variant` is 1=standard, 2=Fibonacci,
-    /// 3=Camarilla, 4=Woodie, or 5=DeMark; invalid values return an empty array.
-    pub fn add_pivot_points(&mut self, source_id: u32, variant: u32) -> Vec<u32> {
-        self.inner.borrow_mut().add_pivot_points(source_id, variant)
-    }
-
-    pub fn add_keltner(&mut self, source_id: u32, period: u32, multiplier: f64) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_keltner(source_id, period, multiplier)
-    }
-
-    pub fn add_adx_dmi(&mut self, source_id: u32, period: u32) -> Vec<u32> {
-        self.inner.borrow_mut().add_adx_dmi(source_id, period)
-    }
-
-    pub fn add_parabolic_sar(&mut self, source_id: u32) -> u32 {
-        self.inner.borrow_mut().add_parabolic_sar(source_id)
-    }
-
-    pub fn add_supertrend(&mut self, source_id: u32, period: u32, multiplier: f64) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_supertrend(source_id, period, multiplier)
-    }
-
-    pub fn add_ichimoku(&mut self, source_id: u32) -> Vec<u32> {
-        self.inner.borrow_mut().add_ichimoku(source_id)
-    }
-
-    /// Add upper, middle, and lower Bollinger-band lines. Returns an empty array for invalid input.
-    pub fn add_bollinger(&mut self, source_id: u32, period: u32, deviation: f64) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_bollinger(source_id, period, deviation)
-    }
-
-    pub fn add_bollinger_with_source(
-        &mut self,
-        source_id: u32,
-        source: &str,
-        period: u32,
-        deviation: f64,
-    ) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_bollinger_with_source(source_id, source, period, deviation)
-    }
-
-    /// Add a Wilder RSI line in its own oscillator pane (30/70 band lines + channel fill).
-    pub fn add_rsi(&mut self, source_id: u32, period: u32) -> u32 {
-        self.inner.borrow_mut().add_rsi(source_id, period)
-    }
-
-    pub fn add_rsi_with_source(&mut self, source_id: u32, source: &str, period: u32) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_rsi_with_source(source_id, source, period)
-    }
-
     pub fn set_indicator_input_source(&mut self, id: u32, source: &str) -> bool {
         self.inner
             .borrow_mut()
             .set_indicator_input_source(id, source)
-    }
-
-    /// Add MACD line, signal line, and histogram (four-state colors) in their own pane.
-    pub fn add_macd(&mut self, source_id: u32, fast: u32, slow: u32, signal: u32) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_macd(source_id, fast, slow, signal)
-    }
-
-    /// Add Stochastic %K and %D lines in their own pane (20/80 band lines + channel fill).
-    pub fn add_stochastic(&mut self, source_id: u32, k_period: u32, d_period: u32) -> Vec<u32> {
-        self.inner
-            .borrow_mut()
-            .add_stochastic(source_id, k_period, d_period)
-    }
-
-    /// Add a Wilder ATR line in its own oscillator pane.
-    pub fn add_atr(&mut self, source_id: u32, period: u32) -> u32 {
-        self.inner.borrow_mut().add_atr(source_id, period)
-    }
-
-    /// Add a session-anchored VWAP line on the source's pane (`volume_source` -1 = unit weights).
-    pub fn add_vwap(&mut self, source_id: u32, volume_source: i32) -> u32 {
-        self.inner.borrow_mut().add_vwap(source_id, volume_source)
-    }
-
-    /// Replace the host study calendar; invalid JSON or intervals leave the previous calendar intact.
-    pub fn set_study_calendar_json(&mut self, boundaries_json: &str) -> bool {
-        let Ok(boundaries) =
-            serde_json::from_str::<Vec<aeris_charts_engine::ResampleBoundary>>(boundaries_json)
-        else {
-            return false;
-        };
-        self.inner
-            .borrow_mut()
-            .engine
-            .set_study_calendar(boundaries)
-            .is_ok()
-    }
-
-    pub fn clear_study_calendar(&mut self) {
-        self.inner.borrow_mut().engine.clear_study_calendar();
     }
 
     /// Bind a host-created target to engine-owned, UTC boundary-driven OHLCV aggregation.
@@ -3528,54 +2673,11 @@ impl AerisChart {
             .unwrap_or_else(|_| "null".into())
     }
 
-    /// Add on-balance volume in its own oscillator pane (`volume_source` is required).
-    pub fn add_obv(&mut self, source_id: u32, volume_source: i32) -> u32 {
-        self.inner.borrow_mut().add_obv(source_id, volume_source)
-    }
-
-    pub fn add_relative_volume(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_relative_volume(source_id, volume_source, period)
-    }
-
-    /// Add Chaikin money flow in its own oscillator pane.
-    pub fn add_cmf(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_cmf(source_id, volume_source, period)
-    }
-
-    /// Add money flow index in its own oscillator pane.
-    pub fn add_mfi(&mut self, source_id: u32, volume_source: i32, period: u32) -> u32 {
-        self.inner
-            .borrow_mut()
-            .add_mfi(source_id, volume_source, period)
-    }
-
     /// Add volume columns and their moving average in an oscillator pane.
     pub fn add_volume(&mut self, source_id: u32, volume_source: i32, period: u32) -> Vec<u32> {
         self.inner
             .borrow_mut()
             .add_volume(source_id, volume_source, period)
-    }
-
-    /// Add VWAP basis, standard-deviation and percentage bands. `reset` is session, weekly, or monthly.
-    pub fn add_vwap_bands(
-        &mut self,
-        source_id: u32,
-        volume_source: i32,
-        reset: &str,
-        standard_deviation: f64,
-        percent: f64,
-    ) -> Vec<u32> {
-        self.inner.borrow_mut().add_vwap_bands(
-            source_id,
-            volume_source,
-            reset,
-            standard_deviation,
-            percent,
-        )
     }
 
     /// Sets the main series' data (series 0). `times` are ascending UTC seconds.

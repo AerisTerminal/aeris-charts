@@ -132,11 +132,6 @@ function create_market(config) {
   const sizes = new Float64Array(BOOK_TICKS).fill(Number.NaN);
   const wall_at = new Uint8Array(BOOK_TICKS);
   const walls = [];
-  const emitted_side = new Uint8Array(BOOK_TICKS);
-  const emitted_size = new Float64Array(BOOK_TICKS);
-  let emitted_low = 0;
-  let emitted_high = -1;
-  let last_depth_micros = 0;
 
   let best_bid = BOOK_TICKS / 2;
   let best_ask = best_bid + 1;
@@ -151,12 +146,6 @@ function create_market(config) {
     sides: column(Uint8Array),
     ids: column(Float64Array),
     sessions: column(Float64Array),
-  };
-  const depth_rows = {
-    times: column(Float64Array),
-    sides: column(Uint8Array),
-    prices: column(Float64Array),
-    sizes: column(Float64Array),
   };
   let bar = null;
   const finished_bars = [];
@@ -462,73 +451,6 @@ function create_market(config) {
     const bar_time = Math.floor(time / interval) * interval;
     if (bar === null || bar_time > bar.time) roll_bar(bar_time, bar?.close ?? price_of(best_bid));
   }
-  function window_side(tick) {
-    if (tick <= best_bid && tick > best_bid - DEPTH_LEVELS) return 1;
-    if (tick >= best_ask && tick < best_ask + DEPTH_LEVELS) return 2;
-    return 0;
-  }
-
-  // Emit the ladder changes since the previous flush: removals first, then sizes, so a level that
-  // changed side never appears on both sides of the book.
-  function flush_depth(micros) {
-    const stamp = Math.max(last_depth_micros, micros);
-    last_depth_micros = stamp;
-    const low = Math.min(emitted_low, best_bid - DEPTH_LEVELS + 1);
-    const high = Math.max(emitted_high, best_ask + DEPTH_LEVELS - 1);
-    for (let tick = low; tick <= high; tick += 1) {
-      const side = window_side(tick);
-      const size = side === 0 ? 0 : level(tick);
-      const target_side = size > 0 ? side : 0;
-      if (emitted_side[tick] !== 0 && emitted_side[tick] !== target_side) {
-        push(depth_rows.times, stamp);
-        push(depth_rows.sides, emitted_side[tick] - 1);
-        push(depth_rows.prices, price_of(tick));
-        push(depth_rows.sizes, 0);
-        emitted_side[tick] = 0;
-        emitted_size[tick] = 0;
-      }
-    }
-    for (let tick = best_bid - DEPTH_LEVELS + 1; tick < best_ask + DEPTH_LEVELS; tick += 1) {
-      const side = window_side(tick);
-      if (side === 0) continue;
-      const size = level(tick);
-      if (size <= 0 || (emitted_side[tick] === side && emitted_size[tick] === size)) continue;
-      push(depth_rows.times, stamp);
-      push(depth_rows.sides, side - 1);
-      push(depth_rows.prices, price_of(tick));
-      push(depth_rows.sizes, size);
-      emitted_side[tick] = side;
-      emitted_size[tick] = size;
-    }
-    emitted_low = best_bid - DEPTH_LEVELS + 1;
-    emitted_high = best_ask + DEPTH_LEVELS - 1;
-  }
-
-  function depth_snapshot() {
-    for (let tick = emitted_low; tick <= emitted_high; tick += 1) {
-      emitted_side[tick] = 0;
-      emitted_size[tick] = 0;
-    }
-    const side = (bid) => {
-      const prices = [];
-      const amounts = [];
-      for (let distance = 0; distance < DEPTH_LEVELS; distance += 1) {
-        const tick = bid ? best_bid - distance : best_ask + distance;
-        const size = level(tick);
-        if (size <= 0) continue;
-        prices.push(price_of(tick));
-        amounts.push(size);
-        emitted_side[tick] = bid ? 1 : 2;
-        emitted_size[tick] = size;
-      }
-      return { prices: Float64Array.from(prices), sizes: Float64Array.from(amounts) };
-    };
-    emitted_low = best_bid - DEPTH_LEVELS + 1;
-    emitted_high = best_ask + DEPTH_LEVELS - 1;
-    last_depth_micros = Math.floor(time * 1e6);
-    return { timestamp_micros: last_depth_micros, bids: side(true), asks: side(false) };
-  }
-
   function take_trades() {
     const count = trades.times.length;
     const missing = () => new Float64Array(count).fill(Number.NaN);
@@ -546,15 +468,6 @@ function create_market(config) {
     };
   }
 
-  function take_depth() {
-    return {
-      timestamps_micros: take(depth_rows.times),
-      sides: take(depth_rows.sides),
-      prices: take(depth_rows.prices),
-      sizes: take(depth_rows.sizes),
-    };
-  }
-
   function take_bars() {
     const out = finished_bars.splice(0, finished_bars.length);
     if (bar !== null) out.push({ ...bar });
@@ -566,10 +479,7 @@ function create_market(config) {
     quote: () => ({ bid: price_of(best_bid), ask: price_of(best_ask) }),
     step,
     set_record_trades(value) { record_trades = value; },
-    flush_depth,
-    depth_snapshot,
     take_trades,
-    take_depth,
     take_bars,
   };
 }
@@ -587,27 +497,14 @@ function generate_history(config) {
   const end = config.now_seconds;
   const first_bar = (Math.floor(end / interval) - config.history_bars + 1) * interval;
   const tape_start = end - config.tape_bars * interval;
-  const depth_start = Math.floor((end - config.depth_history_bars * interval) / config.depth_bucket_seconds)
-    * config.depth_bucket_seconds;
   market = create_market({ ...config, start_time: first_bar - 120 });
   // Two discarded minutes settle the book and the Hawkes intensity before the first shown bar.
   while (market.time < first_bar) market.step(STEP_SECONDS);
   market.take_bars();
-  let snapshot = null;
-  let next_bucket = depth_start + config.depth_bucket_seconds;
   while (market.time + STEP_SECONDS <= end) {
     market.set_record_trades(market.time >= tape_start);
-    if (snapshot === null && market.time >= depth_start) snapshot = market.depth_snapshot();
     market.step(STEP_SECONDS);
-    // A bucket's rows are stamped just inside it, so the engine closes each history column on
-    // the book as it stood at the end of that bucket.
-    if (snapshot !== null && market.time >= next_bucket) {
-      market.flush_depth(Math.round(next_bucket * 1e6) - 1);
-      next_bucket += config.depth_bucket_seconds;
-    }
   }
-  snapshot ??= market.depth_snapshot();
-  market.flush_depth(Math.floor(market.time * 1e6));
   const bars = market.take_bars();
   const columns = {
     times: Float64Array.from(bars, (bar) => bar.time),
@@ -618,20 +515,13 @@ function generate_history(config) {
     volume: Float64Array.from(bars, (bar) => bar.volume),
   };
   const trades = market.take_trades();
-  const depth = market.take_depth();
   self.postMessage({
     type: "history",
     sim_time: market.time,
     bars: columns,
     trades,
-    depth_snapshot: snapshot,
-    depth,
     quote: market.quote(),
-  }, [
-    ...buffers(columns, trades, depth),
-    snapshot.bids.prices.buffer, snapshot.bids.sizes.buffer,
-    snapshot.asks.prices.buffer, snapshot.asks.sizes.buffer,
-  ]);
+  }, buffers(columns, trades));
   market.set_record_trades(true);
 }
 
@@ -644,17 +534,14 @@ function stream() {
     last_real = now;
     if (market.time + STEP_SECONDS > target) return;
     while (market.time + STEP_SECONDS <= target) market.step(STEP_SECONDS);
-    market.flush_depth(Math.floor(market.time * 1e6));
     const trades = market.take_trades();
-    const depth = market.take_depth();
-    self.postMessage({
+      self.postMessage({
       type: "batch",
       sim_time: market.time,
       bars: market.take_bars(),
       trades,
-      depth,
       quote: market.quote(),
-    }, buffers(trades, depth));
+    }, buffers(trades));
   }, POST_INTERVAL_MS);
 }
 

@@ -1,73 +1,13 @@
 # Titres d'indicateurs, générés dans la langue du graphique sauf si l'hôte définit son propre titre.
 # Les titres en acronyme peuvent garder l'acronyme dans toutes les langues.
-swing_points = Points de swing {left} {right}
-session_levels = Niveaux de session
-previous_day_levels = Niveaux de la veille
-previous_week_levels = Niveaux de la semaine précédente
-previous_month_levels = Niveaux du mois précédent
-opening_range = Plage d'ouverture {seconds}s
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = RSI stochastique {rsi_period} {stochastic_period}
-donchian = Donchian {period}
-pivot_points_standard = Points pivots standard
-pivot_points_fibonacci = Points pivots Fibonacci
-pivot_points_camarilla = Points pivots Camarilla
-pivot_points_woodie = Points pivots Woodie
-pivot_points_demark = Points pivots DeMark
-keltner = Keltner {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = SAR parabolique
-supertrend = SuperTrend {period} {multiplier}
-ichimoku = Ichimoku
-bollinger = Bollinger {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = Stochastique {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = Volume relatif {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = Volume
-vwap_bands = Bandes VWAP
 
 # Titres des séries de sortie individuelles.
 # `{average}` est l'acronyme SMA ou EMA.
 volume_average = Volume {average} {period}
 
 # Libellés de sortie dans les légendes et les paramètres de l'hôte.
-output_swing_high = Sommet de swing
-output_swing_low = Creux de swing
-output_high = Haut
-output_low = Bas
-output_close = Clôture
-output_mid = Milieu
-output_upper = Supérieure
-output_basis = Base
-output_lower = Inférieure
-output_pivot = Pivot
-output_conversion = Conversion
-output_base = Référence
-output_leading_a = Avance A
-output_leading_b = Avance B
-output_lagging = Retard
-output_signal = Signal
-output_histogram = Histogramme
 output_volume = Volume
-output_std_upper = Écart type sup.
-output_std_lower = Écart type inf.
-output_percent_upper = % sup.
-output_percent_lower = % inf.
-output_stoch_rsi = RSI stoch.
-output_supertrend = SuperTrend
-output_relative_volume = Volume relatif
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = Momentum Squeeze {bb_period} {kc_period}
-output_momentum = Momentum
-output_squeeze = Squeeze

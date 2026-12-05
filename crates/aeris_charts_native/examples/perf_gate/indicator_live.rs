@@ -1,4 +1,4 @@
-//! Target Q: live indicator updates for every `IndicatorKind` through the real engine API.
+//! Target Q: live indicator updates for every built-in `IndicatorKind` through the real engine API.
 //!
 //! Each binding is attached alone to a fixed-length history, timed for tip appends and tip
 //! replacements, then removed; the appended rows are popped so every binding sees the same history.
@@ -35,7 +35,7 @@ const BAR_SECONDS: f64 = 60.0;
 const SPARSE_VOLUME_STRIDE: usize = 10;
 const CUSTOM_TYPE: &str = "perf.close";
 /// `IndicatorKind` variants, including `Custom`.
-const VARIANTS: usize = 32;
+const VARIANTS: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Volume {
@@ -60,17 +60,7 @@ pub struct CaseTiming {
 }
 
 fn uses_volume(kind: &IndicatorKind) -> bool {
-    matches!(
-        kind,
-        IndicatorKind::Vwap
-            | IndicatorKind::VwapBands { .. }
-            | IndicatorKind::Vwma { .. }
-            | IndicatorKind::Obv
-            | IndicatorKind::RelativeVolume { .. }
-            | IndicatorKind::Cmf { .. }
-            | IndicatorKind::Mfi { .. }
-            | IndicatorKind::Volume { .. }
-    )
+    matches!(kind, IndicatorKind::Volume { .. })
 }
 
 /// Distinct slot per variant. Adding a variant fails to compile here until it is given a slot,
@@ -79,74 +69,14 @@ fn variant_slot(kind: &IndicatorKind) -> usize {
     match kind {
         IndicatorKind::Sma { .. } => 0,
         IndicatorKind::Ema { .. } => 1,
-        IndicatorKind::Vwma { .. } => 2,
-        IndicatorKind::Cci { .. } => 3,
-        IndicatorKind::StochasticRsi { .. } => 4,
-        IndicatorKind::Donchian { .. } => 5,
-        IndicatorKind::PivotPoints { .. } => 6,
-        IndicatorKind::Keltner { .. } => 7,
-        IndicatorKind::AdxDmi { .. } => 8,
-        IndicatorKind::ParabolicSar => 9,
-        IndicatorKind::SuperTrend { .. } => 10,
-        IndicatorKind::Ichimoku => 11,
-        IndicatorKind::Bollinger { .. } => 12,
-        IndicatorKind::Rsi { .. } => 13,
-        IndicatorKind::Macd { .. } => 14,
-        IndicatorKind::Stochastic { .. } => 15,
-        IndicatorKind::Atr { .. } => 16,
-        IndicatorKind::Vwap => 17,
-        IndicatorKind::Obv => 18,
-        IndicatorKind::RelativeVolume { .. } => 19,
-        IndicatorKind::Cmf { .. } => 20,
-        IndicatorKind::Mfi { .. } => 21,
-        IndicatorKind::Volume { .. } => 22,
-        IndicatorKind::VwapBands { .. } => 23,
-        IndicatorKind::Twap { .. } => 24,
-        IndicatorKind::SqueezeMomentum { .. } => 25,
-        IndicatorKind::AdrLevels { .. } => 26,
-        IndicatorKind::SwingPoints { .. } => 27,
-        IndicatorKind::SessionLevels { .. } => 28,
-        IndicatorKind::PreviousPeriodLevels { .. } => 29,
-        IndicatorKind::OpeningRange { .. } => 30,
-        IndicatorKind::Custom { .. } => 31,
+        IndicatorKind::Volume { .. } => 2,
+        IndicatorKind::Custom { .. } => 3,
     }
 }
 
 /// Engine schema names. `schema_definition(name, 14, 2.0)` is the documented canonical-default
 /// query; pivot points select their variant by index instead, and 1 is the default (standard).
-const DEFAULT_KIND_NAMES: [&str; 31] = [
-    "sma",
-    "ema",
-    "vwma",
-    "cci",
-    "stochastic_rsi",
-    "donchian",
-    "pivot_points",
-    "keltner",
-    "adx_dmi",
-    "parabolic_sar",
-    "supertrend",
-    "ichimoku",
-    "bollinger",
-    "rsi",
-    "macd",
-    "stochastic",
-    "atr",
-    "vwap",
-    "obv",
-    "relative_volume",
-    "cmf",
-    "mfi",
-    "volume",
-    "vwap_bands",
-    "twap",
-    "squeeze_momentum",
-    "adr_levels",
-    "swing_points",
-    "session_levels",
-    "previous_period_levels",
-    "opening_range",
-];
+const DEFAULT_KIND_NAMES: [&str; 3] = ["sma", "ema", "volume"];
 
 fn case(label: &str, kind: IndicatorKind, input: IndicatorInputSource, volume: Volume) -> Case {
     Case {
@@ -163,12 +93,8 @@ pub fn cases() -> Vec<Case> {
     let mut cases = DEFAULT_KIND_NAMES
         .iter()
         .map(|&name| {
-            let kind = IndicatorKind::schema_definition(
-                name,
-                if name == "pivot_points" { 1 } else { 14 },
-                2.0,
-            )
-            .unwrap_or_else(|| panic!("{name} has a default definition"));
+            let kind = IndicatorKind::schema_definition(name, 14, 2.0)
+                .unwrap_or_else(|| panic!("{name} has a default definition"));
             let volume = if uses_volume(&kind) {
                 Volume::Aligned
             } else {
@@ -194,20 +120,17 @@ pub fn cases() -> Vec<Case> {
             Volume::None,
         ),
         case(
-            "rsi (ohlc4 input)",
-            IndicatorKind::Rsi { period: 14 },
+            "ema (ohlc4 input)",
+            IndicatorKind::Ema { period: 14 },
             IndicatorInputSource::Ohlc4,
             Volume::None,
         ),
         case(
-            "obv (volume on its own timeline)",
-            IndicatorKind::Obv,
-            IndicatorInputSource::Close,
-            Volume::OwnTimeline,
-        ),
-        case(
-            "vwap (volume on its own timeline)",
-            IndicatorKind::Vwap,
+            "volume (volume on its own timeline)",
+            IndicatorKind::Volume {
+                period: 20,
+                exponential: false,
+            },
             IndicatorInputSource::Close,
             Volume::OwnTimeline,
         ),

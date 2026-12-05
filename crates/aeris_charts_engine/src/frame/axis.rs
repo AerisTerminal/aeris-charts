@@ -2360,16 +2360,13 @@ impl ChartEngine {
         let countdown_row_height = metrics.countdown_row_height();
         let mut groups: Vec<(usize, PriceScaleTarget, Vec<LastValueLabel>)> = Vec::new();
         for (pi, pane) in self.panes.iter().enumerate() {
-            // A pane showing a depth profile drops every name chip so the right-edge book stays
-            // readable; the series' own title setting is untouched.
-            let titles_visible = !self.pane_has_depth_profile(pi);
             for series in &self.series {
                 if !series.visible || series.pane_index != pi {
                     continue;
                 }
                 let chrome = self.price_chrome_source(series);
                 let show_price = chrome.last_value_visible;
-                let title = if titles_visible && chrome.title_visible && !chrome.title.is_empty() {
+                let title = if chrome.title_visible && !chrome.title.is_empty() {
                     Some(chrome.title.clone())
                 } else {
                     None

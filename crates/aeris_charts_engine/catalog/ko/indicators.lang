@@ -1,73 +1,13 @@
 # 지표 제목. 호스트가 자체 제목을 설정하지 않으면 차트 언어로 생성됩니다.
 # 약어 제목은 모든 언어에서 약어를 유지할 수 있습니다.
-swing_points = 스윙 포인트 {left} {right}
-session_levels = 세션 레벨
-previous_day_levels = 전일 레벨
-previous_week_levels = 전주 레벨
-previous_month_levels = 전월 레벨
-opening_range = 시초 범위 {seconds}초
 sma = SMA {period}
 ema = EMA {period}
-vwma = VWMA {period}
-cci = CCI {period}
-stochastic_rsi = 스토캐스틱 RSI {rsi_period} {stochastic_period}
-donchian = 돈치안 {period}
-pivot_points_standard = 피벗 포인트 표준
-pivot_points_fibonacci = 피벗 포인트 피보나치
-pivot_points_camarilla = 피벗 포인트 카마릴라
-pivot_points_woodie = 피벗 포인트 우디
-pivot_points_demark = 피벗 포인트 디마크
-keltner = 켈트너 {period} {multiplier}
-adx_dmi = ADX/DMI {period}
-parabolic_sar = 파라볼릭 SAR
-supertrend = 슈퍼트렌드 {period} {multiplier}
-ichimoku = 일목균형표
-bollinger = 볼린저 {period} {deviation}
-rsi = RSI {period}
-macd = MACD {fast} {slow} {signal}
-stochastic = 스토캐스틱 {k_period} {d_period}
-atr = ATR {period}
-vwap = VWAP
-obv = OBV
-relative_volume = 상대 거래량 {period}
-cmf = CMF {period}
-mfi = MFI {period}
 volume = 거래량
-vwap_bands = VWAP 밴드
 
 # 개별 출력 시리즈의 제목.
 # `{average}`는 SMA 또는 EMA 약어입니다.
 volume_average = 거래량 {average} {period}
 
 # 범례와 호스트 설정의 출력 라벨.
-output_swing_high = 스윙 고점
-output_swing_low = 스윙 저점
-output_high = 고가
-output_low = 저가
-output_close = 종가
-output_mid = 중간
-output_upper = 상단
-output_basis = 기준
-output_lower = 하단
-output_pivot = 피벗
-output_conversion = 전환선
-output_base = 기준선
-output_leading_a = 선행스팬 A
-output_leading_b = 선행스팬 B
-output_lagging = 후행스팬
-output_signal = 시그널
-output_histogram = 히스토그램
 output_volume = 거래량
-output_std_upper = 표준편차 상단
-output_std_lower = 표준편차 하단
-output_percent_upper = % 상단
-output_percent_lower = % 하단
-output_stoch_rsi = 스토캐스틱 RSI
-output_supertrend = 슈퍼트렌드
-output_relative_volume = 상대 거래량
 
-adr_levels = ADR {period}
-twap = TWAP
-squeeze_momentum = 스퀴즈 모멘텀 {bb_period} {kc_period}
-output_momentum = 모멘텀
-output_squeeze = 스퀴즈

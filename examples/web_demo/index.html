@@ -381,7 +381,6 @@
       <div id="feature_filters" role="group" aria-label="Filter features">
         <button type="button" data-feature-filter="all" aria-pressed="true">All</button>
         <button type="button" data-feature-filter="primitive" aria-pressed="false">Primitives</button>
-        <button type="button" data-feature-filter="orderflow" aria-pressed="false">Order flow</button>
         <button type="button" data-feature-filter="trading" aria-pressed="false">Trading</button>
       </div>
       <div id="feature_grid" class="scenario-grid" aria-live="polite"></div>
@@ -2317,62 +2316,14 @@ const indicator_categories = [
     items: [
       ["sma", "SMA · Simple moving average (20)", false, () => chart.add_sma(main, 20)],
       ["ema", "EMA · Exponential moving average (20)", false, () => chart.add_ema(main, 20)],
-      ["vwma", "VWMA · Volume-weighted MA (20)", true, (volume) => chart.add_vwma(main, 20, volume)],
+      ["mtf_ema_4h", "MTF EMA · 4H non-repainting stepped (20)", false, () => chart.add_mtf_indicator(main, 14400, "ema", 20)],
     ],
   },
   {
-    name: "Trend & Cloud",
-    items: [
-      ["supertrend", "SuperTrend · ATR trend follower (10 / 3)", false, () => chart.add_supertrend(main, 10, 3)],
-      ["parabolic_sar", "Parabolic SAR · Stop and reverse dots", false, () => chart.add_parabolic_sar(main)],
-      ["ichimoku", "Ichimoku Cloud · 9 / 26 / 52", false, () => chart.add_ichimoku(main)],
-      ["adx_dmi", "ADX / DMI · Directional movement (14)", false, () => chart.add_adx_dmi(main, 14)],
-    ],
-  },
-  {
-    name: "Volatility & Channels",
-    items: [
-      ["bollinger", "Bollinger Bands · 20 / 2", false, () => chart.add_bollinger(main, 20, 2)],
-      ["keltner", "Keltner Channels · 20 / 2", false, () => chart.add_keltner(main, 20, 2)],
-      ["donchian", "Donchian Channels · 20", false, () => chart.add_donchian(main, 20)],
-      ["atr", "ATR · Average true range (14)", false, () => chart.add_atr(main, 14)],
-    ],
-  },
-  {
-    name: "Momentum & Oscillators",
-    items: [
-      ["rsi", "RSI · Relative strength index (14)", false, () => chart.add_rsi(main, 14, { color: "#ab47bc", line_width: 2 })],
-      ["macd", "MACD · 12 / 26 / 9", false, () => chart.add_macd(main, 12, 26, 9)],
-      ["stochastic", "Stochastic · 14 / 3", false, () => chart.add_stochastic(main, 14, 3)],
-      ["stochastic_rsi", "Stochastic RSI · 14 / 14", false, () => chart.add_stochastic_rsi(main, 14, 14)],
-      ["cci", "CCI · Commodity channel index (20)", false, () => chart.add_cci(main, 20)],
-      ["squeeze_momentum", "Squeeze Momentum · TTM Squeeze (20 / 2)", false, () => chart.add_squeeze_momentum(main)],
-    ],
-  },
-  {
-    name: "Volume & VWAP",
+    name: "Volume",
     items: [
       ["volume", "Volume · Separate-pane histogram + MA (20)", true, (volume) => chart.add_volume(main, 20, volume)],
-      ["relative_volume", "RVOL · Relative volume (20)", true, (volume) => chart.add_relative_volume(main, 20, volume)],
-      ["vwap", "VWAP · Session volume-weighted price", true, (volume) => chart.add_vwap(main, volume)],
-      ["vwap_bands", "VWAP Bands · Session ±1σ / ±1%", true, (volume) => chart.add_vwap_bands(main, "session", 1, 1, volume)],
-      ["twap", "TWAP · Time-weighted average price", false, () => chart.add_twap(main)],
-      ["obv", "OBV · On-balance volume", true, (volume) => chart.add_obv(main, volume)],
-      ["cmf", "CMF · Chaikin money flow (20)", true, (volume) => chart.add_cmf(main, 20, volume)],
-      ["mfi", "MFI · Money flow index (14)", true, (volume) => chart.add_mfi(main, 14, volume)],
       ["volume_profile", "Volume Profile · Visible range / POC / 70%", true, (volume) => chart.add_volume_profile(main, volume)],
-    ],
-  },
-  {
-    name: "Sessions & Levels",
-    items: [
-      ["session_levels", "Session Levels · Running session high / low", false, () => chart.add_session_levels(main)],
-      ["previous_period_levels", "Previous Period Levels · Prior day high / low / close", false, () => chart.add_previous_period_levels(main)],
-      ["opening_range", "Opening Range · First 30 minutes high / low / mid", false, () => chart.add_opening_range(main, 1800)],
-      ["adr_levels", "ADR Levels · 14-day projected high / low", false, () => chart.add_adr_levels(main, 14)],
-      ["pivot_points", "Pivot Points · Standard P / R1–R2 / S1–S2", false, () => chart.add_pivot_points(main, "standard")],
-      ["swing_points", "Swing Points · Confirmed pivot levels (5 / 5)", false, () => chart.add_swing_points(main)],
-      ["mtf_ema_4h", "MTF EMA · 4H non-repainting stepped (20)", false, () => chart.add_mtf_indicator(main, 14400, "ema", 20)],
     ],
   },
 ];
@@ -2402,7 +2353,6 @@ for (const category of indicator_categories) {
       if (!checkbox.checked) {
         indicator_handles.get(id)?.remove();
         indicator_handles.delete(id);
-        if (id === "rsi") window.__rsi = null;
         return;
       }
       let volume;
@@ -2425,7 +2375,6 @@ for (const category of indicator_categories) {
             }
           },
         });
-        if (id === "rsi") window.__rsi = result;
       } catch (cause) {
         if (volume) {
           indicator_volumes.delete(volume);

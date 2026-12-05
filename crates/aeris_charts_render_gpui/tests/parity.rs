@@ -1519,23 +1519,21 @@ fn real_engine_frame(dpr: f64) -> ChartEngine {
         .expect("candles load");
     engine.series[0].kind = SeriesKind::Candlestick;
 
-    let rsi = engine
+    let ema = engine
         .add_indicator_kind_with_input(
             0,
             IndicatorInputSource::Hlc3,
-            IndicatorKind::Rsi { period: 3 },
+            IndicatorKind::Ema { period: 3 },
             None,
         )
         .into_iter()
         .next()
-        .expect("RSI output");
-    let sma = engine.add_sma(rsi, 2).expect("SMA output");
-    let bands = engine.add_bollinger(sma, 2, 2.0);
+        .expect("EMA output");
+    let sma = engine.add_sma(ema, 2).expect("SMA output");
     assert!(engine.set_indicator_output_style(
-        bands[0],
+        sma,
         IndicatorOutputStyle {
-            area_top_color: Some("rgba(20, 120, 220, 0.24)".into()),
-            area_bottom_color: Some("rgba(20, 120, 220, 0.04)".into()),
+            line_color: Some("rgba(20, 120, 220, 0.9)".into()),
             ..IndicatorOutputStyle::default()
         }
     ));

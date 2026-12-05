@@ -9,12 +9,3 @@ more_rows[other] = +{count} weitere
 # Der Ersatztitel einer unbenannten allgemeinen Reihe.
 series_fallback = Reihe {number}
 asset = Basiswert
-options_volume = Optionsvolumen
-calls = Calls
-puts = Puts
-delta = Delta
-open_interest = Open Interest
-liquidations = Liquidationen
-longs = Long
-shorts = Short
-net = Netto

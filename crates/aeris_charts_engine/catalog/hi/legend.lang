@@ -9,12 +9,3 @@ more_rows[other] = +{count} और
 # The fallback title of an untitled general series.
 series_fallback = सीरीज़ {number}
 asset = एसेट
-options_volume = ऑप्शंस वॉल्यूम
-calls = कॉल
-puts = पुट
-delta = डेल्टा
-open_interest = ओपन इंटरेस्ट
-liquidations = लिक्विडेशन
-longs = लॉन्ग
-shorts = शॉर्ट
-net = नेट

@@ -3,15 +3,8 @@ import { test, expect } from "@playwright/test";
 test("catalog exposes every categorized built-in indicator with working creation and removal", async ({ page }) => {
   await page.goto("/?backend=canvas2d");
   await page.waitForFunction(() => window.__demo_indicators);
-  const ids = [
-    "sma", "ema", "vwma",
-    "supertrend", "parabolic_sar", "ichimoku", "adx_dmi",
-    "bollinger", "keltner", "donchian", "atr",
-    "rsi", "macd", "stochastic", "stochastic_rsi", "cci", "squeeze_momentum",
-    "volume", "relative_volume", "vwap", "vwap_bands", "twap", "obv", "cmf", "mfi", "volume_profile",
-    "session_levels", "previous_period_levels", "opening_range", "adr_levels", "pivot_points", "swing_points", "mtf_ema_4h",
-  ];
-  await expect(page.locator("#indicator_catalog .indicator-category")).toHaveCount(6);
+  const ids = ["sma", "ema", "mtf_ema_4h", "volume", "volume_profile"];
+  await expect(page.locator("#indicator_catalog .indicator-category")).toHaveCount(2);
   await expect(page.locator("#indicator_catalog input")).toHaveCount(ids.length);
   for (const id of ids) {
     await page.locator(`#${id}_toggle`).check();
@@ -21,7 +14,6 @@ test("catalog exposes every categorized built-in indicator with working creation
       return id === "volume_profile"
         ? outputs[0].snapshot().bar_count > 0
         : outputs.every((output) => output.indicator_info() !== null && output.data().length > 0 &&
-          (id !== "swing_points" || Array.isArray(window.__chart.study_annotations(output).markers)) &&
           (id !== "volume" || output.pane_index() > 0) &&
           (id !== "mtf_ema_4h" || output.indicator_info().mtf_interval_seconds === 14400));
     }, id);

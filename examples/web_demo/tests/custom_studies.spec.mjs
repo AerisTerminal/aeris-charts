@@ -75,17 +75,9 @@ test("leading whitespace trims built-in and custom outputs and preserves chains 
         for (const sample of valid.slice(period)) value += (sample - value) * 0.5;
         return value;
       }
-      if (valid.length <= period) return NaN;
-      const changes = valid.slice(1).map((value, i) => value - valid[i]);
-      let gain = changes.slice(0, period).reduce((sum, change) => sum + Math.max(change, 0), 0) / period;
-      let loss = changes.slice(0, period).reduce((sum, change) => sum + Math.max(-change, 0), 0) / period;
-      for (const change of changes.slice(period)) {
-        gain = (gain * (period - 1) + Math.max(change, 0)) / period;
-        loss = (loss * (period - 1) + Math.max(-change, 0)) / period;
-      }
-      return loss === 0 ? (gain === 0 ? 50 : 100) : 100 - 100 / (1 + gain / loss);
+      return NaN;
     };
-    for (const name of ["sma", "ema", "rsi"]) {
+    for (const name of ["sma", "ema"]) {
       chart.register_custom_study({
         type: `test.trim.${name}`, version: 1, title: name, parameters: [],
         outputs: [{ name, plot: "line", pane: "price" }],
@@ -104,14 +96,13 @@ test("leading whitespace trims built-in and custom outputs and preserves chains 
     const create = (data) => {
       const source = chart.add_series("line", { visible: false });
       source.set_data(data);
-      const builtin = ["sma", "ema", "rsi"].map((name) => ({
+      const builtin = ["sma", "ema"].map((name) => ({
         sma: () => chart.add_sma(source, period),
         ema: () => chart.add_ema(source, period),
-        rsi: () => chart.add_rsi(source, period),
       })[name]());
-      const custom = ["sma", "ema", "rsi"].map(
+      const custom = ["sma", "ema"].map(
         (name) => chart.add_custom_study(`test.trim.${name}`, source)[0]);
-      const chained = [chart.add_rsi(builtin[1], period), chart.add_sma(custom[1], period)];
+      const chained = [chart.add_sma(builtin[1], period), chart.add_sma(custom[1], period)];
       return { source, builtin, custom, chained };
     };
     const study = create(rows);
@@ -129,7 +120,7 @@ test("leading whitespace trims built-in and custom outputs and preserves chains 
     return { initial, initialRows, corrected, fresh, rows };
   });
   for (const stage of [result.initial, result.corrected]) {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       expect(stage.builtin[i]).toEqual(stage.custom[i]);
       expect(stage.builtin[i][0].value).toBeDefined();
     }
@@ -137,7 +128,6 @@ test("leading whitespace trims built-in and custom outputs and preserves chains 
   }
   expect(result.initial.builtin[0][0].time).toBe(result.rows[5].time);
   expect(result.initial.builtin[1][0].time).toBe(result.rows[5].time);
-  expect(result.initial.builtin[2][0].time).toBe(result.rows[6].time);
   for (const [stage, sourceRows] of [
     [result.initial, result.initialRows],
     [result.corrected, result.rows],
@@ -160,22 +150,7 @@ test("leading whitespace trims built-in and custom outputs and preserves chains 
         sma.set(emaRows[i].time, window.reduce((sum, value) => sum + value, 0) / 3);
       }
     }
-    const rsi = new Map();
-    const emaValid = emaRows.filter((row) => row.value !== undefined);
-    let gain = 0, loss = 0;
-    for (let i = 1; i < emaValid.length; i++) {
-      const change = emaValid[i].value - emaValid[i - 1].value;
-      if (i <= 3) {
-        gain += Math.max(change, 0) / 3;
-        loss += Math.max(-change, 0) / 3;
-      } else {
-        gain = (gain * 2 + Math.max(change, 0)) / 3;
-        loss = (loss * 2 + Math.max(-change, 0)) / 3;
-      }
-      if (i >= 3) rsi.set(emaValid[i].time,
-        loss === 0 ? (gain === 0 ? 50 : 100) : 100 - 100 / (1 + gain / loss));
-    }
-    for (const [chain, expected] of [[stage.chained[0], rsi], [stage.chained[1], sma]]) {
+    for (const [chain, expected] of [[stage.chained[0], sma], [stage.chained[1], sma]]) {
       for (const row of chain) {
         const value = expected.get(row.time);
         if (value === undefined) expect(row.value).toBeUndefined();
@@ -186,7 +161,7 @@ test("leading whitespace trims built-in and custom outputs and preserves chains 
   expect(result.corrected).toEqual(result.fresh);
 });
 
-test("chained RSI, EMA and Bollinger respect custom warm-up and fault whitespace", async ({ page }) => {
+test("chained SMA and EMA respect custom warm-up and fault whitespace", async ({ page }) => {
   await page.goto("/?backend=canvas2d");
   await page.waitForFunction(() => window.__chart?.backend?.() !== undefined);
   const result = await page.evaluate(() => {
@@ -212,9 +187,8 @@ test("chained RSI, EMA and Bollinger respect custom warm-up and fault whitespace
     const custom = chart.add_custom_study("test.chained-whitespace", source)[0];
     const builtin = chart.add_sma(source, 3);
     const pairs = [
-      [chart.add_rsi(custom, 5), chart.add_rsi(builtin, 5)],
+      [chart.add_sma(custom, 5), chart.add_sma(builtin, 5)],
       [chart.add_ema(custom, 4), chart.add_ema(builtin, 4)],
-      [chart.add_bollinger(custom, 4, 2)[0], chart.add_bollinger(builtin, 4, 2)[0]],
     ];
     const snapshot = () => pairs.map(([actual, expected]) => [actual.data(), expected.data()]);
     const stages = [snapshot()];
@@ -539,7 +513,7 @@ test("V3 import reports pending custom studies and activates after registration"
   expect(result.values).toEqual(result.original);
 });
 
-test("I2, I3 and custom studies retain definitions and values in one layout", async ({ page }) => {
+test("SMA, EMA and custom studies retain definitions and values in one layout", async ({ page }) => {
   await page.goto("/?backend=canvas2d");
   await page.waitForFunction(() => window.__chart?.backend?.() !== undefined);
   const result = await page.evaluate(async () => {
@@ -562,9 +536,8 @@ test("I2, I3 and custom studies retain definitions and values in one layout", as
       },
     };
     chart.register_custom_study(definition);
-    const i2 = chart.add_vwma(source, 10);
-    const i3 = chart.add_swing_points(source, 2, 2);
-    const range = chart.add_opening_range(source, 86_400);
+    const i2 = chart.add_ema(source, 10);
+    const i3 = chart.add_sma(source, 5);
     const custom = chart.add_custom_study("test.cross", source)[0];
     const state = chart.export_state();
     const host = document.createElement("div");
@@ -578,20 +551,17 @@ test("I2, I3 and custom studies retain definitions and values in one layout", as
     const imported = restored.import_state(state);
     const outputs = restored.series_order();
     const kinds = outputs.map((entry) => entry.indicator_info()?.kind).filter(Boolean);
-    const restoredVwma = outputs.find((entry) => entry.indicator_info()?.kind === "vwma");
-    const restoredSwing = outputs.find((entry) => entry.indicator_info()?.kind === "swing_points");
-    const restoredRange = outputs.find((entry) => entry.indicator_info()?.kind === "opening_range");
+    const restoredEma = outputs.find((entry) => entry.indicator_info()?.kind === "ema");
+    const restoredSma = outputs.find((entry) => entry.indicator_info()?.kind === "sma");
     const restoredCustom = outputs.find((entry) => entry.indicator_info()?.kind === "test.cross");
     const comparison = {
-      vwma: [i2.data(), restoredVwma?.data()],
-      swing: [i3[0].data(), restoredSwing?.data()],
+      ema: [i2.data(), restoredEma?.data()],
+      sma: [i3.data(), restoredSma?.data()],
       custom: [custom.data(), restoredCustom?.data()],
-      markers: [chart.study_annotations(i3[0]).markers, restored.study_annotations(restoredSwing).markers],
-      range: [range[0].data(), restoredRange?.data()],
-      styles: [[i2, i3[0], range[0], custom].map((entry) => entry.indicator_info().style),
-        [restoredVwma, restoredSwing, restoredRange, restoredCustom].map((entry) => entry.indicator_info().style)],
-      params: [[i2, i3[0], range[0], custom].map((entry) => entry.indicator_info().parameters),
-        [restoredVwma, restoredSwing, restoredRange, restoredCustom].map((entry) => entry.indicator_info().parameters)],
+      styles: [[i2, i3, custom].map((entry) => entry.indicator_info().style),
+        [restoredEma, restoredSma, restoredCustom].map((entry) => entry.indicator_info().style)],
+      params: [[i2, i3, custom].map((entry) => entry.indicator_info().parameters),
+        [restoredEma, restoredSma, restoredCustom].map((entry) => entry.indicator_info().parameters)],
     };
     restored.remove();
     host.remove();
@@ -599,135 +569,9 @@ test("I2, I3 and custom studies retain definitions and values in one layout", as
   });
   expect(result.schema).toBe(3);
   expect(result.imported.unresolved_custom_studies).toEqual([]);
-  expect(result.kinds).toContain("vwma");
-  expect(result.kinds).toContain("swing_points");
-  expect(result.kinds).toContain("opening_range");
+  expect(result.kinds).toContain("ema");
+  expect(result.kinds).toContain("sma");
+  expect(result.imported.skipped_indicators).toEqual([]);
   expect(result.kinds).toContain("test.cross");
-  expect(result.comparison.markers[0].length).toBeGreaterThan(0);
-  expect(result.comparison.range[0].some(({ value }) => value !== undefined)).toBe(true);
-  expect(result.comparison.params[0][2].duration_seconds).toBe(86_400);
   for (const [left, right] of Object.values(result.comparison)) expect(right).toEqual(left);
-});
-
-test("swing markers and auction marks share Canvas2D and WebGPU geometry", async ({ browser }) => {
-  const snapshots = [];
-  for (const backend of ["canvas2d", "webgpu"]) {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: 1 });
-    await page.goto(`/?backend=${backend}&forceFallbackAdapter=1`);
-    await page.waitForFunction((expected) => window.__chart?.backend?.() === expected, backend);
-    const geometry = await page.evaluate(() => {
-      const chart = window.__chart;
-      chart.remove_series(window.__main);
-      const source = chart.add_series("candlestick");
-      const base = Math.floor(window.__data[0].time / 60) * 60;
-      const rows = [
-        [9, 10, 8, 9], [12, 14, 9, 13], [12, 12, 10, 11],
-        [16, 18, 15, 17], [16, 16, 15, 15], [18, 20, 8, 19],
-        [19, 21, 16, 20],
-      ].map(([open, high, low, close], i) => ({
-        time: base + i * 60, open, high, low, close,
-      }));
-      source.set_data(rows);
-      const swings = chart.add_swing_points(source, 1, 1);
-      chart.register_custom_study({
-        type: "test.parity-marker", version: 1, title: "Marker",
-        parameters: [],
-        outputs: [{ name: "event", plot: "marker", pane: "price",
-          default_style: { line_color: "#ff00ff", point_markers: true } }],
-        init: () => null,
-        rebuild: (_state, ctx) => {
-          for (let i = ctx.from; i < ctx.length; i++) {
-            ctx.outputs[0][i - ctx.from] = i === 3 || i === 5 ? ctx.close[i] : NaN;
-          }
-        },
-      });
-      const customMarker = chart.add_custom_study("test.parity-marker", source)[0];
-      const footprint = chart.add_series("footprint", { tick_size: 1, interval_seconds: 60 });
-      const stream = chart.add_trade_stream("test:parity", { tick_size: 1, interval_seconds: 60 });
-      chart.bind_footprint_series_to_stream(footprint, stream);
-      chart.set_trade_stream_trades(stream, [
-        { timestamp_micros: base * 1_000_000 + 1, price: 10, volume: 100, aggressor: "sell", session_id: 1 },
-        { timestamp_micros: base * 1_000_000 + 2, price: 10, volume: 25, aggressor: "buy", session_id: 1 },
-        { timestamp_micros: (base + 60) * 1_000_000 + 1, price: 11, volume: 12, aggressor: "buy", session_id: 1 },
-      ]);
-      const auction = chart.add_auction_markers(footprint, stream);
-      chart.time_scale().fit_content();
-      chart.time_scale().apply_options({ bar_spacing: 38 });
-      return {
-        swing: chart.study_annotations(swings[0]),
-        customMarkerValues: customMarker.data().filter(({ value }) => value !== undefined),
-        marks: auction.snapshot(),
-      };
-    });
-    await page.evaluate(() => document.fonts.ready);
-    snapshots.push({ backend, geometry, image: PNG.sync.read(await page.screenshot()) });
-    await page.close();
-  }
-  expect(snapshots[0].geometry).toEqual(snapshots[1].geometry);
-  expect(snapshots[0].geometry.swing.markers.length).toBeGreaterThan(0);
-  expect(snapshots[0].geometry.customMarkerValues).toHaveLength(2);
-  expect(snapshots[0].geometry.marks.length).toBeGreaterThan(0);
-  const [canvas, gpu] = snapshots.map(({ image }) => image);
-  const chart_canvas = crop_png(canvas, 75, 65, 665, 655);
-  const chart_gpu = crop_png(gpu, 75, 65, 665, 655);
-  const data_a = chart_canvas.data;
-  const data_b = chart_gpu.data;
-  let rounding_pixels = 0;
-  let coverage_pixels = 0;
-  let coverage_max = 0;
-  let interior_max = 0;
-  for (let y = 0; y < chart_canvas.height; y++) {
-    for (let x = 0; x < chart_canvas.width; x++) {
-      const i = 4 * (y * chart_canvas.width + x);
-      let delta = 0;
-      for (let c = 0; c < 4; c++) delta = Math.max(delta, Math.abs(data_a[i + c] - data_b[i + c]));
-      if (delta === 0) continue;
-      if (delta <= 2) {
-        rounding_pixels++;
-        interior_max = Math.max(interior_max, delta);
-        continue;
-      }
-      coverage_pixels++;
-      coverage_max = Math.max(coverage_max, delta);
-      // A difference larger than the two-channel-unit fill/blend allowance must be
-      // adjacent to an actual contour or glyph in at least one backend. This catches
-      // a shifted or differently blended *interior* even when the residual count fits.
-      let local_contrast = 0;
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= chart_canvas.width || ny >= chart_canvas.height) continue;
-          const neighbor = 4 * (ny * chart_canvas.width + nx);
-          for (let c = 0; c < 3; c++) {
-            local_contrast = Math.max(local_contrast,
-              Math.abs(data_a[i + c] - data_a[neighbor + c]),
-              Math.abs(data_b[i + c] - data_b[neighbor + c]));
-          }
-        }
-      }
-      expect(local_contrast, `non-edge fill mismatch at chart pixel (${x}, ${y})`).toBeGreaterThanOrEqual(delta);
-    }
-  }
-  expect(rounding_pixels, "overlapping fill and body rounding must be exercised").toBeGreaterThan(0);
-  expect(coverage_pixels, "primitive AA and text must be exercised").toBeGreaterThan(0);
-  expect(count_different(chart_canvas, chart_gpu)).toBe(rounding_pixels + coverage_pixels);
-  expect(interior_max, "all fill and alpha-blend interiors stay within two channel units").toBeLessThanOrEqual(2);
-  // Windows SwiftShader, 1100x720 DPR 1: 880 strict pixels: 339 are 1-2 unit
-  // rect/overlap rounding; 541 are localized contour/glyph coverage, max 87 on
-  // triangle/label edges over the #171717 dark surface. An AA coverage difference scales
-  // with foreground-to-surface contrast, so a pure-black surface would raise that same edge
-  // to 96 (87 x 250/227); the count is unchanged. Most of them sit on the unsnapped 2 px swing-level
-  // stroke, whose edge row lands at ~15% coverage in this pane height (footprint
-  // clusters reserve their summary rows), where Canvas2D and WebGPU AA differ most, and on
-  // the swing triangles and marker arcs. No translucent rect covers those edges, so their
-  // full contrast counts.
-  // The 2,600/40 baseline from primitives.spec.mjs covers a different scene without
-  // this many translucent rects.
-  // backend_parity.spec.mjs also accepts marker AA up to 66 when paint order is exact.
-  // Require the actual non-rounding residual with ~13% count and 3-unit edge margin,
-  // rather than hiding a real fill/geometry divergence behind pixelmatch threshold 0.1.
-  expect(coverage_pixels, "whole-chart AA/text residual").toBeLessThanOrEqual(612);
-  expect(coverage_max, "whole-chart AA/text maximum channel delta").toBeLessThanOrEqual(99);
-  expect(max_channel_delta(chart_canvas, chart_gpu)).toBe(coverage_max);
 });

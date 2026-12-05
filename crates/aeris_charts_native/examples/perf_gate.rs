@@ -13,13 +13,10 @@
 //!   Target I — 100k-row numeric error bars frame, hit interaction, and retained memory
 //!   Target K — 100x replay clock advance, shared projections, frame work, flat retained memory,
 //!              and bar replay mode steps with their frame and toolbar state
-//!   Target L — sustained depth updates, bounded heatmap frame work, and live-edge upload size
 //!   Target M — sustained live order-flow tape: per-batch update + frame, retention, late print
-//!   Target N — 1M-row structure studies: tail update p99 and one bounded historical correction
-//!   Target O — sustained live order-flow tape with auction markers enabled
 //!   Target P — seven sessions of order flow: batch cost through sealing and session eviction,
 //!              stream memory, and the session budget
-//!   Target Q — live indicator updates for every `IndicatorKind`: tip append and tip replacement
+//!   Target Q — live indicator updates for every built-in `IndicatorKind`: tip append and tip replacement
 //!              p99 at 10k and 1M rows per binding and with all attached, history-length scaling,
 //!              and fresh-engine equality (`perf_gate/indicator_live.rs`)
 //!   Target R — dense polar exact-hit input latency across pie, radar and polar area
@@ -35,15 +32,13 @@
 use std::time::Instant;
 
 use aeris_charts_engine::{
-    AggressorSide, AuctionMarkerOptions, AxisDimension, BigTradesOptions, ChartEngine, ChartFrame,
-    ContinuousScaleType, DepthHeatmapOptions, DepthLevel, DepthOptions, DepthSide, DepthSnapshot,
-    DepthUpdate, FootprintAggregationOptions, FootprintBarAggregation, FootprintSeriesOptions,
-    FootprintTrade, FootprintVisualOptions, GeneralAxisOptions, GeneralHitMode, GeneralScaleType,
+    AggressorSide, AxisDimension, ChartEngine, ChartFrame, ContinuousScaleType,
+    FootprintAggregationOptions, FootprintBarAggregation, FootprintSeriesOptions, FootprintTrade,
+    FootprintVisualOptions, GeneralAxisOptions, GeneralHitMode, GeneralScaleType,
     GeneralSeriesOptions, GeneralXyInput, GestureResolver, HorizontalDomain, InputDevice,
     InputTarget, ORDER_FLOW_MAX_RETAINED_SESSIONS, ORDER_FLOW_MAX_RETAINED_TRADES,
     ORDER_FLOW_MAX_STREAM_BYTES, OrderFlowPresentationOptions, PeriodicProfilePresentationOptions,
-    PeriodicProfilePresentationRequest, PointerSample, PreviousPeriod, ProfileSource,
-    ResampleBoundary, SeriesKind, StudyCalendarPolicy, TradeStudyOptions,
+    PeriodicProfilePresentationRequest, PointerSample, ProfileSource, ResampleBoundary, SeriesKind,
 };
 use aeris_charts_render::draw_list::Prim;
 use aeris_charts_render_wgpu::{DrawGroup, TexQuadInstance, prims_to_group};
@@ -209,15 +204,12 @@ struct LiveTapeTimings {
     late_trade_ms: f64,
     late_rebuilt_ticks: usize,
     retained_trades_capped: bool,
-    auction_marks: usize,
 }
 
-/// One host-shaped order-flow presentation (time footprint + CVD + delta panes) fed the way a
+/// One host-shaped order-flow presentation (time footprint) fed the way a
 /// terminal feeds a live tape: small suffix batches, each followed by a frame. The history sits
 /// just under the retention ceiling so the loop crosses it, and one late print lands a bar back.
-/// With `with_auction_markers`, one auction-marker set (OF13, default options) is bound to the
-/// same stream before the live loop, so every batch and the late print also repair its marks.
-fn sustained_order_flow_tape(with_auction_markers: bool) -> LiveTapeTimings {
+fn sustained_order_flow_tape() -> LiveTapeTimings {
     const HISTORY_BARS: usize = 2_600;
     const TRADES_PER_BAR: usize = 100;
     const BAR_MICROS: i64 = 60_000_000;
@@ -257,11 +249,6 @@ fn sustained_order_flow_tape(with_auction_markers: bool) -> LiveTapeTimings {
                 },
                 visual: FootprintVisualOptions::default(),
                 show_footprint: true,
-                show_cumulative_delta: true,
-                show_delta_histogram: true,
-                cumulative_delta: TradeStudyOptions::default(),
-                delta_histogram: TradeStudyOptions::default(),
-                big_trades: None,
             },
         )
         .expect("valid order-flow presentation");
@@ -278,15 +265,6 @@ fn sustained_order_flow_tape(with_auction_markers: bool) -> LiveTapeTimings {
     chart
         .update_order_flow_presentation(presentation, history, false)
         .expect("valid order-flow history");
-    let auction_markers = with_auction_markers.then(|| {
-        chart
-            .add_auction_markers(
-                presentation.trade_stream(),
-                0,
-                AuctionMarkerOptions::default(),
-            )
-            .expect("valid auction markers")
-    });
     chart.time_scale.set_width(1600.0);
     chart.fit_footprint_viewport();
     let mut frame = ChartFrame::default();
@@ -334,12 +312,6 @@ fn sustained_order_flow_tape(with_auction_markers: bool) -> LiveTapeTimings {
     let late_trade_ms = started.elapsed().as_secs_f64() * 1000.0;
     let after = chart.footprint_work_stats(footprint).expect("work stats");
 
-    let auction_marks = auction_markers.map_or(0, |id| {
-        chart
-            .auction_markers_snapshot(id)
-            .expect("auction markers snapshot")
-            .len()
-    });
     samples.sort_unstable_by(f64::total_cmp);
     let percentile =
         |fraction: f64| samples[((samples.len() - 1) as f64 * fraction).round() as usize];
@@ -350,7 +322,6 @@ fn sustained_order_flow_tape(with_auction_markers: bool) -> LiveTapeTimings {
         late_trade_ms,
         late_rebuilt_ticks: after.rebuilt_ticks - before.rebuilt_ticks,
         retained_trades_capped,
-        auction_marks,
     }
 }
 
@@ -366,7 +337,7 @@ struct SessionHistoryResult {
 }
 
 /// Seven trading sessions of one-minute footprint bars streamed as host-sized suffix batches,
-/// with CVD, delta and big trades attached. Sealing runs many times along the way and evicts
+/// with the footprint attached. Sealing runs many times along the way and evicts
 /// whole sessions at the end, so the batch timings include every retention step.
 fn multi_session_order_flow_history() -> SessionHistoryResult {
     const SESSIONS: u64 = 7;
@@ -391,11 +362,6 @@ fn multi_session_order_flow_history() -> SessionHistoryResult {
                 },
                 visual: FootprintVisualOptions::default(),
                 show_footprint: true,
-                show_cumulative_delta: true,
-                show_delta_histogram: true,
-                cumulative_delta: TradeStudyOptions::default(),
-                delta_histogram: TradeStudyOptions::default(),
-                big_trades: Some(BigTradesOptions::default()),
             },
         )
         .expect("valid order-flow presentation");
@@ -493,10 +459,6 @@ fn main() {
     const REPLAY_SPEED: usize = 100;
     const REPLAY_SECONDS: usize = 6_000;
     const REPLAY_FRAMES: usize = REPLAY_SECONDS / REPLAY_SPEED;
-    const DEPTH_SOAK_UPDATES: usize = 1_200_000;
-    const DEPTH_BATCH_UPDATES: usize = 100_000;
-    const DEPTH_BATCH_BUDGET_MS: f64 = 150.0;
-    const DEPTH_UPLOAD_BUDGET_BYTES: usize = 4_096 * 4;
 
     println!("aeris_charts perf gate (release build recommended)\n");
 
@@ -605,15 +567,6 @@ fn main() {
     footprint
         .bind_trade_bar_series_to_stream(trade_candles, footprint_stream)
         .expect("bind trade candle stream");
-    let _cvd = footprint
-        .add_cvd_series(footprint_stream, 1, TradeStudyOptions::default())
-        .expect("add CVD dependent");
-    let _delta = footprint
-        .add_delta_series(footprint_stream, 1)
-        .expect("add delta dependent");
-    footprint
-        .add_big_trades(footprint_stream, 0, BigTradesOptions::default())
-        .expect("add big-trades dependent");
     let history = gen_footprint_trades(0, FOOTPRINT_HISTORY_BARS, FOOTPRINT_TRADES_PER_BAR);
     let start = Instant::now();
     footprint
@@ -670,7 +623,7 @@ fn main() {
     let footprint_stream_stats = footprint
         .trade_stream_stats(footprint_stream)
         .expect("shared footprint stream stats");
-    assert_eq!(footprint_stream_stats.dependent_count, 4);
+    assert_eq!(footprint_stream_stats.dependent_count, 1);
     println!(
         "Target D — {} footprint trades / {} bars + {}-trade live batch ({} incremental ticks, {} historical rebuilds, {} dependent incremental updates, {} retained bars, {:.2}/{:.2} MiB footprint capacity):",
         FOOTPRINT_HISTORY_BARS * FOOTPRINT_TRADES_PER_BAR,
@@ -1329,148 +1282,9 @@ fn main() {
         FRAME_BUDGET_MS,
     );
 
-    // ---- Target L: bounded depth soak and shared image heatmap -------------------------------
-    let mut depth = ChartEngine::new(1600.0, 800.0, 1.0);
-    let (times, open, high, low, close) = gen_series(2_501, 0.0);
-    depth
-        .set_series_data(0, &times, &open, &high, &low, &close)
-        .expect("valid depth time axis");
-    let depth_stream = depth
-        .add_depth_stream(
-            "PERF:DEPTH",
-            DepthOptions {
-                tick_size: 0.25,
-                max_levels_per_side: 256,
-                history_bucket_micros: 100_000,
-                max_history_buckets: 512,
-                max_history_cells: 65_536,
-                max_event_markers: 2_048,
-            },
-        )
-        .expect("valid depth stream");
-    let bids = (0..64)
-        .map(|level| DepthLevel {
-            price: 100.0 - level as f64 * 0.25,
-            size: (level + 1) as f64,
-            order_count: Some(level + 1),
-        })
-        .collect();
-    let asks = (0..64)
-        .map(|level| DepthLevel {
-            price: 100.25 + level as f64 * 0.25,
-            size: (level + 1) as f64,
-            order_count: Some(level + 1),
-        })
-        .collect();
-    depth
-        .set_depth_snapshot(
-            depth_stream,
-            DepthSnapshot {
-                timestamp_micros: 0,
-                sequence: 1,
-                bids,
-                asks,
-            },
-        )
-        .expect("valid depth snapshot");
-    depth
-        .add_depth_heatmap(
-            depth_stream,
-            DepthHeatmapOptions {
-                price_min: 84.25,
-                price_max: 116.0,
-                maximum_size: 128.0,
-                ..DepthHeatmapOptions::default()
-            },
-        )
-        .expect("valid depth heatmap");
-    depth.time_scale.set_width(1600.0);
-    depth.fit_content();
-    let run_depth_soak = |chart: &mut ChartEngine, next_sequence: &mut u64| {
-        let mut worst_batch_ms = 0.0_f64;
-        for _ in 0..DEPTH_SOAK_UPDATES / DEPTH_BATCH_UPDATES {
-            let updates = (0..DEPTH_BATCH_UPDATES)
-                .map(|offset| {
-                    let sequence = next_sequence.saturating_add(offset as u64);
-                    let side = if sequence.is_multiple_of(2) {
-                        DepthSide::Bid
-                    } else {
-                        DepthSide::Ask
-                    };
-                    let level = (sequence as usize / 2) % 64;
-                    DepthUpdate {
-                        timestamp_micros: sequence as i64 * 1_000,
-                        sequence,
-                        previous_sequence: sequence - 1,
-                        side,
-                        level: DepthLevel {
-                            price: match side {
-                                DepthSide::Bid => 100.0 - level as f64 * 0.25,
-                                DepthSide::Ask => 100.25 + level as f64 * 0.25,
-                            },
-                            size: (sequence % 127 + 1) as f64,
-                            order_count: Some((sequence % 32 + 1) as u32),
-                        },
-                    }
-                })
-                .collect::<Vec<_>>();
-            let started = Instant::now();
-            chart
-                .update_depth_batch(depth_stream, &updates)
-                .expect("valid depth update batch");
-            worst_batch_ms = worst_batch_ms.max(started.elapsed().as_secs_f64() * 1000.0);
-            *next_sequence = next_sequence.saturating_add(DEPTH_BATCH_UPDATES as u64);
-        }
-        worst_batch_ms
-    };
-    let mut next_depth_sequence = 2_u64;
-    let depth_first_ms = run_depth_soak(&mut depth, &mut next_depth_sequence);
-    let depth_memory_first = depth.memory_usage().depth_capacity_bytes;
-    let mut depth_frame = ChartFrame::default();
-    let started = Instant::now();
-    depth.build_frame_into(&mut depth_frame);
-    let depth_frame_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let depth_images = depth_frame.panes[0]
-        .under
-        .iter()
-        .filter_map(|primitive| match primitive {
-            Prim::Image { image, .. } => Some(image),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let live_upload_bytes = depth_images
-        .iter()
-        .filter(|image| image.width == 1)
-        .map(|image| image.pixels.len())
-        .sum::<usize>();
-    let depth_second_ms = run_depth_soak(&mut depth, &mut next_depth_sequence);
-    let depth_memory_second = depth.memory_usage().depth_capacity_bytes;
+    let live_tape = sustained_order_flow_tape();
     println!(
-        "Target L — two {DEPTH_SOAK_UPDATES}-update depth soaks, {} heatmap images:",
-        depth_images.len()
-    );
-    let l_update = report(
-        "worst 100k depth batch",
-        depth_first_ms.max(depth_second_ms),
-        DEPTH_BATCH_BUDGET_MS,
-    );
-    let l_frame = report("depth heatmap build_frame", depth_frame_ms, FRAME_BUDGET_MS);
-    let l_upload = report_bytes(
-        "incremental live-edge image",
-        live_upload_bytes,
-        DEPTH_UPLOAD_BUDGET_BYTES,
-    );
-    let l_flat_memory = depth_memory_second <= depth_memory_first;
-    println!(
-        "  [{}] flat retained depth memory: {:.2} MiB -> {:.2} MiB",
-        if l_flat_memory { "PASS" } else { "FAIL" },
-        depth_memory_first as f64 / (1024.0 * 1024.0),
-        depth_memory_second as f64 / (1024.0 * 1024.0),
-    );
-
-    let live_tape = sustained_order_flow_tape(false);
-    println!(
-        "Target M — sustained live order-flow tape (footprint + CVD + delta, 260k-trade history, 600 x 4-trade batches each followed by a frame):"
+        "Target M — sustained live order-flow tape (footprint, 260k-trade history, 600 x 4-trade batches each followed by a frame):"
     );
     println!(
         "  update + frame p50 {:.3} ms, p99 {:.3} ms",
@@ -1499,113 +1313,10 @@ fn main() {
         }
     );
 
-    // ---- Target N: structure studies over 1M rows -------------------------------------------
-    // All four I3 studies bound to one 1M-row source. Tail updates replace the final row, so
-    // each binding repairs only its tip (rebuild_from(n-1)); the historical correction reopens a
-    // row STRUCTURE_CORRECTION_ROWS back, so repair is bounded by that suffix plus one checkpoint
-    // interval and bounded pivot lookback, never the full history.
-    const STRUCTURE_BARS: usize = 1_000_000;
-    const STRUCTURE_TIP_SAMPLES: usize = 200;
-    // The canonical axis reads merged times in place, without copying the 1M-row timeline on
-    // either synchronization pass.
-    const STRUCTURE_TIP_BUDGET_MS: f64 = 8.0;
-    const STRUCTURE_CORRECTION_ROWS: usize = 20_000;
-    const STRUCTURE_CORRECTION_BUDGET_MS: f64 = 100.0;
-    let (times, open, high, low, close) = gen_series(STRUCTURE_BARS, 11.0);
-    let mut structure = ChartEngine::new(1600.0, 800.0, 1.0);
-    structure
-        .set_series_data(0, &times, &open, &high, &low, &close)
-        .expect("valid structure fixture");
-    let started = Instant::now();
-    let swing = structure.add_swing_points(0, 5, 5);
-    structure.add_session_levels(0, StudyCalendarPolicy::Utc);
-    structure.add_previous_period_levels(0, PreviousPeriod::Day, StudyCalendarPolicy::Utc);
-    structure.add_opening_range(0, 3_600, StudyCalendarPolicy::Utc);
-    let structure_build_ms = started.elapsed().as_secs_f64() * 1000.0;
-    assert!(!swing.is_empty(), "structure bindings are created");
-    let last_row = STRUCTURE_BARS - 1;
-    let mut tip_samples = Vec::with_capacity(STRUCTURE_TIP_SAMPLES);
-    for sample in 0..STRUCTURE_TIP_SAMPLES {
-        let wobble = (sample as f64 * 0.37).sin() * 0.5;
-        let tip_close = close[last_row] + wobble;
-        let started = Instant::now();
-        structure.update_series_bar(
-            0,
-            times[last_row],
-            [tip_close - 0.2, tip_close + 0.4, tip_close - 0.4, tip_close],
-        );
-        tip_samples.push(started.elapsed().as_secs_f64() * 1000.0);
-    }
-    tip_samples.sort_unstable_by(f64::total_cmp);
-    let tip_p99_ms = tip_samples[((tip_samples.len() - 1) as f64 * 0.99).round() as usize];
-    let correction_row = STRUCTURE_BARS - STRUCTURE_CORRECTION_ROWS;
-    let started = Instant::now();
-    structure.update_series_bar(
-        0,
-        times[correction_row],
-        [
-            open[correction_row] + 0.3,
-            high[correction_row] + 0.9,
-            low[correction_row] - 0.1,
-            close[correction_row] + 0.3,
-        ],
-    );
-    let structure_correction_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let swing_annotations = structure
-        .study_annotations(swing[0])
-        .expect("swing annotations snapshot");
-    println!(
-        "Target N — 4 structure studies x {STRUCTURE_BARS} rows (initial build {structure_build_ms:.2} ms; {} swing markers):",
-        swing_annotations.markers().len(),
-    );
-    let n_tip = report(
-        "tail update p99 (tip replacement, all bindings)",
-        tip_p99_ms,
-        STRUCTURE_TIP_BUDGET_MS,
-    );
-    let n_correction = report(
-        &format!("historical correction {STRUCTURE_CORRECTION_ROWS} rows back"),
-        structure_correction_ms,
-        STRUCTURE_CORRECTION_BUDGET_MS,
-    );
-
-    // ---- Target O: the Target M tape with auction markers bound to the same stream -----------
-    let auction_tape = sustained_order_flow_tape(true);
-    println!(
-        "Target O — sustained live order-flow tape with auction markers ({} retained marks):",
-        auction_tape.auction_marks
-    );
-    println!(
-        "  update + frame p50 {:.3} ms, p99 {:.3} ms",
-        auction_tape.update_frame_p50_ms, auction_tape.update_frame_p99_ms
-    );
-    let o_p99 = report("update + frame p99", auction_tape.update_frame_p99_ms, 4.0);
-    let o_max = report(
-        "worst update + frame (crosses retention ceiling)",
-        auction_tape.update_frame_max_ms,
-        FRAME_BUDGET_MS,
-    );
-    let o_late = report(
-        &format!(
-            "late print one bar back + frame ({} rebuilt ticks)",
-            auction_tape.late_rebuilt_ticks
-        ),
-        auction_tape.late_trade_ms,
-        FRAME_BUDGET_MS,
-    );
-    println!(
-        "  [{}] retained tape stays within the order-flow ceiling",
-        if auction_tape.retained_trades_capped {
-            "PASS"
-        } else {
-            "FAIL"
-        }
-    );
-
     // ---- Target P: multi-session order-flow history -----------------------------------------
     let history = multi_session_order_flow_history();
     println!(
-        "Target P — seven sessions of one-minute order flow (1.45M trades, footprint + CVD + delta + big trades, 1k-trade batches each followed by a frame):"
+        "Target P — seven sessions of one-minute order flow (1.45M trades, footprint, 1k-trade batches each followed by a frame):"
     );
     println!(
         "  retained {} bars ({} sealed) over {} sessions, {} raw trades",
@@ -1670,20 +1381,10 @@ fn main() {
         && k_frame
         && k_flat_memory
         && k_bar_replay
-        && l_update
-        && l_frame
-        && l_upload
-        && l_flat_memory
         && m_p99
         && m_max
         && m_late
         && live_tape.retained_trades_capped
-        && n_tip
-        && n_correction
-        && o_p99
-        && o_max
-        && o_late
-        && auction_tape.retained_trades_capped
         && p_p99
         && p_max
         && p_memory

@@ -45,7 +45,6 @@ pub(crate) mod alert_geometry;
 mod axis;
 pub(crate) mod conflation;
 mod crosshair;
-mod depth_geometry;
 mod drawings;
 mod external_study_scene;
 mod feature_geometry;
@@ -59,7 +58,6 @@ mod tests;
 mod tpo_geometry;
 mod trading_geometry;
 
-pub(crate) use axis::median_bar_interval;
 pub(crate) use drawings::stat_label_height;
 #[cfg(test)]
 pub(crate) use footprint_geometry::{DETAIL_ROW_PADDING, ROW_HEIGHT_CAP, footprint_summary_height};
@@ -968,12 +966,6 @@ pub(crate) fn series_stroke_color(
 ) -> Color {
     if series.line_color.is_some() {
         return verbatim_color(&series.line_color, crate::DEFAULT_LINE_COLOR);
-    }
-    if let Some(tone) = series.market_tone {
-        return match tone {
-            crate::MarketTone::Up => market.up,
-            crate::MarketTone::Down => market.down,
-        };
     }
     if let Some(default_color) = series.default_line_color {
         return match default_color {
@@ -1976,7 +1968,6 @@ impl ChartEngine {
                         &mut cache.under.prims,
                     );
                     self.build_session_zones_frame(pi, from, to, hpr, vpr, &mut cache.under.prims);
-                    self.build_depth_heatmap_frame(pi, hpr, vpr, &mut cache.under.prims);
                 }
                 self.append_general_grid_frame(
                     pi,
@@ -2213,21 +2204,6 @@ impl ChartEngine {
                             &mut series_layer.layer.points,
                             scale,
                         );
-                        if let Some((source, annotations)) =
-                            self.study_annotations_for_anchor(rs.id)
-                        {
-                            self.build_study_annotations_frame(
-                                rs.id,
-                                source,
-                                annotations,
-                                from,
-                                to,
-                                pane_w_px as i32,
-                                hpr,
-                                vpr,
-                                &mut series_layer.layer.prims,
-                            );
-                        }
                         if self
                             .series
                             .iter()
@@ -2279,38 +2255,7 @@ impl ChartEngine {
                             ),
                             _ => {}
                         }
-                        self.build_big_trades_frame(
-                            rs.id,
-                            from,
-                            to,
-                            hpr,
-                            vpr,
-                            &mut cache.chrome.prims,
-                        );
-                        self.build_auction_markers_frame(
-                            rs.id,
-                            from,
-                            to,
-                            hpr,
-                            vpr,
-                            &mut cache.chrome.prims,
-                        );
                     }
-                    self.build_depth_profile_frame(
-                        pi,
-                        pane_w_px as i32,
-                        hpr,
-                        vpr,
-                        &mut cache.chrome.prims,
-                    );
-                    self.build_depth_event_frame(
-                        pi,
-                        from,
-                        to,
-                        hpr,
-                        vpr,
-                        &mut cache.top_layer.prims,
-                    );
                     self.build_price_lines_frame(
                         pi,
                         &mut cache.chrome.prims,

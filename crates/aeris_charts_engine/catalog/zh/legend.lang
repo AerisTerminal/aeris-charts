@@ -8,12 +8,3 @@ more_rows[other] = 另有 {count} 项
 # 未命名通用序列的备用标题。
 series_fallback = 序列 {number}
 asset = 资产
-options_volume = 期权成交量
-calls = 看涨期权
-puts = 看跌期权
-delta = Delta
-open_interest = 持仓量
-liquidations = 爆仓
-longs = 多头
-shorts = 空头
-net = 净额

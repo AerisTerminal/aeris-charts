@@ -9,12 +9,3 @@ more_rows[other] = +{count} autres
 # Le titre de repli d'une série générale sans titre.
 series_fallback = Série {number}
 asset = Actif
-options_volume = Volume des options
-calls = Calls
-puts = Puts
-delta = Delta
-open_interest = Intérêt ouvert
-liquidations = Liquidations
-longs = Long
-shorts = Short
-net = Net

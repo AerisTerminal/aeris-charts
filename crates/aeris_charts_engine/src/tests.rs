@@ -9,186 +9,6 @@ struct CountingCanvas {
     calls: usize,
 }
 
-/// VAL-CROSS-005: one host replay clock must project ordinary studies and trade-derived
-/// annotations from the same eligible history, including after seeking backwards.
-#[test]
-fn replay_seek_structure_auction_and_custom_study_match_fresh_prefix() {
-    struct TwoBarAverage;
-    impl CustomStudyRuntime for TwoBarAverage {
-        fn compute(
-            &mut self,
-            input: CustomStudyInput<'_>,
-            out: &mut [Vec<f64>],
-        ) -> Result<(), CustomStudyFault> {
-            for row in input.from..input.times.len() {
-                out[0].push(if row == 0 {
-                    f64::NAN
-                } else {
-                    (input.close[row - 1] + input.close[row]) / 2.0
-                });
-            }
-            Ok(())
-        }
-    }
-
-    fn setup(
-        times: &[f64],
-        highs: &[f64],
-        lows: &[f64],
-        trades: Vec<FootprintTrade>,
-    ) -> (ChartEngine, Vec<SeriesId>, SeriesId, NativePrimitiveId) {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let closes = highs
-            .iter()
-            .zip(lows)
-            .map(|(high, low)| (high + low) / 2.0)
-            .collect::<Vec<_>>();
-        chart
-            .set_series_data(0, times, &closes, highs, lows, &closes)
-            .unwrap();
-        let structure =
-            chart.add_indicator_kind(0, IndicatorKind::SwingPoints { left: 1, right: 1 }, None);
-        chart
-            .register_custom_study(
-                CustomStudyDefinition {
-                    type_id: "replay_two_bar_average".into(),
-                    version: 1,
-                    title: "Replay average".into(),
-                    parameters: vec![],
-                    outputs: vec![CustomStudyOutput {
-                        name: "Average".into(),
-                        plot: CustomStudyPlot::Line,
-                        pane: CustomStudyPane::Price,
-                        default_style: IndicatorOutputStyle::default(),
-                    }],
-                    uses_volume: false,
-                },
-                Box::new(|_| Ok(Box::new(TwoBarAverage))),
-            )
-            .unwrap();
-        let custom = chart
-            .add_custom_study(
-                "replay_two_bar_average",
-                0,
-                IndicatorInputSource::Close,
-                None,
-                CustomStudyParams::new(),
-            )
-            .unwrap()[0];
-        let stream = chart
-            .add_trade_stream(
-                "replay_auction",
-                FootprintAggregationOptions {
-                    tick_size: 1.0,
-                    ..FootprintAggregationOptions::default()
-                },
-            )
-            .unwrap();
-        chart.set_trade_stream_trades(stream, trades).unwrap();
-        let auction = chart
-            .add_auction_markers(
-                stream,
-                0,
-                AuctionMarkerOptions {
-                    include_forming_bar: true,
-                    ..AuctionMarkerOptions::default()
-                },
-            )
-            .unwrap();
-        (chart, structure, custom, auction)
-    }
-
-    fn output(chart: &ChartEngine, id: SeriesId) -> (Vec<i64>, Vec<Option<f64>>) {
-        let (times, columns) = chart.data.series_data(id).unwrap();
-        (
-            times.to_vec(),
-            columns[3]
-                .iter()
-                .map(|value| value.is_finite().then_some(*value))
-                .collect(),
-        )
-    }
-
-    let times = (1..=10).map(|row| row as f64 * 60.0).collect::<Vec<_>>();
-    let highs = [10., 14., 12., 18., 16., 20., 19., 17., 25., 21.];
-    let lows = [8., 9., 10., 15., 11., 8., 16., 13., 22., 17.];
-    let trades = times
-        .iter()
-        .enumerate()
-        .flat_map(|(index, time)| {
-            [AggressorSide::Buy, AggressorSide::Sell]
-                .into_iter()
-                .enumerate()
-                .map(move |(offset, side)| FootprintTrade {
-                    timestamp_micros: *time as i64 * 1_000_000 + offset as i64,
-                    price: 100.0 + index as f64,
-                    volume: 2.0,
-                    aggressor: side,
-                    bid: None,
-                    ask: None,
-                    sequence: None,
-                    trade_id: None,
-                    conditions: 0,
-                    session_id: Some(1),
-                })
-        })
-        .collect::<Vec<_>>();
-    let (mut replay, structure, custom, auction) = setup(&times, &highs, &lows, trades.clone());
-    assert!(
-        !replay
-            .study_annotations(structure[0])
-            .unwrap()
-            .markers()
-            .is_empty()
-    );
-    assert!(!replay.auction_markers_snapshot(auction).unwrap().is_empty());
-    assert_eq!(output(&replay, custom).1[8], Some(21.25));
-
-    for len in [10usize, 6, 9, 3, 8, 1, 7, 10] {
-        let clock = times[len - 1] as i64 * 1_000_000 + 1;
-        replay.set_replay_clock_micros(Some(clock)).unwrap();
-        let eligible = trades
-            .iter()
-            .filter(|trade| trade.timestamp_micros <= clock)
-            .cloned()
-            .collect();
-        let (fresh, expected_structure, expected_custom, expected_auction) =
-            setup(&times[..len], &highs[..len], &lows[..len], eligible);
-        for (&actual, &expected) in structure.iter().zip(&expected_structure) {
-            assert_eq!(
-                output(&replay, actual),
-                output(&fresh, expected),
-                "structure prefix {len}"
-            );
-        }
-        assert_eq!(
-            replay.study_annotations(structure[0]).unwrap(),
-            fresh.study_annotations(expected_structure[0]).unwrap(),
-            "annotations prefix {len}"
-        );
-        assert_eq!(
-            output(&replay, custom),
-            output(&fresh, expected_custom),
-            "custom prefix {len}"
-        );
-        assert_eq!(
-            output(&replay, custom).0.len(),
-            len.saturating_sub(1),
-            "custom prefix {len}"
-        );
-        assert_eq!(
-            replay.auction_markers_snapshot(auction).unwrap().len(),
-            len * 2,
-            "each eligible bar has both unfinished-auction sides"
-        );
-        assert_eq!(
-            replay.auction_markers_snapshot(auction).unwrap(),
-            fresh.auction_markers_snapshot(expected_auction).unwrap(),
-            "auction prefix {len}"
-        );
-    }
-}
-
 impl Canvas2d for CountingCanvas {
     fn set_fill_solid(&mut self, _color: Color) {
         self.calls += 1;
@@ -328,351 +148,6 @@ fn heikin_ashi_frame_projection_preserves_raw_queries() {
     assert_eq!(raw_columns[3], &close);
 }
 
-/// Phase-0 compatibility sentinel for the all-in-one architecture. This deliberately uses the
-/// real engine mutation and frame paths instead of testing future domain types in isolation: when
-/// panes become domain-aware, the unchanged financial default must still compose the established
-/// series, pane/scale, indicator, drawing, and interaction owners into one ordered frame.
-#[test]
-fn financial_product_compatibility_fixture_survives_shared_frame_mutations() {
-    let mut chart = ChartEngine::new(960.0, 640.0, 1.0);
-    let rows = 96;
-    let times = (0..rows).map(|row| row as f64 * 60.0).collect::<Vec<_>>();
-    let close = (0..rows)
-        .map(|row| 100.0 + row as f64 * 0.1 + (row as f64 * 0.23).sin())
-        .collect::<Vec<_>>();
-    let open = close
-        .iter()
-        .enumerate()
-        .map(|(row, value)| value - (row as f64 * 0.11).sin() * 0.4)
-        .collect::<Vec<_>>();
-    let high = open
-        .iter()
-        .zip(&close)
-        .map(|(open, close)| open.max(*close) + 0.75)
-        .collect::<Vec<_>>();
-    let low = open
-        .iter()
-        .zip(&close)
-        .map(|(open, close)| open.min(*close) - 0.75)
-        .collect::<Vec<_>>();
-
-    chart
-        .set_series_data(0, &times, &open, &high, &low, &close)
-        .expect("canonical candlestick fixture");
-    let mut financial_series = vec![(0, SeriesKind::Candlestick)];
-    for kind in [
-        SeriesKind::Bar,
-        SeriesKind::Line,
-        SeriesKind::Area,
-        SeriesKind::Histogram,
-        SeriesKind::Baseline,
-    ] {
-        let id = chart.add_series(kind);
-        chart
-            .set_series_data(id, &times, &open, &high, &low, &close)
-            .expect("valid financial series fixture");
-        financial_series.push((id, kind));
-    }
-
-    let comparison_pane = chart.add_pane(true).expect("comparison pane identity");
-    let comparison_scale = chart
-        .add_price_scale(
-            comparison_pane,
-            "phase-zero-comparison",
-            PriceScaleSide::Left,
-            Some(0),
-            true,
-        )
-        .expect("named comparison scale");
-    let comparison = financial_series
-        .iter()
-        .find_map(|(id, kind)| (*kind == SeriesKind::Line).then_some(*id))
-        .unwrap();
-    assert!(chart.try_set_series_pane_and_scale(
-        comparison,
-        comparison_pane,
-        Some(0.6),
-        "phase-zero-comparison",
-    ));
-    assert_eq!(
-        chart.series_price_scale(comparison),
-        Some((comparison_pane, comparison_scale))
-    );
-
-    let histogram = financial_series
-        .iter()
-        .find_map(|(id, kind)| (*kind == SeriesKind::Histogram).then_some(*id))
-        .unwrap();
-    assert!(chart.add_sma(0, 10).is_some());
-    assert!(chart.add_ema(0, 12).is_some());
-    assert_eq!(chart.add_bollinger(0, 20, 2.0).len(), 3);
-    assert_eq!(chart.add_keltner(0, 20, 2.0).len(), 3);
-    assert_eq!(chart.add_adx_dmi(0, 14).len(), 3);
-    assert!(chart.add_parabolic_sar(0).is_some());
-    assert!(chart.add_supertrend(0, 14, 3.0).is_some());
-    assert_eq!(chart.add_ichimoku(0).len(), 5);
-    assert!(chart.add_cci(0, 14).is_some());
-    assert!(chart.add_rsi(0, 14).is_some());
-    assert_eq!(chart.add_macd(0, 12, 26, 9).len(), 3);
-    assert_eq!(chart.add_stochastic(0, 14, 3).len(), 2);
-    assert!(chart.add_atr(0, 14).is_some());
-    assert!(chart.add_vwap(0, Some(histogram)).is_some());
-    assert!(chart.add_obv(0, histogram).is_some());
-    assert!(chart.add_relative_volume(0, histogram, 5).is_some());
-    assert!(chart.add_cmf(0, histogram, 14).is_some());
-    assert!(chart.add_mfi(0, histogram, 14).is_some());
-    assert_eq!(chart.add_volume(0, histogram, 14).len(), 2);
-    assert_eq!(
-        chart
-            .indicator_bindings()
-            .into_iter()
-            .map(|binding| binding.kind)
-            .collect::<Vec<_>>(),
-        vec![
-            IndicatorKind::Sma { period: 10 },
-            IndicatorKind::Ema { period: 12 },
-            IndicatorKind::Bollinger {
-                period: 20,
-                deviation: 2.0,
-            },
-            IndicatorKind::Keltner {
-                period: 20,
-                multiplier: 2.0,
-            },
-            IndicatorKind::AdxDmi { period: 14 },
-            IndicatorKind::ParabolicSar,
-            IndicatorKind::SuperTrend {
-                period: 14,
-                multiplier: 3.0,
-            },
-            IndicatorKind::Ichimoku,
-            IndicatorKind::Cci { period: 14 },
-            IndicatorKind::Rsi { period: 14 },
-            IndicatorKind::Macd {
-                fast: 12,
-                slow: 26,
-                signal: 9,
-            },
-            IndicatorKind::Stochastic {
-                k_period: 14,
-                d_period: 3,
-            },
-            IndicatorKind::Atr { period: 14 },
-            IndicatorKind::Vwap,
-            IndicatorKind::Obv,
-            IndicatorKind::RelativeVolume { period: 5 },
-            IndicatorKind::Cmf { period: 14 },
-            IndicatorKind::Mfi { period: 14 },
-            IndicatorKind::Volume {
-                period: 14,
-                exponential: false,
-            },
-        ]
-    );
-
-    let point = |logical, price| DrawingPoint { logical, price };
-    let drawing_fixtures = [
-        (
-            DrawingKind::TrendLine,
-            vec![point(8.0, 100.0), point(24.0, 106.0)],
-        ),
-        (DrawingKind::HorizontalLine, vec![point(0.0, 103.0)]),
-        (DrawingKind::HorizontalRay, vec![point(20.0, 104.0)]),
-        (DrawingKind::VerticalLine, vec![point(32.0, 0.0)]),
-        (
-            DrawingKind::Rectangle,
-            vec![point(36.0, 101.0), point(48.0, 107.0)],
-        ),
-        (DrawingKind::Text, vec![point(52.0, 105.0)]),
-        (
-            DrawingKind::Brush,
-            vec![point(56.0, 102.0), point(60.0, 104.0), point(64.0, 103.0)],
-        ),
-        (
-            DrawingKind::Path,
-            vec![point(66.0, 102.0), point(70.0, 105.0), point(74.0, 104.0)],
-        ),
-        (
-            DrawingKind::LongPosition,
-            vec![point(76.0, 104.0), point(76.0, 108.0), point(76.0, 101.0)],
-        ),
-        (
-            DrawingKind::ShortPosition,
-            vec![point(84.0, 105.0), point(84.0, 101.0), point(84.0, 108.0)],
-        ),
-    ];
-    let drawing_kinds = drawing_fixtures.each_ref().map(|(kind, _)| *kind);
-    for (kind, points) in drawing_fixtures {
-        assert!(
-            chart.add_drawing(kind, 0, points, None).is_some(),
-            "{kind:?} fixture"
-        );
-    }
-
-    chart.time_scale.set_width(960.0);
-    chart.fit_content();
-    let initial = chart.build_frame();
-    assert_eq!(initial.panes.len(), chart.panes.len());
-    assert!(initial.panes.iter().all(|pane| pane.height > 0.0));
-    assert!(!initial.panes[0].main.is_empty());
-    assert!(!initial.panes[comparison_pane].main.is_empty());
-
-    chart.time_scale_start_scroll(400.0);
-    chart.time_scale_scroll_to(430.0);
-    chart.time_scale_end_scroll();
-    chart.time_scale_zoom_focused(480.0, 1.1);
-    chart.price_axis_start_scale(0, PriceScaleTarget::Right, 260.0);
-    chart.price_axis_scale_to(0, PriceScaleTarget::Right, 230.0);
-    chart.price_axis_end_scale(0, PriceScaleTarget::Right);
-    assert!(chart.set_crosshair_position(close[48], times[48], 0));
-
-    let mutated = chart.build_frame();
-    assert_eq!(mutated.panes.len(), initial.panes.len());
-    assert!(mutated.panes.iter().all(|pane| pane.height > 0.0));
-    assert!(!mutated.panes[0].main.is_empty());
-    assert!(!mutated.panes[comparison_pane].main.is_empty());
-    assert_eq!(
-        financial_series
-            .iter()
-            .map(|(id, expected)| {
-                chart
-                    .series
-                    .iter()
-                    .find(|series| series.id == *id)
-                    .map(|series| (series.kind, *expected))
-            })
-            .collect::<Vec<_>>(),
-        financial_series
-            .iter()
-            .map(|(_, expected)| Some((*expected, *expected)))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        chart
-            .drawings
-            .iter()
-            .map(|drawing| drawing.kind)
-            .collect::<Vec<_>>(),
-        drawing_kinds
-    );
-}
-
-#[test]
-fn core_studies_round_trip_together_in_v3_with_non_default_parameters() {
-    let times = (0..96).map(|row| row as f64 * 60.0).collect::<Vec<_>>();
-    let close = (0..96)
-        .map(|row| 100.0 + row as f64 * 0.3 + (row as f64 * 0.21).sin())
-        .collect::<Vec<_>>();
-    let high = close.iter().map(|value| value + 1.0).collect::<Vec<_>>();
-    let low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
-    let volume_values = (0..96)
-        .map(|row| 20.0 + (row % 7) as f64)
-        .collect::<Vec<_>>();
-    let install_sources = || {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        chart
-            .set_series_data(0, &times, &close, &high, &low, &close)
-            .unwrap();
-        let volume = chart.add_series(SeriesKind::Histogram);
-        chart
-            .set_series_data(
-                volume,
-                &times,
-                &volume_values,
-                &volume_values,
-                &volume_values,
-                &volume_values,
-            )
-            .unwrap();
-        (chart, volume)
-    };
-    let (mut chart, volume) = install_sources();
-    let kinds = [
-        IndicatorKind::Volume {
-            period: 7,
-            exponential: true,
-        },
-        IndicatorKind::SuperTrend {
-            period: 7,
-            multiplier: 2.5,
-        },
-        IndicatorKind::Keltner {
-            period: 9,
-            multiplier: 1.75,
-        },
-        IndicatorKind::Bollinger {
-            period: 8,
-            deviation: 1.5,
-        },
-        IndicatorKind::Macd {
-            fast: 5,
-            slow: 13,
-            signal: 4,
-        },
-        IndicatorKind::Stochastic {
-            k_period: 7,
-            d_period: 4,
-        },
-        IndicatorKind::AdxDmi { period: 8 },
-        IndicatorKind::Ichimoku,
-    ];
-    let mut original_outputs = Vec::new();
-    for (index, (kind, expected_outputs)) in kinds.iter().zip([2, 1, 3, 3, 3, 2, 3, 5]).enumerate()
-    {
-        let outputs = chart.add_indicator_kind(0, kind.clone(), (index == 0).then_some(volume));
-        assert_eq!(outputs.len(), expected_outputs, "{kind:?}");
-        original_outputs.push(outputs);
-    }
-    assert!(chart.set_indicator_output_style(
-        original_outputs[3][1],
-        IndicatorOutputStyle {
-            visible: false,
-            line_color: Some("#123456".into()),
-            ..Default::default()
-        }
-    ));
-    let original_bindings = chart.indicator_bindings();
-    let document = chart.export_state_json().unwrap();
-    let json: serde_json::Value = serde_json::from_str(&document).unwrap();
-    assert_eq!(json["schema_version"], 3);
-    assert_eq!(json["indicators"].as_array().unwrap().len(), kinds.len());
-
-    let (mut restored, restored_volume) = install_sources();
-    assert_eq!(restored_volume, volume);
-    restored.import_state_json(&document).unwrap();
-    let bindings = restored.indicator_bindings();
-    assert_eq!(bindings.len(), kinds.len());
-    for (index, ((kind, original), binding)) in kinds
-        .iter()
-        .zip(&original_bindings)
-        .zip(&bindings)
-        .enumerate()
-    {
-        assert_eq!(&binding.kind, kind, "study {index}");
-        assert_eq!(binding.outputs, original.outputs, "study {index}");
-        assert_eq!(binding.styles, original.styles, "study {index}");
-        assert_eq!(
-            binding.volume_source,
-            (index == 0).then_some(restored_volume),
-            "study {index}"
-        );
-        for &output in &original_outputs[index] {
-            let before = chart.data.series_data(output).unwrap();
-            let after = restored.data.series_data(output).unwrap();
-            assert_eq!(before.0, after.0, "output {output} timestamps");
-            for (left, right) in before.1.into_iter().zip(after.1) {
-                assert_eq!(left.len(), right.len(), "output {output} rows");
-                assert!(
-                    left.iter()
-                        .zip(right)
-                        .all(|(a, b)| a == b || a.is_nan() && b.is_nan()),
-                    "output {output} values"
-                );
-            }
-        }
-    }
-}
-
 #[test]
 fn series_kind_selects_canonical_scalar_storage_without_collapsing_flat_ohlc() {
     let mut chart = ChartEngine::new(800.0, 600.0, 1.0);
@@ -702,41 +177,6 @@ fn series_kind_selects_canonical_scalar_storage_without_collapsing_flat_ohlc() {
             .canonical_value_bytes,
         3 * std::mem::size_of::<f64>()
     );
-}
-
-#[test]
-fn rsi_output_aliases_source_time_and_keeps_sparse_runtime() {
-    let rows = 10_000;
-    let times = (0..rows).map(|row| row as f64 * 60.0).collect::<Vec<_>>();
-    let close = (0..rows)
-        .map(|row| 100.0 + (row as f64 * 0.01).sin())
-        .collect::<Vec<_>>();
-    let open = close.clone();
-    let high = close.iter().map(|value| value + 1.0).collect::<Vec<_>>();
-    let low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
-    let mut chart = ChartEngine::new(800.0, 600.0, 1.0);
-    chart
-        .set_series_data(0, &times, &open, &high, &low, &close)
-        .unwrap();
-    let source_memory = chart.memory_usage();
-    let output = chart.add_rsi(0, 14).unwrap();
-    let memory = chart.memory_usage();
-    let output_memory = chart.data_layer().series_memory_usage(output).unwrap();
-
-    assert_eq!(output_memory.rows, rows - 14);
-    assert_eq!(output_memory.owned_time_bytes, 0);
-    assert_eq!(output_memory.plot_index_bytes, 0);
-    assert_eq!(
-        output_memory.canonical_value_bytes,
-        (rows - 14) * std::mem::size_of::<f64>()
-    );
-    assert!(output_memory.aligned_time_view);
-    assert_eq!(
-        memory.data.merged_time_bytes,
-        source_memory.data.merged_time_bytes
-    );
-    assert!(memory.indicator_runtime_bytes < 4 * 1024);
-    assert_eq!(memory.indicator_transfer_capacity_bytes, 0);
 }
 
 #[test]
@@ -1982,246 +1422,6 @@ fn past_time_projection_labels_left_whitespace_without_creating_data() {
 }
 
 #[test]
-fn reset_style_to_defaults_preserves_runtime_view_and_semantic_state() {
-    let mut chart = ChartEngine::new(640.0, 400.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &[100.0, 101.0, 102.0, 103.0, 104.0],
-            &[101.0, 102.0, 103.0, 104.0, 105.0],
-            &[99.0, 100.0, 101.0, 102.0, 103.0],
-            &[100.5, 101.5, 102.5, 103.5, 104.5],
-        )
-        .unwrap();
-    chart.set_theme(ChartTheme::Light);
-    chart
-        .apply_options(
-            r##"{
-                "layout":{"background":{"color":"#123456"},"fontSize":20},
-                "grid":{"vertLines":{"visible":false,"color":"#abcdef"}},
-                "crosshair":{"vertLine":{"color":"#abcdef","width":4}},
-                "rightPriceScale":{"borderColor":"#abcdef","textColor":"#abcdef"},
-                "timeScale":{"borderColor":"#abcdef"},
-                "watermark":{"visible":true,"text":"KEEP","color":"#abcdef","fontSize":70}
-            }"##,
-        )
-        .unwrap();
-
-    chart.set_series_visible(0, false);
-    assert!(chart.series_apply_options_json(
-        0,
-        r##"{
-            "color":"#ff00ff",
-            "up_color":"#00ff00",
-            "line_width":7,
-            "line_style":2,
-            "price_line_color":"#ff00ff",
-            "title":"Primary",
-            "title_visible":false,
-            "countdown_visible":false
-        }"##,
-    ));
-    assert!(
-        chart.series_apply_price_format_json(
-            0,
-            r#"{"type":"price","precision":4,"min_move":0.0001}"#,
-        )
-    );
-
-    let rsi = chart.add_rsi(0, 2).expect("valid RSI");
-    assert!(chart.series_apply_options_json(
-        rsi,
-        r##"{
-            "color":"#ff0000",
-            "line_width":9,
-            "countdown_visible":true,
-            "title":"Custom RSI",
-            "title_visible":false
-        }"##,
-    ));
-
-    let feature = chart.add_feature_series(
-        FeatureSeriesKind::PrettyHistogram,
-        FeatureSeriesOptionsPatch {
-            color: Some(Color::rgb(1, 2, 3)),
-            line_width: Some(8.0),
-            base_price: Some(42.0),
-            width_percent: Some(37.0),
-            low_value: Some(-10.0),
-            high_value: Some(250.0),
-            ..FeatureSeriesOptionsPatch::default()
-        },
-    );
-
-    let mut footprint_options = FootprintSeriesOptions::default();
-    footprint_options.aggregation.tick_size = 0.5;
-    footprint_options.visual.cell_mode = FootprintCellMode::Delta;
-    footprint_options.visual.font_size = 19.0;
-    footprint_options.visual.text_color = Some(Color::rgb(1, 2, 3));
-    footprint_options.visual.show_bar_summary = false;
-    let footprint = chart
-        .add_footprint_series(footprint_options)
-        .expect("valid footprint options");
-
-    let drawing = chart
-        .add_drawing(
-            DrawingKind::TrendLine,
-            0,
-            vec![
-                DrawingPoint {
-                    logical: 0.0,
-                    price: 100.0,
-                },
-                DrawingPoint {
-                    logical: 3.0,
-                    price: 103.0,
-                },
-            ],
-            Some(r##"{"color":"#ff0000","width":4}"##),
-        )
-        .expect("valid drawing");
-    let drawing_before = chart.drawing_options_json(drawing).unwrap();
-
-    let named = chart
-        .add_price_scale(0, "custom", PriceScaleSide::Left, Some(0), true)
-        .unwrap();
-    assert!(chart.price_scale_apply_options_json(
-        0,
-        named,
-        r##"{
-            "mode":1,
-            "auto_scale":false,
-            "invert_scale":true,
-            "scale_margins":{"top":0.3,"bottom":0.2},
-            "align_labels":false,
-            "ticks_visible":true,
-            "entire_text_only":true,
-            "minimum_width":91,
-            "text_color":"#ff0000",
-            "bold_round_labels":false
-        }"##,
-    ));
-    chart.set_price_scale_visible_range_for(0, named, 90.0, 110.0);
-    let named_range = chart
-        .price_scale_visible_range_for(0, named)
-        .expect("named range");
-
-    chart.time_scale.set_width(640.0);
-    chart.set_bar_spacing(17.0);
-    chart.set_right_offset(4.25);
-
-    let panes_before = chart.panes.len();
-    let indicators_before = chart.indicators.len();
-    let data_before = chart.series_data(0);
-
-    chart.reset_style_to_defaults();
-
-    assert_eq!(chart.bar_spacing(), 17.0);
-    assert_eq!(chart.right_offset(), 4.25);
-    assert_eq!(chart.panes.len(), panes_before);
-    assert_eq!(chart.indicators.len(), indicators_before);
-    assert_eq!(chart.drawings().len(), 1);
-    assert_eq!(
-        chart.drawing_options_json(drawing).as_deref(),
-        Some(drawing_before.as_str())
-    );
-    assert_eq!(chart.series_data(0), data_before);
-
-    let options = chart.options.get();
-    assert_eq!(
-        options.layout.background.color,
-        aeris_charts_core::style::LIGHT_SURFACE_PRIMARY_CSS
-    );
-    assert_eq!(options.layout.font_size, 12.0);
-    assert!(!options.grid.vert_lines.visible);
-    assert_eq!(
-        options.grid.vert_lines.color,
-        aeris_charts_core::style::LIGHT_BORDER_DIVIDER_CSS
-    );
-    assert!(options.watermark.visible);
-    assert_eq!(options.watermark.text, "KEEP");
-    assert_eq!(options.watermark.color, "rgba(0, 0, 0, 0)");
-    assert_eq!(options.watermark.font_size, 48.0);
-    assert_eq!(options.right_price_scale.text_color, None);
-
-    let primary: serde_json::Value =
-        serde_json::from_str(&chart.series_options_json(0).unwrap()).unwrap();
-    assert_eq!(primary["up_color"], "");
-    assert_eq!(primary["line_width"], crate::frame::LINE_WIDTH);
-    assert_eq!(primary["line_style"], 0);
-    assert_eq!(primary["price_line_color"], "");
-    assert_eq!(primary["title"], "Primary");
-    assert_eq!(primary["visible"], false);
-    assert_eq!(primary["price_format"]["precision"], 4);
-    assert_eq!(primary["price_format"]["min_move"], 0.0001);
-    assert_eq!(primary["countdown_visible"], false);
-
-    let rsi_entry = chart.series_entry(rsi).unwrap();
-    assert_eq!(rsi_entry.line_color, None);
-    assert_eq!(rsi_entry.line_width, Some(2.0));
-    assert!(!rsi_entry.countdown_visible);
-    assert_eq!(rsi_entry.title, "Custom RSI");
-    assert!(rsi_entry.title_visible);
-    assert_eq!(
-        rsi_entry.threshold_region,
-        Some(SeriesThresholdRegion {
-            lower: 30.0,
-            upper: 70.0
-        })
-    );
-
-    let feature_options: serde_json::Value =
-        serde_json::from_str(&chart.feature_series_options_json(feature).unwrap()).unwrap();
-    assert_eq!(feature_options["line_width"], 2.0);
-    assert_ne!(feature_options["color"], "rgb(1, 2, 3)");
-    assert_eq!(feature_options["base_price"], 42.0);
-    assert_eq!(feature_options["width_percent"], 37.0);
-    assert_eq!(feature_options["low_value"], -10.0);
-    assert_eq!(feature_options["high_value"], 250.0);
-
-    let footprint_options = chart.footprint_series_options(footprint).unwrap();
-    assert_eq!(footprint_options.aggregation.tick_size, 0.5);
-    assert_eq!(footprint_options.visual.cell_mode, FootprintCellMode::Delta);
-    assert!(!footprint_options.visual.show_bar_summary);
-    assert_eq!(
-        footprint_options.visual.font_size,
-        FootprintVisualOptions::default().font_size
-    );
-    assert_eq!(footprint_options.visual.text_color, None);
-    assert_eq!(
-        footprint_options.visual.bid_color,
-        FootprintVisualOptions::default().bid_color
-    );
-    assert_eq!(
-        chart.series_entry(footprint).unwrap().price_format.min_move,
-        0.5
-    );
-
-    let named_options: serde_json::Value = serde_json::from_str(
-        &chart
-            .price_scale_options_json(0, named)
-            .expect("named scale options"),
-    )
-    .unwrap();
-    assert_eq!(named_options["mode"], 1);
-    assert_eq!(named_options["auto_scale"], false);
-    assert_eq!(named_options["invert_scale"], true);
-    assert_eq!(named_options["scale_margins"]["top"], 0.3);
-    assert_eq!(named_options["scale_margins"]["bottom"], 0.2);
-    assert_eq!(named_options["align_labels"], false);
-    assert_eq!(named_options["entire_text_only"], true);
-    assert_eq!(named_options["minimum_width"], 91.0);
-    assert_eq!(named_options["ticks_visible"], false);
-    assert_eq!(named_options["text_color"], serde_json::Value::Null);
-    assert_eq!(named_options["bold_round_labels"], true);
-    assert_eq!(
-        chart.price_scale_visible_range_for(0, named),
-        Some(named_range)
-    );
-}
-
-#[test]
 fn only_the_canonical_primary_series_owns_countdown_by_default() {
     let mut chart = ChartEngine::new(640.0, 400.0, 1.0);
     assert!(chart.series_entry(0).unwrap().countdown_visible);
@@ -2682,971 +1882,6 @@ fn indicator_source_can_stream_after_retention_trims_below_warmup() {
     }
 }
 
-fn add_test_indicator(
-    chart: &mut ChartEngine,
-    kind: &IndicatorKind,
-    volume: Option<SeriesId>,
-) -> Vec<SeriesId> {
-    chart.add_indicator_kind(
-        0,
-        kind.clone(),
-        matches!(
-            kind,
-            IndicatorKind::Vwap
-                | IndicatorKind::Obv
-                | IndicatorKind::RelativeVolume { .. }
-                | IndicatorKind::Cmf { .. }
-                | IndicatorKind::Mfi { .. }
-                | IndicatorKind::Volume { .. }
-        )
-        .then_some(volume)
-        .flatten(),
-    )
-}
-
-fn assert_indicator_binding_matches_full(chart: &ChartEngine, binding_index: usize) {
-    let binding = &chart.indicators[binding_index];
-    let (times, source) = chart.data.series_data(binding.source).unwrap();
-    let first_source = source[3]
-        .iter()
-        .position(|value| value.is_finite())
-        .unwrap_or(times.len());
-    let times = &times[first_source..];
-    let source = source.map(|column| &column[first_source..]);
-    let expected = match binding.kind {
-        IndicatorKind::Custom { .. } => return,
-        IndicatorKind::Sma { period } => vec![aeris_charts_indicators::sma(source[3], period)],
-        IndicatorKind::Ema { period } => vec![aeris_charts_indicators::ema(source[3], period)],
-        IndicatorKind::Vwma { period } => {
-            vec![aeris_charts_indicators::vwma(source[3], &[], period)]
-        }
-        IndicatorKind::Cci { period } => {
-            vec![aeris_charts_indicators::cci(
-                source[1], source[2], source[3], period,
-            )]
-        }
-        IndicatorKind::StochasticRsi {
-            rsi_period,
-            stochastic_period,
-        } => vec![aeris_charts_indicators::stochastic_rsi(
-            source[3],
-            rsi_period,
-            stochastic_period,
-        )],
-        IndicatorKind::Donchian { period } => {
-            let points = aeris_charts_indicators::donchian(source[1], source[2], period);
-            vec![
-                points.iter().map(|point| point.upper).collect(),
-                points.iter().map(|point| point.middle).collect(),
-                points.iter().map(|point| point.lower).collect(),
-            ]
-        }
-        IndicatorKind::PivotPoints { variant } => {
-            let points = aeris_charts_indicators::pivot_points(
-                times, source[0], source[1], source[2], source[3], variant,
-            );
-            vec![
-                points.iter().map(|point| point.pivot).collect(),
-                points.iter().map(|point| point.resistance_1).collect(),
-                points.iter().map(|point| point.support_1).collect(),
-                points.iter().map(|point| point.resistance_2).collect(),
-                points.iter().map(|point| point.support_2).collect(),
-            ]
-        }
-        IndicatorKind::Keltner { period, multiplier } => {
-            let points = aeris_charts_indicators::keltner(
-                source[1], source[2], source[3], period, multiplier,
-            );
-            vec![
-                points.iter().map(|point| point.upper).collect(),
-                points.iter().map(|point| point.middle).collect(),
-                points.iter().map(|point| point.lower).collect(),
-            ]
-        }
-        IndicatorKind::AdxDmi { period } => {
-            let points = aeris_charts_indicators::adx_dmi(source[1], source[2], source[3], period);
-            vec![
-                points.iter().map(|point| point.plus_di).collect(),
-                points.iter().map(|point| point.minus_di).collect(),
-                points.iter().map(|point| point.adx).collect(),
-            ]
-        }
-        IndicatorKind::ParabolicSar => {
-            vec![aeris_charts_indicators::parabolic_sar(source[1], source[2])]
-        }
-        IndicatorKind::SuperTrend { period, multiplier } => {
-            vec![aeris_charts_indicators::supertrend(
-                source[1], source[2], source[3], period, multiplier,
-            )]
-        }
-        IndicatorKind::Ichimoku => {
-            let points = aeris_charts_indicators::ichimoku(source[1], source[2], source[3]);
-            vec![
-                points.iter().map(|point| point.conversion).collect(),
-                points.iter().map(|point| point.base).collect(),
-                points.iter().map(|point| point.leading_a).collect(),
-                points.iter().map(|point| point.leading_b).collect(),
-                points.iter().map(|point| point.lagging).collect(),
-            ]
-        }
-        IndicatorKind::Bollinger { period, deviation } => {
-            let points = aeris_charts_indicators::bollinger(source[3], period, deviation);
-            vec![
-                points.iter().map(|point| point.upper).collect(),
-                points.iter().map(|point| point.middle).collect(),
-                points.iter().map(|point| point.lower).collect(),
-            ]
-        }
-        IndicatorKind::Rsi { period } => vec![aeris_charts_indicators::rsi(source[3], period)],
-        IndicatorKind::Macd { fast, slow, signal } => {
-            let points = aeris_charts_indicators::macd(source[3], fast, slow, signal);
-            vec![
-                points.iter().map(|point| point.macd).collect(),
-                points.iter().map(|point| point.signal).collect(),
-                points.iter().map(|point| point.histogram).collect(),
-            ]
-        }
-        IndicatorKind::Stochastic { k_period, d_period } => {
-            let points = aeris_charts_indicators::stochastic(
-                source[1], source[2], source[3], k_period, d_period,
-            );
-            vec![
-                points.iter().map(|point| point.k).collect(),
-                points.iter().map(|point| point.d).collect(),
-            ]
-        }
-        IndicatorKind::Atr { period } => vec![aeris_charts_indicators::atr(
-            source[1], source[2], source[3], period,
-        )],
-        IndicatorKind::Vwap => {
-            let volume = binding
-                .volume_source
-                .and_then(|id| chart.data.series_data(id))
-                .map(|(volume_times, values)| {
-                    let mut aligned = vec![1.0; times.len()];
-                    let mut volume_row = 0;
-                    for (source_row, &time) in times.iter().enumerate() {
-                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
-                            volume_row += 1;
-                        }
-                        if volume_times.get(volume_row) == Some(&time) {
-                            aligned[source_row] = values[3][volume_row];
-                        }
-                    }
-                    aligned
-                })
-                .unwrap_or_default();
-            vec![aeris_charts_indicators::vwap(
-                times, source[1], source[2], source[3], &volume,
-            )]
-        }
-        IndicatorKind::Obv | IndicatorKind::RelativeVolume { .. } => {
-            let volume = binding
-                .volume_source
-                .and_then(|id| chart.data.series_data(id))
-                .map(|(volume_times, values)| {
-                    let mut aligned = vec![0.0; times.len()];
-                    let mut volume_row = 0;
-                    for (source_row, &time) in times.iter().enumerate() {
-                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
-                            volume_row += 1;
-                        }
-                        if volume_times.get(volume_row) == Some(&time) {
-                            aligned[source_row] = values[3][volume_row];
-                        }
-                    }
-                    aligned
-                })
-                .unwrap_or_default();
-            vec![match binding.kind {
-                IndicatorKind::Obv => aeris_charts_indicators::obv(source[3], &volume),
-                IndicatorKind::RelativeVolume { period } => {
-                    let masked = volume
-                        .iter()
-                        .zip(source[3])
-                        .map(|(&v, &c)| if c.is_finite() { v } else { f64::NAN })
-                        .collect::<Vec<_>>();
-                    aeris_charts_indicators::relative_volume(&masked, period)
-                }
-                _ => unreachable!(),
-            }]
-        }
-        IndicatorKind::Cmf { period } => {
-            let volume = binding
-                .volume_source
-                .and_then(|id| chart.data.series_data(id))
-                .map(|(volume_times, values)| {
-                    let mut aligned = vec![0.0; times.len()];
-                    let mut volume_row = 0;
-                    for (source_row, &time) in times.iter().enumerate() {
-                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
-                            volume_row += 1;
-                        }
-                        if volume_times.get(volume_row) == Some(&time) {
-                            aligned[source_row] = values[3][volume_row];
-                        }
-                    }
-                    aligned
-                })
-                .unwrap_or_default();
-            vec![aeris_charts_indicators::cmf(
-                source[1], source[2], source[3], &volume, period,
-            )]
-        }
-        IndicatorKind::Mfi { period } => {
-            let volume = binding
-                .volume_source
-                .and_then(|id| chart.data.series_data(id))
-                .map(|(volume_times, values)| {
-                    let mut aligned = vec![0.0; times.len()];
-                    let mut volume_row = 0;
-                    for (source_row, &time) in times.iter().enumerate() {
-                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
-                            volume_row += 1;
-                        }
-                        if volume_times.get(volume_row) == Some(&time) {
-                            aligned[source_row] = values[3][volume_row];
-                        }
-                    }
-                    aligned
-                })
-                .unwrap_or_default();
-            vec![aeris_charts_indicators::mfi(
-                source[1], source[2], source[3], &volume, period,
-            )]
-        }
-        IndicatorKind::Volume {
-            period,
-            exponential,
-        } => {
-            let volume = binding
-                .volume_source
-                .and_then(|id| chart.data.series_data(id))
-                .map(|(volume_times, values)| {
-                    let mut aligned = vec![0.0; times.len()];
-                    let mut volume_row = 0;
-                    for (source_row, &time) in times.iter().enumerate() {
-                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
-                            volume_row += 1;
-                        }
-                        if volume_times.get(volume_row) == Some(&time) {
-                            aligned[source_row] = values[3][volume_row];
-                        }
-                    }
-                    aligned
-                })
-                .unwrap_or_default();
-            let masked = volume
-                .iter()
-                .zip(source[3])
-                .map(|(&v, &c)| if c.is_finite() { v } else { f64::NAN })
-                .collect::<Vec<_>>();
-            vec![
-                masked.iter().copied().map(Some).collect(),
-                if exponential {
-                    aeris_charts_indicators::ema(&masked, period)
-                } else {
-                    aeris_charts_indicators::sma(&masked, period)
-                },
-            ]
-        }
-        IndicatorKind::VwapBands {
-            reset,
-            standard_deviation,
-            percent,
-        } => {
-            let volume = binding
-                .volume_source
-                .and_then(|id| chart.data.series_data(id))
-                .map(|(volume_times, values)| {
-                    let mut aligned = vec![1.0; times.len()];
-                    let mut volume_row = 0;
-                    for (source_row, &time) in times.iter().enumerate() {
-                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
-                            volume_row += 1;
-                        }
-                        if volume_times.get(volume_row) == Some(&time) {
-                            aligned[source_row] = values[3][volume_row];
-                        }
-                    }
-                    aligned
-                })
-                .unwrap_or_default();
-            let points = aeris_charts_indicators::vwap_bands(
-                times,
-                source[1],
-                source[2],
-                source[3],
-                &volume,
-                aeris_charts_indicators::VwapBandsOptions {
-                    reset,
-                    standard_deviation,
-                    percent,
-                },
-            );
-            vec![
-                points.iter().map(|point| point.basis).collect(),
-                points.iter().map(|point| point.standard_upper).collect(),
-                points.iter().map(|point| point.standard_lower).collect(),
-                points.iter().map(|point| point.percent_upper).collect(),
-                points.iter().map(|point| point.percent_lower).collect(),
-            ]
-        }
-        IndicatorKind::Twap { reset } => vec![aeris_charts_indicators::twap(
-            times, source[1], source[2], source[3], reset,
-        )],
-        IndicatorKind::SqueezeMomentum {
-            bb_period,
-            bb_mult,
-            kc_period,
-            kc_mult,
-        } => {
-            let points = aeris_charts_indicators::squeeze_momentum(
-                source[1], source[2], source[3], bb_period, bb_mult, kc_period, kc_mult,
-            );
-            vec![
-                points.iter().map(|point| point.momentum).collect(),
-                points
-                    .iter()
-                    .map(|point| point.squeeze_on.map(|_| 0.0))
-                    .collect(),
-            ]
-        }
-        IndicatorKind::SwingPoints { .. }
-        | IndicatorKind::SessionLevels { .. }
-        | IndicatorKind::PreviousPeriodLevels { .. }
-        | IndicatorKind::OpeningRange { .. }
-        | IndicatorKind::AdrLevels { .. } => {
-            panic!(
-                "session and structural studies require calendar/annotation-aware reference fixtures"
-            )
-        }
-    };
-
-    for (&output, expected) in binding.outputs.iter().zip(expected) {
-        let from = expected
-            .iter()
-            .position(|value| value.is_some_and(|value| !value.is_nan()))
-            .unwrap_or(times.len());
-        let expected = times
-            .iter()
-            .copied()
-            .zip(expected)
-            .skip(from)
-            .map(|(time, value)| (time, value.unwrap_or(f64::NAN)))
-            .collect::<Vec<_>>();
-        let (actual_times, actual) = chart.data.series_data(output).unwrap();
-        assert_eq!(
-            actual_times.len(),
-            expected.len(),
-            "{:?} output {output:?} times count, source {}, from {from}",
-            binding.kind,
-            times.len()
-        );
-        assert_eq!(
-            actual_times,
-            expected.iter().map(|(time, _)| *time).collect::<Vec<_>>(),
-            "{kind:?} output {output:?}",
-            kind = binding.kind,
-            output = output,
-        );
-        assert_eq!(actual[3].len(), expected.len());
-        for (index, (&actual, (_, expected))) in actual[3].iter().zip(expected).enumerate() {
-            if expected.is_nan() {
-                assert!(
-                    actual.is_nan(),
-                    "{:?} row {index}: expected NaN, actual {actual}",
-                    binding.kind,
-                );
-            } else {
-                assert!(
-                    (actual - expected).abs() < 1e-10,
-                    "{:?} row {index}: {actual} != {expected}",
-                    binding.kind,
-                );
-            }
-        }
-    }
-}
-
-fn all_engine_indicator_kinds() -> Vec<IndicatorKind> {
-    vec![
-        IndicatorKind::Sma { period: 5 },
-        IndicatorKind::Ema { period: 5 },
-        IndicatorKind::Vwma { period: 5 },
-        IndicatorKind::Donchian { period: 5 },
-        IndicatorKind::Bollinger {
-            period: 5,
-            deviation: 2.0,
-        },
-        IndicatorKind::Rsi { period: 5 },
-        IndicatorKind::Macd {
-            fast: 3,
-            slow: 6,
-            signal: 4,
-        },
-        IndicatorKind::Stochastic {
-            k_period: 5,
-            d_period: 3,
-        },
-        IndicatorKind::Atr { period: 5 },
-        IndicatorKind::Vwap,
-        IndicatorKind::VwapBands {
-            reset: aeris_charts_indicators::VwapReset::Monthly,
-            standard_deviation: 1.0,
-            percent: 5.0,
-        },
-        IndicatorKind::Twap {
-            reset: aeris_charts_indicators::VwapReset::Session,
-        },
-        IndicatorKind::SqueezeMomentum {
-            bb_period: 5,
-            bb_mult: 2.0,
-            kc_period: 5,
-            kc_mult: 1.5,
-        },
-        IndicatorKind::Obv,
-        IndicatorKind::RelativeVolume { period: 5 },
-        IndicatorKind::Cmf { period: 5 },
-        IndicatorKind::Mfi { period: 5 },
-        IndicatorKind::Volume {
-            period: 5,
-            exponential: false,
-        },
-        IndicatorKind::Volume {
-            period: 5,
-            exponential: true,
-        },
-        IndicatorKind::PivotPoints {
-            variant: aeris_charts_indicators::PivotKind::Standard,
-        },
-        IndicatorKind::Keltner {
-            period: 5,
-            multiplier: 2.0,
-        },
-        IndicatorKind::AdxDmi { period: 5 },
-        IndicatorKind::ParabolicSar,
-        IndicatorKind::SuperTrend {
-            period: 5,
-            multiplier: 3.0,
-        },
-        IndicatorKind::Ichimoku,
-        IndicatorKind::Cci { period: 5 },
-        IndicatorKind::StochasticRsi {
-            rsi_period: 5,
-            stochastic_period: 5,
-        },
-    ]
-}
-
-/// English output labels are the persisted output names, and every language titles and labels
-/// every built-in study output with non-empty text.
-#[test]
-fn every_language_titles_and_labels_every_indicator_output() {
-    use aeris_charts_indicators::PivotKind;
-    let calendar = StudyCalendarPolicy::Utc;
-    let mut kinds = all_engine_indicator_kinds();
-    kinds.extend([
-        IndicatorKind::SwingPoints { left: 1, right: 1 },
-        IndicatorKind::SessionLevels { calendar },
-        IndicatorKind::OpeningRange {
-            duration_seconds: 3_600,
-            calendar,
-        },
-        IndicatorKind::AdrLevels {
-            period: 14,
-            calendar,
-        },
-    ]);
-    kinds.extend(
-        [
-            PreviousPeriod::Day,
-            PreviousPeriod::Week,
-            PreviousPeriod::Month,
-        ]
-        .map(|period| IndicatorKind::PreviousPeriodLevels { period, calendar }),
-    );
-    kinds.extend(
-        [
-            PivotKind::Fibonacci,
-            PivotKind::Camarilla,
-            PivotKind::Woodie,
-            PivotKind::DeMark,
-        ]
-        .map(|variant| IndicatorKind::PivotPoints { variant }),
-    );
-    for kind in &kinds {
-        let schema = ChartEngine::indicator_schema(kind);
-        for output in &schema.outputs {
-            assert_eq!(
-                indicator_output_label(kind, output.index, ChartLanguage::English),
-                output.name,
-                "{kind:?} output {}",
-                output.index
-            );
-        }
-        for language in ChartLanguage::ALL {
-            assert!(
-                !indicators::indicator_title(kind, language)
-                    .trim()
-                    .is_empty(),
-                "{kind:?} {language:?}"
-            );
-            for output in &schema.outputs {
-                assert!(
-                    !indicator_output_label(kind, output.index, language)
-                        .trim()
-                        .is_empty(),
-                    "{kind:?} output {} {language:?}",
-                    output.index
-                );
-                assert!(
-                    !indicators::indicator_output_title(kind, output.index, language)
-                        .trim()
-                        .is_empty(),
-                    "{kind:?} output {} {language:?}",
-                    output.index
-                );
-            }
-        }
-    }
-}
-
-/// A settled chart with swinging bars (strong legs confirm swing points) and a hidden volume
-/// series for volume-based studies.
-fn selectable_indicator_chart(kind: &IndicatorKind) -> (ChartEngine, Vec<SeriesId>) {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let volume = chart.add_series(SeriesKind::Histogram);
-    let count = 120;
-    let times = (0..count)
-        .map(|index| index as f64 * 3_600.0)
-        .collect::<Vec<_>>();
-    let close = (0..count)
-        .map(|index| 100.0 + (index as f64 * 0.35).sin() * 15.0 + index as f64 * 0.1)
-        .collect::<Vec<_>>();
-    let open = std::iter::once(close[0])
-        .chain(close.iter().copied())
-        .take(count)
-        .collect::<Vec<_>>();
-    let high = open
-        .iter()
-        .zip(&close)
-        .map(|(open, close)| open.max(*close) + 0.5)
-        .collect::<Vec<_>>();
-    let low = open
-        .iter()
-        .zip(&close)
-        .map(|(open, close)| open.min(*close) - 0.5)
-        .collect::<Vec<_>>();
-    let volumes = (0..count)
-        .map(|index| 10.0 + (index % 7) as f64)
-        .collect::<Vec<_>>();
-    chart
-        .set_series_data(0, &times, &open, &high, &low, &close)
-        .unwrap();
-    chart
-        .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
-        .unwrap();
-    chart.set_series_visible(volume, false);
-    let outputs = add_test_indicator(&mut chart, kind, Some(volume));
-    chart.time_scale.set_width(800.0);
-    chart.fit_content();
-    chart.build_frame();
-    (chart, outputs)
-}
-
-/// Pointer positions on geometry each output actually paints: the middle visible value of
-/// line/histogram outputs and the center of each annotation zone, stroke, and glyph.
-fn painted_indicator_points(chart: &ChartEngine, outputs: &[SeriesId]) -> Vec<(f64, f64)> {
-    use aeris_charts_render::draw_list::Prim;
-    let (from, to) = chart.visible_range_for_frame().unwrap();
-    let mut points = Vec::new();
-    for &id in outputs {
-        let Some(series) = chart.series_entry(id) else {
-            continue;
-        };
-        if !series.visible {
-            continue;
-        }
-        let pane = &chart.panes[series.pane_index];
-        let inside = |(x, y): (f64, f64)| {
-            x > 2.0
-                && x < chart.pane_w - 2.0
-                && y > pane.top + 2.0
-                && y < pane.top + pane.height - 2.0
-        };
-        if let Some((prims, hpr, vpr)) = chart.study_annotation_shapes(id) {
-            for prim in &prims {
-                let point = match prim {
-                    Prim::Rect { rect, .. } => (
-                        (f64::from(rect.x) + f64::from(rect.w) / 2.0) / hpr,
-                        (f64::from(rect.y) + f64::from(rect.h) / 2.0) / vpr,
-                    ),
-                    Prim::HLine { y, x0, x1, .. } => {
-                        (f64::from(x0 + x1) / 2.0 / hpr, f64::from(*y) / vpr)
-                    }
-                    Prim::Triangle { a, b, c, .. } => (
-                        f64::from(a[0] + b[0] + c[0]) / 3.0 / hpr,
-                        f64::from(a[1] + b[1] + c[1]) / 3.0 / vpr,
-                    ),
-                    _ => continue,
-                };
-                if inside(point) {
-                    points.push(point);
-                }
-            }
-        }
-        let offset = i64::from(series.bar_offset);
-        let plot = chart.data.plot(id);
-        let rows = plot
-            .visible_rows(from.saturating_sub(offset), to.saturating_sub(offset))
-            .filter(|&row| !plot.is_whitespace_row(row))
-            .collect::<Vec<_>>();
-        let Some(&row) = rows.get(rows.len() / 2) else {
-            continue;
-        };
-        let value = plot.value_at(
-            row,
-            aeris_charts_core::model::plot_list::PlotValueIndex::Close,
-        );
-        let point = (
-            chart
-                .logical_to_coordinate((plot.index_at(row).unwrap() + offset) as f64)
-                .unwrap(),
-            chart
-                .series_price_to_coordinate(id, value)
-                .unwrap_or(f64::NAN),
-        );
-        if point.1.is_finite() && inside(point) {
-            points.push(point);
-        }
-    }
-    points
-}
-
-#[test]
-fn every_indicator_is_selectable_on_its_painted_geometry() {
-    let mut kinds = all_engine_indicator_kinds();
-    kinds.push(IndicatorKind::SwingPoints { left: 2, right: 2 });
-    for kind in kinds {
-        let (mut chart, outputs) = selectable_indicator_chart(&kind);
-        let points = painted_indicator_points(&chart, &outputs);
-        assert!(
-            !points.is_empty(),
-            "{kind:?} paints no geometry in the fixture"
-        );
-        for (x, y) in points {
-            let hit = chart.hit_test_series(x, y);
-            assert!(
-                hit.is_some_and(|id| outputs.contains(&id)),
-                "{kind:?} is not selectable at ({x:.1}, {y:.1}): hit {hit:?}"
-            );
-            chart.set_selected_series(hit);
-            let pane = chart.series_entry(hit.unwrap()).unwrap().pane_index;
-            assert!(
-                !chart.selection_anchor_identities().is_empty()
-                    || !chart.study_selection_anchor_points(pane).is_empty(),
-                "{kind:?} shows no selection anchors"
-            );
-        }
-    }
-}
-
-#[test]
-fn band_and_threshold_fills_select_their_indicator_below_any_stroke() {
-    let (chart, outputs) = selectable_indicator_chart(&IndicatorKind::Bollinger {
-        period: 5,
-        deviation: 2.0,
-    });
-    let (from, to) = chart.visible_range_for_frame().unwrap();
-    let upper = chart.data.plot(outputs[0]);
-    let lower = chart.data.plot(outputs[2]);
-    let row = upper.visible_rows(from, to).nth(60).unwrap();
-    let x = chart
-        .logical_to_coordinate(upper.index_at(row).unwrap() as f64)
-        .unwrap();
-    let close = aeris_charts_core::model::plot_list::PlotValueIndex::Close;
-    let upper_y = chart
-        .series_price_to_coordinate(outputs[0], upper.value_at(row, close))
-        .unwrap();
-    let lower_y = chart
-        .series_price_to_coordinate(outputs[0], lower.value_at(row, close))
-        .unwrap();
-    // Between the band strokes, clear of both: the fill selects the band unless a candle is there.
-    let inside_y = upper_y + (lower_y - upper_y) * 0.1;
-    let hit = chart.hit_test_series(x, inside_y);
-    assert!(
-        hit.is_some_and(|id| outputs.contains(&id) || id == 0),
-        "{hit:?}"
-    );
-    let fill_only = (0..=40)
-        .map(|step| upper_y + (lower_y - upper_y) * f64::from(step) / 40.0)
-        .find(|&y| {
-            chart.hit_test_one_series(0, x, y).is_none()
-                && (y - upper_y).abs() > 6.0
-                && (y - lower_y).abs() > 6.0
-        })
-        .expect("a fill point clear of the candle");
-    assert!(
-        chart
-            .hit_test_series(x, fill_only)
-            .is_some_and(|id| outputs.contains(&id))
-    );
-
-    let (chart, outputs) = selectable_indicator_chart(&IndicatorKind::Rsi { period: 5 });
-    let rsi = outputs[0];
-    let pane = &chart.panes[chart.series_entry(rsi).unwrap().pane_index];
-    let band_top = chart.series_price_to_coordinate(rsi, 70.0).unwrap();
-    let band_bottom = chart.series_price_to_coordinate(rsi, 30.0).unwrap();
-    let away = (0..chart.pane_w as i32)
-        .map(f64::from)
-        .flat_map(|x| [(x, band_top + 2.0), (x, band_bottom - 2.0)])
-        .find(|&(x, y)| {
-            chart
-                .hit_test_one_series(rsi, x, y)
-                .is_some_and(|hit| hit.kind == crate::hit_test::SeriesHitKind::Fill)
-        })
-        .expect("a threshold band point away from the RSI line");
-    assert!(away.1 > pane.top && away.1 < pane.top + pane.height);
-    assert_eq!(chart.hit_test_series(away.0, away.1), Some(rsi));
-    assert_eq!(chart.hit_test_series(away.0, band_top - 20.0), None);
-}
-
-#[test]
-fn every_indicator_engine_path_matches_full_recomputation() {
-    let kinds = all_engine_indicator_kinds();
-    for kind in kinds {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let volume = chart.add_series(SeriesKind::Histogram);
-        let times = (0..40)
-            .map(|index| index as f64 * 3_600.0)
-            .collect::<Vec<_>>();
-        let close = (0..40)
-            .map(|index| 90.0 + index as f64 * 0.4)
-            .collect::<Vec<_>>();
-        let high = close.iter().map(|value| value + 2.0).collect::<Vec<_>>();
-        let low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
-        let volumes = (0..40).map(|index| (index % 7) as f64).collect::<Vec<_>>();
-        chart
-            .set_series_data(0, &times, &close, &high, &low, &close)
-            .unwrap();
-        chart
-            .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
-            .unwrap();
-        let outputs = add_test_indicator(&mut chart, &kind, Some(volume));
-        let binding = chart.indicators.len() - 1;
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        chart.update_series_bar(0, 40.0 * 3_600.0, [106.0, 108.0, 105.0, 107.0]);
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        let batch_times = (41..46).map(|index| index * 3_600).collect::<Vec<_>>();
-        let batch_close = (41..46)
-            .map(|index| 90.0 + index as f64 * 0.4)
-            .collect::<Vec<_>>();
-        let batch_high = batch_close
-            .iter()
-            .map(|value| value + 2.0)
-            .collect::<Vec<_>>();
-        let batch_low = batch_close
-            .iter()
-            .map(|value| value - 1.0)
-            .collect::<Vec<_>>();
-        chart.update_series_bars_sanitized(
-            0,
-            batch_times,
-            batch_close.clone(),
-            batch_high,
-            batch_low,
-            batch_close,
-        );
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        for replacement in 0..1_000 {
-            let close = 111.0 + replacement as f64 * 0.001;
-            chart.update_series_bar(0, 45.0 * 3_600.0, [close, close + 1.0, close - 1.0, close]);
-        }
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        chart.update_series_bar(0, 17.0 * 3_600.0, [99.0, 102.0, 97.0, 100.0]);
-        assert_indicator_binding_matches_full(&chart, binding);
-        chart.update_series_bar(0, 17.5 * 3_600.0, [98.0, 101.0, 96.0, 99.0]);
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        chart.series_pop(0, 7).unwrap();
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        let replacement_times = (0..31)
-            .map(|index| 86_400.0 + index as f64 * 1_800.0)
-            .collect::<Vec<_>>();
-        let replacement = (0..31)
-            .map(|index| 70.0 + index as f64 * 0.75)
-            .collect::<Vec<_>>();
-        let replacement_high = replacement
-            .iter()
-            .map(|value| value + 3.0)
-            .collect::<Vec<_>>();
-        let replacement_low = replacement
-            .iter()
-            .map(|value| value - 2.0)
-            .collect::<Vec<_>>();
-        chart
-            .set_series_data(
-                0,
-                &replacement_times,
-                &replacement,
-                &replacement_high,
-                &replacement_low,
-                &replacement,
-            )
-            .unwrap();
-        assert_indicator_binding_matches_full(&chart, binding);
-
-        assert!(chart.remove_series(0));
-        assert!(
-            outputs
-                .iter()
-                .all(|&output| chart.series_kind(output).is_none())
-        );
-        assert!(chart.indicators.is_empty());
-    }
-}
-
-#[test]
-fn every_indicator_engine_path_matches_fresh_engine_on_gap_mutations() {
-    let mut kinds = all_engine_indicator_kinds();
-    kinds.extend(
-        [
-            "swing_points",
-            "session_levels",
-            "previous_period_levels",
-            "opening_range",
-            "adr_levels",
-        ]
-        .into_iter()
-        .map(|name| IndicatorKind::schema_definition(name, 5, 2.0).unwrap()),
-    );
-    assert_eq!(
-        kinds.len(),
-        32,
-        "31 built-in variants with both Volume average modes"
-    );
-    // Rebuild each kind in a *different* engine, not merely via the dense
-    // formula used by assert_indicator_binding_matches_full.
-    for kind in kinds {
-        let mut times = (0..1050)
-            .map(|row| row as f64 * 3_600.0)
-            .collect::<Vec<_>>();
-        let mut close = (0..1050)
-            .map(|row| 90.0 + row as f64 * 0.05 + (row as f64 * 0.37).sin() * 2.0)
-            .collect::<Vec<_>>();
-        for row in [30, 75, 76, 1023, 1024, 1025] {
-            close[row] = f64::NAN;
-        }
-        let ohlc = |value: f64| {
-            if value.is_finite() {
-                [value - 0.35, value + 1.4, value - 1.2, value]
-            } else {
-                [f64::NAN; 4]
-            }
-        };
-        let open = close.iter().map(|&v| ohlc(v)[0]).collect::<Vec<_>>();
-        let high = close.iter().map(|&v| ohlc(v)[1]).collect::<Vec<_>>();
-        let low = close.iter().map(|&v| ohlc(v)[2]).collect::<Vec<_>>();
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let volume = chart.add_series(SeriesKind::Histogram);
-        let volumes = (0..1053)
-            .map(|row| (row % 7 + 1) as f64)
-            .collect::<Vec<_>>();
-        chart
-            .set_series_data(0, &times, &open, &high, &low, &close)
-            .unwrap();
-        chart
-            .set_series_data(
-                volume,
-                &times,
-                &volumes[..times.len()],
-                &volumes[..times.len()],
-                &volumes[..times.len()],
-                &volumes[..times.len()],
-            )
-            .unwrap();
-        let outputs = add_test_indicator(&mut chart, &kind, Some(volume));
-        assert!(!outputs.is_empty(), "{kind:?}");
-        let verify = |chart: &ChartEngine, times: &[f64], close: &[f64], stage: &str| {
-            let open = close.iter().map(|&v| ohlc(v)[0]).collect::<Vec<_>>();
-            let high = close.iter().map(|&v| ohlc(v)[1]).collect::<Vec<_>>();
-            let low = close.iter().map(|&v| ohlc(v)[2]).collect::<Vec<_>>();
-            let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-            let fresh_volume = fresh.add_series(SeriesKind::Histogram);
-            fresh
-                .set_series_data(0, times, &open, &high, &low, close)
-                .unwrap();
-            fresh
-                .set_series_data(
-                    fresh_volume,
-                    times,
-                    &volumes[..times.len()],
-                    &volumes[..times.len()],
-                    &volumes[..times.len()],
-                    &volumes[..times.len()],
-                )
-                .unwrap();
-            let expected = add_test_indicator(&mut fresh, &kind, Some(fresh_volume));
-            assert_eq!(outputs.len(), expected.len(), "{kind:?} {stage}");
-            for (&id, &reference) in outputs.iter().zip(&expected) {
-                let (actual_times, actual) = chart.data.series_data(id).unwrap();
-                let (expected_times, expected_values) = fresh.data.series_data(reference).unwrap();
-                assert_eq!(actual_times, expected_times, "{kind:?} {stage}");
-                assert_eq!(
-                    actual[3].len(),
-                    expected_values[3].len(),
-                    "{kind:?} {stage}"
-                );
-                for (row, (&a, &b)) in actual[3].iter().zip(expected_values[3]).enumerate() {
-                    assert!(
-                        (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-9 * b.abs().max(1.0),
-                        "{kind:?} {stage} output {id} row {row}: {a:?} != {b:?}"
-                    );
-                }
-            }
-        };
-        verify(&chart, &times, &close, "initial");
-        for (row, value) in [
-            (1050, 139.0),    // one-row append
-            (1051, f64::NAN), // append a gap
-            (1052, 140.0),    // cross the gap one row at a time
-        ] {
-            times.push(row as f64 * 3_600.0);
-            close.push(value);
-            assert!(
-                chart.update_series_bar(0, times[row], ohlc(value)),
-                "{kind:?} append row {row}"
-            );
-            assert!(
-                chart.update_series_bar(volume, times[row], [volumes[row]; 4]),
-                "{kind:?} volume append row {row}"
-            );
-            verify(&chart, &times, &close, "single append");
-        }
-        for (row, value, stage) in [
-            (1052, f64::NAN, "tip becomes whitespace"),
-            (1052, 140.0, "tip filled"),
-            (1030, f64::NAN, "historical gap created"),
-            (1030, 145.0, "historical gap filled"),
-            (1024, 143.0, "checkpoint gap filled"),
-            (1024, f64::NAN, "checkpoint gap restored"),
-        ] {
-            close[row] = value;
-            assert!(
-                chart.update_series_bar(0, times[row], ohlc(value)),
-                "{kind:?} {stage}"
-            );
-            verify(&chart, &times, &close, stage);
-        }
-    }
-}
-
 /// Source bars, a volume series on the same timestamps, and a volume series that skips every
 /// tenth history row, kept alongside the engine so a fresh engine can be loaded with the same data.
 struct LiveIndicatorFixture {
@@ -3693,6 +1928,83 @@ impl LiveIndicatorFixture {
         fixture.load();
         fixture.attach();
         fixture
+    }
+
+    /// Every kind at once, plus each derived price input and volume on its own timeline.
+    fn attach(&mut self) {
+        let kinds = all_engine_indicator_kinds();
+        let chart = &mut self.chart;
+        let mut outputs = kinds
+            .iter()
+            .map(|kind| add_test_indicator(chart, kind, Some(self.aligned_volume)))
+            .collect::<Vec<_>>();
+        for input in [
+            IndicatorInputSource::Hl2,
+            IndicatorInputSource::Hlc3,
+            IndicatorInputSource::Ohlc4,
+            IndicatorInputSource::Hlcc4,
+        ] {
+            outputs.push(chart.add_indicator_kind_with_input(
+                0,
+                input,
+                IndicatorKind::Sma { period: 5 },
+                None,
+            ));
+        }
+        outputs.push(chart.add_indicator_kind(
+            0,
+            IndicatorKind::Volume {
+                period: 5,
+                exponential: false,
+            },
+            Some(self.sparse_volume),
+        ));
+        outputs.push(chart.add_indicator_kind_with_input(
+            0,
+            IndicatorInputSource::Hlc3,
+            IndicatorKind::Volume {
+                period: 5,
+                exponential: true,
+            },
+            Some(self.sparse_volume),
+        ));
+        assert!(outputs.iter().all(|outputs| !outputs.is_empty()));
+        self.outputs = outputs;
+    }
+
+    fn assert_matches_fresh_engine(&self, stage: &str) {
+        let mut fresh = Self {
+            chart: ChartEngine::new(800.0, 500.0, 1.0),
+            aligned_volume: 0,
+            sparse_volume: 0,
+            times: self.times.clone(),
+            bars: self.bars.clone(),
+            volumes: self.volumes.clone(),
+            sparse_rows: self.sparse_rows.clone(),
+            outputs: Vec::new(),
+        };
+        fresh.load();
+        fresh.attach();
+        for (live, expected) in self.outputs.iter().zip(&fresh.outputs) {
+            for (&id, &reference) in live.iter().zip(expected) {
+                let kind = &self
+                    .chart
+                    .indicators
+                    .iter()
+                    .find(|binding| binding.outputs.contains(&id))
+                    .unwrap()
+                    .kind;
+                let (actual_times, actual) = self.chart.data.series_data(id).unwrap();
+                let (expected_times, values) = fresh.chart.data.series_data(reference).unwrap();
+                assert_eq!(actual_times, expected_times, "{kind:?} {stage} output {id}");
+                for (row, (&a, &b)) in actual[3].iter().zip(values[3]).enumerate() {
+                    assert!(
+                        (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+                        "{kind:?} {stage} output {id} row {row}: {a:?} != {b:?}"
+                    );
+                }
+            }
+        }
     }
 
     fn load(&mut self) {
@@ -3743,48 +2055,6 @@ impl LiveIndicatorFixture {
             .unwrap();
     }
 
-    /// Every kind at once, plus each derived price input and volume on its own timeline.
-    fn attach(&mut self) {
-        let mut kinds = all_engine_indicator_kinds();
-        kinds.extend(
-            [
-                "swing_points",
-                "session_levels",
-                "previous_period_levels",
-                "opening_range",
-            ]
-            .into_iter()
-            .map(|name| IndicatorKind::schema_definition(name, 5, 2.0).unwrap()),
-        );
-        let chart = &mut self.chart;
-        let mut outputs = kinds
-            .iter()
-            .map(|kind| add_test_indicator(chart, kind, Some(self.aligned_volume)))
-            .collect::<Vec<_>>();
-        for input in [
-            IndicatorInputSource::Hl2,
-            IndicatorInputSource::Hlc3,
-            IndicatorInputSource::Ohlc4,
-            IndicatorInputSource::Hlcc4,
-        ] {
-            outputs.push(chart.add_indicator_kind_with_input(
-                0,
-                input,
-                IndicatorKind::Sma { period: 5 },
-                None,
-            ));
-        }
-        outputs.push(chart.add_indicator_kind(0, IndicatorKind::Obv, Some(self.sparse_volume)));
-        outputs.push(chart.add_indicator_kind_with_input(
-            0,
-            IndicatorInputSource::Hlc3,
-            IndicatorKind::Vwap,
-            Some(self.sparse_volume),
-        ));
-        assert!(outputs.iter().all(|outputs| !outputs.is_empty()));
-        self.outputs = outputs;
-    }
-
     /// Write one row to the source and then to both volume series, as a host feeding one
     /// stream does.
     fn write(&mut self, row: usize, bar: [f64; 4], volume: f64) {
@@ -3807,41 +2077,6 @@ impl LiveIndicatorFixture {
         }
     }
 
-    fn assert_matches_fresh_engine(&self, stage: &str) {
-        let mut fresh = Self {
-            chart: ChartEngine::new(800.0, 500.0, 1.0),
-            aligned_volume: 0,
-            sparse_volume: 0,
-            times: self.times.clone(),
-            bars: self.bars.clone(),
-            volumes: self.volumes.clone(),
-            sparse_rows: self.sparse_rows.clone(),
-            outputs: Vec::new(),
-        };
-        fresh.load();
-        fresh.attach();
-        for (live, expected) in self.outputs.iter().zip(&fresh.outputs) {
-            for (&id, &reference) in live.iter().zip(expected) {
-                let kind = &self
-                    .chart
-                    .indicators
-                    .iter()
-                    .find(|binding| binding.outputs.contains(&id))
-                    .unwrap()
-                    .kind;
-                let (actual_times, actual) = self.chart.data.series_data(id).unwrap();
-                let (expected_times, values) = fresh.chart.data.series_data(reference).unwrap();
-                assert_eq!(actual_times, expected_times, "{kind:?} {stage} output {id}");
-                for (row, (&a, &b)) in actual[3].iter().zip(values[3]).enumerate() {
-                    assert!(
-                        (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-9 * b.abs().max(1.0),
-                        "{kind:?} {stage} output {id} row {row}: {a:?} != {b:?}"
-                    );
-                }
-            }
-        }
-    }
-
     /// Indicator source rows read and the largest output LOD rewrite of the last update.
     fn work(&self) -> (usize, usize) {
         let lod_nodes = self
@@ -3853,806 +2088,6 @@ impl LiveIndicatorFixture {
             .unwrap();
         (self.chart.last_indicator_work_rows(), lod_nodes)
     }
-}
-
-#[test]
-fn engine_live_updates_with_every_kind_attached_do_bounded_work_and_match_a_fresh_engine() {
-    let mut work = Vec::new();
-    for rows in [4_096, 65_536] {
-        let mut fixture = LiveIndicatorFixture::new(rows);
-        let row = rows;
-        fixture.write(row, LiveIndicatorFixture::bar(row), 333.0);
-        let append = fixture.work();
-        let [open, high, low, close] = LiveIndicatorFixture::bar(row);
-        fixture.write(row, [open, high + 0.75, low - 0.5, close + 0.25], 444.0);
-        let replace = fixture.work();
-        work.push((rows, append, replace));
-        if rows == 4_096 {
-            fixture.assert_matches_fresh_engine("live tip");
-            // A historical volume sample at a timestamp the sparse series did not have shifts
-            // every later sparse volume row; the aligned rows before it must stay unchanged.
-            fixture.write(rows - 7, LiveIndicatorFixture::bar(rows - 7), 555.0);
-            fixture.assert_matches_fresh_engine("historical sparse volume insert");
-        }
-    }
-    let (_, small_append, small_replace) = work[0];
-    let (_, large_append, large_replace) = work[1];
-    assert_eq!(
-        (small_append.0, small_replace.0),
-        (large_append.0, large_replace.0),
-        "indicator source rows read per live update grow with history: {work:?}"
-    );
-    assert!(
-        large_append.1 <= 16 && large_replace.1 <= 16,
-        "an output series was rewritten beyond its tail: {work:?}"
-    );
-}
-
-#[test]
-fn every_indicator_binding_matches_fresh_engine_on_flat_runs_after_large_moves() {
-    // Large $1M and $100 moves followed by exact flat runs (one straddling the 1,024-row
-    // checkpoint), $1M prices with 1e-7 moves, near-flat and alternating runs, single- and
-    // multi-row gaps. Half-ranges are dyadic so flat closes keep exactly flat midpoints while
-    // the range and volume change on every row; a running window sum leaves residue here.
-    const N: usize = 1_100;
-    let mut seed = 0x9e37_79b9_u64;
-    let mut next = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    let mut close = 1e6;
-    let mut bars = Vec::with_capacity(N + 3);
-    let mut volumes = Vec::with_capacity(N + 3);
-    for row in 0..N + 3 {
-        let unit = (next() >> 11) as f64 / (1_u64 << 53) as f64 * 2.0 - 1.0;
-        let tick = (next() % 11) as f64 - 5.0;
-        close = match row {
-            0..150 => close + unit * 5_000.0,
-            300..450 => 1e6 + tick * 1e-7,
-            450..600 => (if row == 450 { 100.0 } else { close } + unit * 5.0).max(25.0),
-            600..750 => 100.0 + tick * 1e-8,
-            750..900 => 100.0 + if row % 2 == 0 { 1.0 } else { -1.0 },
-            900..960 => (if row == 900 { 1e6 } else { close }) + unit * 5_000.0,
-            _ => close,
-        };
-        let half = 0.25
-            * (1 + next()
-                % match row {
-                    0..150 | 900..960 => 3_600,
-                    450..600 => 40,
-                    _ => 8,
-                }) as f64;
-        bars.push([close, close + half, close - half, close]);
-        volumes.push(if row % 29 == 0 {
-            0.0
-        } else if next() % 50 == 0 {
-            1e6
-        } else {
-            (1 + next() % 1_000) as f64
-        });
-    }
-    for row in [200, 640, 641, 1_019, 1_020, 1_021, 1_022, 1_023, 1_060] {
-        bars[row] = [f64::NAN; 4];
-    }
-    let times = (0..N + 3)
-        .map(|row| row as f64 * 3_600.0)
-        .collect::<Vec<_>>();
-    let column = |rows: usize, index: usize| bars[..rows].iter().map(|bar| bar[index]).collect();
-    let install = |rows: usize, kind: &IndicatorKind| {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let volume = chart.add_series(SeriesKind::Histogram);
-        let [open, high, low, close]: [Vec<f64>; 4] =
-            std::array::from_fn(|index| column(rows, index));
-        chart
-            .set_series_data(0, &times[..rows], &open, &high, &low, &close)
-            .unwrap();
-        let v = &volumes[..rows];
-        chart
-            .set_series_data(volume, &times[..rows], v, v, v, v)
-            .unwrap();
-        let outputs = add_test_indicator(&mut chart, kind, Some(volume));
-        (chart, volume, outputs)
-    };
-    for kind in all_engine_indicator_kinds() {
-        let (mut chart, volume, outputs) = install(N, &kind);
-        for rows in N + 1..=N + 3 {
-            let row = rows - 1;
-            assert!(
-                chart.update_series_bar(0, times[row], bars[row]),
-                "{kind:?}"
-            );
-            assert!(
-                chart.update_series_bar(volume, times[row], [volumes[row]; 4]),
-                "{kind:?}"
-            );
-            let (fresh, _, expected) = install(rows, &kind);
-            for (&id, &reference) in outputs.iter().zip(&expected) {
-                let (_, actual) = chart.data.series_data(id).unwrap();
-                let (_, wanted) = fresh.data.series_data(reference).unwrap();
-                assert_eq!(actual[3].len(), wanted[3].len(), "{kind:?} rows {rows}");
-                for (index, (&a, &b)) in actual[3].iter().zip(wanted[3]).enumerate() {
-                    assert!(
-                        (a.is_nan() && b.is_nan())
-                            || (a - b).abs() <= 1e-12_f64.max(1e-9 * b.abs()),
-                        "{kind:?} rows {rows} output {id} point {index}: binding {a:e} != fresh {b:e}"
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn every_scalar_indicator_trims_leading_whitespace_and_repairs_before_its_start() {
-    for kind in all_engine_indicator_kinds() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let volume = chart.add_series(SeriesKind::Histogram);
-        let times = (0..80).map(|i| i as f64 * 60.0).collect::<Vec<_>>();
-        let mut values = (0..80).map(|i| 100.0 + i as f64).collect::<Vec<_>>();
-        let volumes = (0..80).map(|i| 10.0 + i as f64).collect::<Vec<_>>();
-        values[..3].fill(f64::NAN);
-        values[35] = f64::NAN;
-        chart
-            .set_series_data(0, &times, &values, &values, &values, &values)
-            .unwrap();
-        chart
-            .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
-            .unwrap();
-        let outputs = add_test_indicator(&mut chart, &kind, Some(volume));
-        let binding = chart.indicators.len() - 1;
-        let mut without_leading = ChartEngine::new(800.0, 500.0, 1.0);
-        let volume_without_leading = without_leading.add_series(SeriesKind::Histogram);
-        without_leading
-            .set_series_data(
-                0,
-                &times[3..],
-                &values[3..],
-                &values[3..],
-                &values[3..],
-                &values[3..],
-            )
-            .unwrap();
-        without_leading
-            .set_series_data(
-                volume_without_leading,
-                &times[3..],
-                &volumes[3..],
-                &volumes[3..],
-                &volumes[3..],
-                &volumes[3..],
-            )
-            .unwrap();
-        let oracle = add_test_indicator(&mut without_leading, &kind, Some(volume_without_leading));
-        for (&actual, &expected) in outputs.iter().zip(&oracle) {
-            let (actual_times, actual_values) = chart.data.series_data(actual).unwrap();
-            let (expected_times, expected_values) =
-                without_leading.data.series_data(expected).unwrap();
-            assert_eq!(actual_times, expected_times, "{kind:?}");
-            for (&a, &b) in actual_values[3].iter().zip(expected_values[3]) {
-                assert!(
-                    (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-9,
-                    "{kind:?}: {a} != {b}"
-                );
-            }
-        }
-        let check = |chart: &ChartEngine| {
-            assert_indicator_binding_matches_full(chart, binding);
-            for &id in &outputs {
-                let (_, columns) = chart.data.series_data(id).unwrap();
-                assert!(columns[3].first().is_none_or(|v| !v.is_nan()), "{kind:?}");
-            }
-        };
-        check(&chart);
-        for (row, value) in [(0, 101.0), (1, 102.0), (3, f64::NAN), (4, 105.0)] {
-            assert!(
-                chart.update_series_bar(0, times[row], [value; 4]),
-                "{kind:?}"
-            );
-            check(&chart);
-        }
-    }
-}
-
-#[test]
-fn swing_and_session_outputs_trim_like_a_source_without_leading_gaps() {
-    let times = (0..100).map(|i| i as f64 * 1_800.0).collect::<Vec<_>>();
-    let mut values = (0..100)
-        .map(|i| 100.0 + i as f64 * 0.02 + (i as f64 * 0.9).sin() * 3.0)
-        .collect::<Vec<_>>();
-    values[..4].fill(f64::NAN);
-    values[27] = f64::NAN;
-    let kinds = [
-        IndicatorKind::SwingPoints { left: 1, right: 1 },
-        IndicatorKind::SessionLevels {
-            calendar: StudyCalendarPolicy::Utc,
-        },
-        IndicatorKind::PreviousPeriodLevels {
-            period: PreviousPeriod::Day,
-            calendar: StudyCalendarPolicy::Utc,
-        },
-        IndicatorKind::OpeningRange {
-            duration_seconds: 3_600,
-            calendar: StudyCalendarPolicy::Utc,
-        },
-    ];
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(0, &times, &values, &values, &values, &values)
-        .unwrap();
-    fresh
-        .set_series_data(
-            0,
-            &times[4..],
-            &values[4..],
-            &values[4..],
-            &values[4..],
-            &values[4..],
-        )
-        .unwrap();
-    for kind in kinds {
-        let outputs = chart.add_indicator_kind(0, kind.clone(), None);
-        let oracle = fresh.add_indicator_kind(0, kind.clone(), None);
-        for (&output, &expected) in outputs.iter().zip(oracle.iter()) {
-            let (actual_times, actual_values) = chart.data.series_data(output).unwrap();
-            let (expected_times, expected_values) = fresh.data.series_data(expected).unwrap();
-            assert_eq!(actual_times, expected_times, "{kind:?}");
-            assert!(actual_values[3].first().is_none_or(|value| !value.is_nan()));
-            for (&a, &b) in actual_values[3].iter().zip(expected_values[3]) {
-                assert!(
-                    (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-9,
-                    "{kind:?}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn built_in_and_custom_studies_share_trim_gap_and_chained_repair_semantics() {
-    struct Formula(&'static str);
-    impl CustomStudyRuntime for Formula {
-        fn compute(
-            &mut self,
-            input: CustomStudyInput<'_>,
-            out: &mut [Vec<f64>],
-        ) -> Result<(), CustomStudyFault> {
-            const PERIOD: usize = 3;
-            for row in input.from..input.times.len() {
-                let valid = input.close[..=row]
-                    .iter()
-                    .copied()
-                    .filter(|value| value.is_finite())
-                    .collect::<Vec<_>>();
-                let value = match self.0 {
-                    "sma"
-                        if row + 1 >= PERIOD
-                            && input.close[row + 1 - PERIOD..=row]
-                                .iter()
-                                .all(|value| value.is_finite()) =>
-                    {
-                        valid[valid.len() - PERIOD..].iter().sum::<f64>() / PERIOD as f64
-                    }
-                    "ema" if input.close[row].is_finite() && valid.len() >= PERIOD => {
-                        let mut average = valid[..PERIOD].iter().sum::<f64>() / PERIOD as f64;
-                        for &price in &valid[PERIOD..] {
-                            average += (price - average) * (2.0 / (PERIOD as f64 + 1.0));
-                        }
-                        average
-                    }
-                    "rsi" if input.close[row].is_finite() && valid.len() > PERIOD => {
-                        let changes = valid
-                            .windows(2)
-                            .map(|pair| pair[1] - pair[0])
-                            .collect::<Vec<_>>();
-                        let mut gain = changes[..PERIOD]
-                            .iter()
-                            .map(|change| change.max(0.0))
-                            .sum::<f64>()
-                            / PERIOD as f64;
-                        let mut loss = changes[..PERIOD]
-                            .iter()
-                            .map(|change| (-change).max(0.0))
-                            .sum::<f64>()
-                            / PERIOD as f64;
-                        for &change in &changes[PERIOD..] {
-                            gain = (gain * (PERIOD - 1) as f64 + change.max(0.0)) / PERIOD as f64;
-                            loss =
-                                (loss * (PERIOD - 1) as f64 + (-change).max(0.0)) / PERIOD as f64;
-                        }
-                        if loss == 0.0 {
-                            if gain == 0.0 { 50.0 } else { 100.0 }
-                        } else {
-                            100.0 - 100.0 / (1.0 + gain / loss)
-                        }
-                    }
-                    _ => f64::NAN,
-                };
-                out[0].push(value);
-            }
-            Ok(())
-        }
-    }
-
-    fn build(times: &[f64], values: &[f64]) -> (ChartEngine, Vec<SeriesId>) {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        for formula in ["sma", "ema", "rsi"] {
-            chart
-                .register_custom_study(
-                    CustomStudyDefinition {
-                        type_id: format!("trim.{formula}"),
-                        version: 1,
-                        title: formula.into(),
-                        parameters: vec![],
-                        outputs: vec![CustomStudyOutput {
-                            name: formula.into(),
-                            plot: CustomStudyPlot::Line,
-                            pane: CustomStudyPane::Price,
-                            default_style: IndicatorOutputStyle::default(),
-                        }],
-                        uses_volume: false,
-                    },
-                    Box::new(move |_| Ok(Box::new(Formula(formula)))),
-                )
-                .unwrap();
-        }
-        chart
-            .set_series_data(0, times, values, values, values, values)
-            .unwrap();
-        let built = [
-            chart.add_sma(0, 3).unwrap(),
-            chart.add_ema(0, 3).unwrap(),
-            chart.add_rsi(0, 3).unwrap(),
-        ];
-        let custom = ["sma", "ema", "rsi"].map(|name| {
-            chart
-                .add_custom_study(
-                    &format!("trim.{name}"),
-                    0,
-                    IndicatorInputSource::Close,
-                    None,
-                    CustomStudyParams::new(),
-                )
-                .unwrap()[0]
-        });
-        let mut outputs = built.into_iter().chain(custom).collect::<Vec<_>>();
-        for (upstream, downstream) in [(1, 2), (2, 0), (0, 1)] {
-            let mut chains = Vec::new();
-            for source in [built[upstream], custom[upstream]] {
-                chains.push(match downstream {
-                    0 => chart.add_sma(source, 3).unwrap(),
-                    1 => chart.add_ema(source, 3).unwrap(),
-                    _ => chart.add_rsi(source, 3).unwrap(),
-                });
-                chains.push(
-                    chart
-                        .add_custom_study(
-                            &format!("trim.{}", ["sma", "ema", "rsi"][downstream]),
-                            source,
-                            IndicatorInputSource::Close,
-                            None,
-                            CustomStudyParams::new(),
-                        )
-                        .unwrap()[0],
-                );
-            }
-            outputs.extend(chains);
-        }
-        (chart, outputs)
-    }
-
-    fn verify(chart: &ChartEngine, outputs: &[SeriesId]) {
-        let (times, columns) = chart.data.series_data(0).unwrap();
-        let input_times = times.iter().map(|&time| time as f64).collect::<Vec<_>>();
-        let (fresh, fresh_outputs) = build(&input_times, columns[3]);
-        for (&output, &reference) in outputs.iter().zip(&fresh_outputs) {
-            let (actual_times, actual_values) = chart.data.series_data(output).unwrap();
-            let (fresh_times, fresh_values) = fresh.data.series_data(reference).unwrap();
-            assert_eq!(actual_times, fresh_times, "stale times on {output}");
-            assert_eq!(actual_values[3].len(), fresh_values[3].len());
-            assert!(actual_values[3].first().is_none_or(|value| !value.is_nan()));
-            for (&actual, &expected) in actual_values[3].iter().zip(fresh_values[3]) {
-                assert!(
-                    (actual.is_nan() && expected.is_nan()) || (actual - expected).abs() < 1e-9,
-                    "{output}: {actual} != {expected}"
-                );
-            }
-        }
-        for i in 0..3 {
-            let (built_times, built_values) = chart.data.series_data(outputs[i]).unwrap();
-            let (custom_times, custom_values) = chart.data.series_data(outputs[i + 3]).unwrap();
-            assert_eq!(built_times, custom_times);
-            for (&a, &b) in built_values[3].iter().zip(custom_values[3]) {
-                assert!((a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-9);
-            }
-        }
-        for chains in outputs[6..].as_chunks::<4>().0 {
-            let (reference_times, reference_values) = chart.data.series_data(chains[0]).unwrap();
-            assert!(!reference_times.is_empty(), "chain unexpectedly blank");
-            for &id in &chains[1..] {
-                let (times, values) = chart.data.series_data(id).unwrap();
-                assert_eq!(times, reference_times, "chain {id} times");
-                for (&a, &b) in values[3].iter().zip(reference_values[3]) {
-                    assert!((a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-9);
-                }
-            }
-        }
-    }
-
-    let times = (0..60).map(|i| i as f64 * 60.0).collect::<Vec<_>>();
-    let mut values = (0..60)
-        .map(|i| 100.0 + i as f64 * 0.2 + (i as f64 * 0.53).sin())
-        .collect::<Vec<_>>();
-    values[..3].fill(f64::NAN);
-    values[23] = f64::NAN;
-    let (mut chart, outputs) = build(&times, &values);
-    verify(&chart, &outputs);
-    assert!(chart.update_series_bar(0, 3600.0, [125.0; 4]));
-    verify(&chart, &outputs);
-    assert!(chart.update_series_bar(0, 3600.0, [126.0; 4]));
-    verify(&chart, &outputs);
-    for (row, value) in [(0, 100.0), (2, 102.0), (3, f64::NAN), (3, 103.0)] {
-        assert!(chart.update_series_bar(0, times[row], [value; 4]));
-        verify(&chart, &outputs);
-    }
-    chart
-        .set_series_data(0, &times, &values, &values, &values, &values)
-        .unwrap();
-    verify(&chart, &outputs);
-    assert!(chart.set_series_max_points(0, Some(30)));
-    verify(&chart, &outputs);
-}
-
-#[test]
-fn every_scalar_engine_binding_keeps_gap_rows_blank_after_repair() {
-    for kind in all_engine_indicator_kinds() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let volume_id = chart.add_series(SeriesKind::Histogram);
-        let n = 1100;
-        let times = (0..n).map(|row| row as f64 * 3_600.0).collect::<Vec<_>>();
-        let mut close = (0..n)
-            .map(|row| 100.0 + row as f64 * 0.04 + (row as f64 * 0.43).sin() * 2.0)
-            .collect::<Vec<_>>();
-        let mut high = close.iter().map(|v| v + 1.0).collect::<Vec<_>>();
-        let mut low = close.iter().map(|v| v - 1.0).collect::<Vec<_>>();
-        let volumes = (0..n).map(|row| (row % 11 + 1) as f64).collect::<Vec<_>>();
-        for row in (70..72).chain(1023..1026) {
-            close[row] = f64::NAN;
-            high[row] = f64::NAN;
-            low[row] = f64::NAN;
-        }
-        chart
-            .set_series_data(0, &times, &close, &high, &low, &close)
-            .unwrap();
-        chart
-            .set_series_data(volume_id, &times, &volumes, &volumes, &volumes, &volumes)
-            .unwrap();
-        let outputs = add_test_indicator(&mut chart, &kind, Some(volume_id));
-        assert!(!outputs.is_empty(), "{kind:?}");
-        let binding = chart.indicators.len() - 1;
-        let check = |chart: &ChartEngine, gaps: &[usize]| {
-            assert_indicator_binding_matches_full(chart, binding);
-            for &output in &outputs {
-                let (output_times, values) = chart.data.series_data(output).unwrap();
-                for &row in gaps {
-                    let pos = output_times
-                        .iter()
-                        .position(|&time| time == times[row] as i64)
-                        .expect("interior gap time remains aligned");
-                    assert!(values[3][pos].is_nan(), "{kind:?} gap row {row}");
-                }
-            }
-        };
-        check(&chart, &[70, 71, 1023, 1024, 1025]);
-        chart.update_series_bar(0, times[1024], [149.0, 150.0, 148.0, 149.0]);
-        check(&chart, &[70, 71, 1023, 1025]);
-        chart.update_series_bar(0, times[1010], [f64::NAN; 4]);
-        check(&chart, &[70, 71, 1010, 1023, 1025]);
-        chart.update_series_bar(0, times[1010], [148.0, 149.0, 147.0, 148.0]);
-        check(&chart, &[70, 71, 1023, 1025]);
-    }
-}
-
-#[test]
-fn every_structure_and_session_binding_preserves_gap_whitespace() {
-    // The I3 scanners keep their own session and annotation rules; this
-    // checks the shared source-row whitespace contract for all four kinds.
-    for name in [
-        "swing_points",
-        "session_levels",
-        "previous_period_levels",
-        "opening_range",
-    ] {
-        let kind = IndicatorKind::schema_definition(name, 14, 2.0).unwrap();
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let times = (0..1100)
-            .map(|row| row as f64 * 3_600.0)
-            .collect::<Vec<_>>();
-        let mut close = (0..1100)
-            .map(|row| 100.0 + (row as f64 * 0.13).sin())
-            .collect::<Vec<_>>();
-        let mut high = close.iter().map(|v| v + 2.0).collect::<Vec<_>>();
-        let mut low = close.iter().map(|v| v - 2.0).collect::<Vec<_>>();
-        for row in [70, 1023, 1024] {
-            close[row] = f64::NAN;
-            high[row] = f64::NAN;
-            low[row] = f64::NAN;
-        }
-        chart
-            .set_series_data(0, &times, &close, &high, &low, &close)
-            .unwrap();
-        let outputs = chart.add_indicator_kind(0, kind, None);
-        assert!(!outputs.is_empty(), "{name}");
-        let check = |chart: &ChartEngine, rows: &[usize]| {
-            for &output in &outputs {
-                let (aligned, values) = chart.data.series_data(output).unwrap();
-                for &row in rows {
-                    let offset = aligned
-                        .iter()
-                        .position(|&time| time == times[row] as i64)
-                        .expect("gap row aligned");
-                    assert!(
-                        values[3][offset].is_nan(),
-                        "{name} output {output} row {row}"
-                    );
-                }
-            }
-        };
-        check(&chart, &[70, 1023, 1024]);
-        chart.update_series_bar(0, times[1024], [101.0, 103.0, 99.0, 101.0]);
-        check(&chart, &[70, 1023]);
-    }
-}
-
-#[test]
-fn batch_and_single_updates_are_semantically_identical_for_every_indicator() {
-    let kinds = all_engine_indicator_kinds();
-    for kind in kinds {
-        let setup = || {
-            let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-            let volume = chart.add_series(SeriesKind::Histogram);
-            let times = (0..40)
-                .map(|index| index as f64 * 3_600.0)
-                .collect::<Vec<_>>();
-            let mut close = (0..40)
-                .map(|index| 90.0 + index as f64 * 0.4)
-                .collect::<Vec<_>>();
-            let mut high = close.iter().map(|value| value + 2.0).collect::<Vec<_>>();
-            let mut low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
-            close[20] = f64::NAN;
-            high[20] = f64::NAN;
-            low[20] = f64::NAN;
-            let volumes = (0..40).map(|index| (index % 7) as f64).collect::<Vec<_>>();
-            chart
-                .set_series_data(0, &times, &close, &high, &low, &close)
-                .unwrap();
-            chart
-                .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
-                .unwrap();
-            add_test_indicator(&mut chart, &kind, Some(volume));
-            chart
-        };
-        let mut singles = setup();
-        let mut batch = setup();
-        let rows = [
-            (41.0 * 3_600.0, [106.0, 108.0, 105.0, 107.0]),
-            (10.0 * 3_600.0, [95.0, 99.0, 94.0, 98.0]),
-            (f64::NAN, [1.0; 4]),
-            (10.0 * 3_600.0, [96.0, 100.0, 95.0, 99.0]),
-            (42.0 * 3_600.0, [f64::NAN; 4]),
-            (43.0 * 3_600.0, [107.0, 109.0, 106.0, 108.0]),
-        ];
-        for (time, values) in rows {
-            singles.update_series_bar(0, time, values);
-        }
-        assert_eq!(batch.update_series_bars(0, rows), 5);
-
-        assert_eq!(
-            singles.data.time_points_generation(),
-            batch.data.time_points_generation()
-        );
-        assert_eq!(singles.data.merged_times(), batch.data.merged_times());
-        assert_eq!(singles.series_order(), batch.series_order());
-        for &series in singles.series_order() {
-            let single = singles.data.series_data(series).unwrap();
-            let batched = batch.data.series_data(series).unwrap();
-            assert_eq!(single.0, batched.0);
-            for (single_column, batched_column) in single.1.iter().zip(batched.1.iter()) {
-                assert_eq!(single_column.len(), batched_column.len());
-                for (&single_value, &batched_value) in
-                    single_column.iter().zip(batched_column.iter())
-                {
-                    assert!(
-                        single_value == batched_value
-                            || (single_value.is_nan() && batched_value.is_nan()),
-                        "{kind:?} output {series}: {single_value} != {batched_value}"
-                    );
-                }
-            }
-        }
-
-        singles.time_scale.set_width(800.0);
-        batch.time_scale.set_width(800.0);
-        singles.fit_content();
-        batch.fit_content();
-        assert_eq!(
-            singles.tick_marks.build(6.0, 50.0),
-            batch.tick_marks.build(6.0, 50.0)
-        );
-        assert_eq!(singles.build_frame(), batch.build_frame());
-        for (single, batched) in singles.panes.iter().zip(&batch.panes) {
-            assert_eq!(
-                single.price_scale.price_range(),
-                batched.price_scale.price_range()
-            );
-        }
-    }
-}
-
-#[test]
-fn vwap_volume_catchup_and_replacement_resume_at_the_affected_row() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let volume = chart.add_series(SeriesKind::Histogram);
-    let times = (0..10).map(|index| index as f64 * 60.0).collect::<Vec<_>>();
-    let close = (0..10)
-        .map(|index| 100.0 + index as f64)
-        .collect::<Vec<_>>();
-    let high = close.iter().map(|value| value + 1.0).collect::<Vec<_>>();
-    let low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
-    chart
-        .set_series_data(0, &times, &close, &high, &low, &close)
-        .unwrap();
-    chart
-        .set_series_data(
-            volume,
-            &times[..5],
-            &[1.0; 5],
-            &[1.0; 5],
-            &[1.0; 5],
-            &[1.0; 5],
-        )
-        .unwrap();
-    chart.add_vwap(0, Some(volume)).unwrap();
-    let binding = chart.indicators.len() - 1;
-    assert_indicator_binding_matches_full(&chart, binding);
-
-    let added_times = (5..10).map(|index| index * 60).collect::<Vec<_>>();
-    let added = [2.0, 0.0, 4.0, 5.0, 6.0];
-    chart.update_series_bars_sanitized(
-        volume,
-        added_times,
-        added.to_vec(),
-        added.to_vec(),
-        added.to_vec(),
-        added.to_vec(),
-    );
-    assert_indicator_binding_matches_full(&chart, binding);
-    chart.update_series_bar(volume, 9.0 * 60.0, [8.0; 4]);
-    assert_indicator_binding_matches_full(&chart, binding);
-}
-
-#[test]
-fn vwap_volume_input_aligns_by_timestamp_instead_of_row_position() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let volume = chart.add_series(SeriesKind::Histogram);
-    let source_times = [0.0, 60.0, 120.0, 180.0];
-    let source = [10.0, 20.0, 30.0, 40.0];
-    chart
-        .set_series_data(0, &source_times, &source, &source, &source, &source)
-        .unwrap();
-    // The volume rows are deliberately shifted and sparse. Row-position pairing would apply
-    // 5.0 to time 0 and 7.0 to time 60; timestamp pairing applies unit weight to both gaps.
-    chart
-        .set_series_data(
-            volume,
-            &[60.0, 180.0],
-            &[5.0, 7.0],
-            &[5.0, 7.0],
-            &[5.0, 7.0],
-            &[5.0, 7.0],
-        )
-        .unwrap();
-    let vwap = chart.add_vwap(0, Some(volume)).unwrap();
-    let actual = chart.data.series_data(vwap).unwrap().1[3].to_vec();
-    let expected = aeris_charts_indicators::vwap(
-        &[0, 60, 120, 180],
-        &source,
-        &source,
-        &source,
-        &[1.0, 5.0, 1.0, 7.0],
-    );
-    for (actual, expected) in actual.iter().zip(expected) {
-        assert!((actual - expected.unwrap()).abs() < 1e-12);
-    }
-}
-
-#[test]
-fn vwap_bands_are_engine_owned_five_outputs_and_rebuild_equivalent() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let volume = chart.add_series(SeriesKind::Histogram);
-    let times = [1_704_067_200.0, 1_704_153_600.0, 1_706_745_600.0];
-    let close = [10.0, 14.0, 20.0];
-    chart
-        .set_series_data(0, &times, &close, &close, &close, &close)
-        .unwrap();
-    chart
-        .set_series_data(
-            volume,
-            &times,
-            &[1.0, 3.0, 2.0],
-            &[1.0, 3.0, 2.0],
-            &[1.0, 3.0, 2.0],
-            &[1.0, 3.0, 2.0],
-        )
-        .unwrap();
-    let outputs = chart.add_vwap_bands(0, Some(volume), VwapReset::Monthly, 1.0, 10.0);
-    assert_eq!(outputs.len(), 5);
-    assert_eq!(chart.indicator_info(outputs[0]).unwrap().kind, "vwap_bands");
-    let basis = chart.data.series_data(outputs[0]).unwrap().1[3].to_vec();
-    assert_eq!(basis, vec![10.0, 13.0, 20.0]);
-    let binding = chart.indicators.len() - 1;
-    chart.update_series_bar(0, times[1], [15.0; 4]);
-    assert_indicator_binding_matches_full(&chart, binding);
-}
-
-#[test]
-fn chained_indicators_propagate_every_source_change_and_remove_together() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let times = (0..20).map(|index| index as f64 * 60.0).collect::<Vec<_>>();
-    let close = (0..20)
-        .map(|index| 100.0 + index as f64)
-        .collect::<Vec<_>>();
-    chart
-        .set_series_data(0, &times, &close, &close, &close, &close)
-        .unwrap();
-    let sma = chart.add_sma(0, 3).unwrap();
-    let ema = chart.add_ema(sma, 2).unwrap();
-    let chained = chart.add_sma(ema, 2).unwrap();
-    for binding in 0..chart.indicators.len() {
-        assert_indicator_binding_matches_full(&chart, binding);
-    }
-
-    let generation = chart.data.series_generation(chained).unwrap();
-    chart.update_series_bar(0, 19.0 * 60.0, [125.0; 4]);
-    assert!(chart.data.series_generation(chained).unwrap() > generation);
-    for binding in 0..chart.indicators.len() {
-        assert_indicator_binding_matches_full(&chart, binding);
-    }
-
-    chart.update_series_bar(0, 20.0 * 60.0, [126.0; 4]);
-    chart.update_series_bar(0, 7.0 * 60.0, [111.0; 4]);
-    for binding in 0..chart.indicators.len() {
-        assert_indicator_binding_matches_full(&chart, binding);
-    }
-
-    let replacement_times = (0..12)
-        .map(|index| 86_400.0 + index as f64 * 60.0)
-        .collect::<Vec<_>>();
-    let replacement = (0..12)
-        .map(|index| 75.0 + index as f64 * 0.5)
-        .collect::<Vec<_>>();
-    chart
-        .set_series_data(
-            0,
-            &replacement_times,
-            &replacement,
-            &replacement,
-            &replacement,
-            &replacement,
-        )
-        .unwrap();
-    for binding in 0..chart.indicators.len() {
-        assert_indicator_binding_matches_full(&chart, binding);
-    }
-
-    let mut removed = chart.remove_series_tracked(sma);
-    removed.sort_unstable();
-    let mut expected = vec![sma, ema, chained];
-    expected.sort_unstable();
-    assert_eq!(removed, expected);
-    assert!(chart.indicators.is_empty());
 }
 
 #[test]
@@ -4926,125 +2361,6 @@ fn ten_thousand_add_remove_cycles_reuse_bounded_storage() {
 }
 
 #[test]
-fn indicator_outputs_drop_the_countdown_show_the_name_chip_and_default_to_2px() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let rsi = chart.add_rsi(0, 2).expect("valid rsi");
-    let entry = chart.series.iter().find(|s| s.id == rsi).unwrap();
-    // No candle countdown on a line value, the auto name chip shows, 1px line.
-    assert!(!entry.countdown_visible);
-    assert!(entry.title_visible);
-    assert_eq!(entry.title, "RSI 2");
-    assert_eq!(entry.line_width, Some(2.0));
-
-    // The whole native set auto-names itself for the platform's chips.
-    let sma = chart.add_sma(0, 2).unwrap();
-    let ema = chart.add_ema(0, 2).unwrap();
-    let bands = chart.add_bollinger(0, 3, 2.0);
-    let bands_frac = chart.add_bollinger(0, 3, 2.5);
-    let macd = chart.add_macd(0, 2, 3, 2);
-    let stoch = chart.add_stochastic(0, 2, 3);
-    let atr = chart.add_atr(0, 2).unwrap();
-    let vwap = chart.add_vwap(0, None).unwrap();
-    let title_of = |id: SeriesId| {
-        chart
-            .series
-            .iter()
-            .find(|s| s.id == id)
-            .unwrap()
-            .title
-            .clone()
-    };
-    assert_eq!(title_of(sma), "SMA 2");
-    assert_eq!(title_of(ema), "EMA 2");
-    assert_eq!(title_of(bands[0]), "Bollinger 3 2");
-    assert_eq!(title_of(bands_frac[0]), "Bollinger 3 2.5");
-    assert_eq!(title_of(macd[0]), "MACD 2 3 2");
-    assert_eq!(title_of(stoch[0]), "Stochastic 2 3");
-    assert_eq!(title_of(atr), "ATR 2");
-    assert_eq!(title_of(vwap), "VWAP");
-}
-
-#[test]
-fn indicator_binding_owns_group_chrome_visibility_and_removal() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let chrome = IndicatorChromeOptions {
-        name_labels_visible: false,
-        value_labels_visible: false,
-        price_lines_visible: false,
-    };
-    assert!(chart.set_indicator_chrome_options(chrome));
-    let outputs = chart.add_macd(0, 2, 3, 2);
-    assert_eq!(outputs.len(), 3);
-    assert_eq!(chart.indicator_chrome_options(), chrome);
-    assert!(outputs.iter().all(|output| {
-        chart.series_entry(*output).is_some_and(|series| {
-            !series.title_visible && !series.last_value_visible && !series.price_line_visible
-        })
-    }));
-
-    chart
-        .series_entry_mut(outputs[0])
-        .expect("MACD output exists")
-        .title_visible = true;
-    assert!(
-        chart.set_indicator_chrome_options(chrome),
-        "reapplying the retained policy must repair a drifted output"
-    );
-    assert!(
-        !chart
-            .series_entry(outputs[0])
-            .expect("MACD output exists")
-            .title_visible
-    );
-
-    assert!(chart.set_indicator_binding_visible(outputs[0], false));
-    assert!(outputs.iter().all(|output| {
-        chart
-            .series_entry(*output)
-            .is_some_and(|series| !series.visible)
-    }));
-    assert!(chart.remove_indicator_for_series(outputs[1]));
-    assert!(
-        outputs
-            .iter()
-            .all(|output| chart.series_entry(*output).is_none())
-    );
-    assert!(chart.indicator_bindings().is_empty());
-    assert!(!chart.has_indicator_bindings());
-
-    let sma = chart.add_sma(0, 2).expect("valid SMA");
-    let rsi = chart.add_rsi(0, 2).expect("valid RSI");
-    assert!(chart.has_indicator_bindings());
-    assert!(chart.clear_indicator_bindings());
-    assert!(!chart.has_indicator_bindings());
-    assert!(chart.series_entry(sma).is_none());
-    assert!(chart.series_entry(rsi).is_none());
-    assert!(!chart.clear_indicator_bindings());
-}
-
-#[test]
 fn indicator_price_lines_ship_hidden_and_a_style_reset_keeps_the_chrome_policy() {
     let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
     let values = [1.0, 2.0, 3.0, 4.0, 5.0];
@@ -5088,60 +2404,6 @@ fn indicator_price_lines_ship_hidden_and_a_style_reset_keeps_the_chrome_policy()
         "reset must not bring back hidden indicator price lines"
     );
     assert!(chart.series_entry(0).unwrap().price_line_visible);
-}
-
-#[test]
-fn a_selected_scale_price_format_carries_to_series_that_join_the_scale() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [10.0, 11.0, 12.0];
-    chart
-        .set_series_data(0, &[1.0, 2.0, 3.0], &values, &values, &values, &values)
-        .unwrap();
-    let left = chart.add_series(SeriesKind::Line);
-    chart.set_series_price_scale(left, PriceScaleTarget::Left);
-    let volume = chart.add_series(SeriesKind::Histogram);
-    assert!(chart.series_apply_price_format_json(volume, r#"{"type":"volume"}"#));
-    chart.set_series_price_scale(volume, PriceScaleTarget::Left);
-    assert!(chart.set_price_format_for_scale(0, PriceScaleTarget::Right, 0, 1.0));
-
-    let joined = chart.add_series(SeriesKind::Line);
-    assert_eq!(
-        chart.series_entry(joined).unwrap().price_format.precision,
-        0
-    );
-    chart.set_series_price_scale(left, PriceScaleTarget::Right);
-    assert_eq!(chart.series_entry(left).unwrap().price_format.precision, 0);
-    // A volume series keeps its own format on any scale.
-    chart.set_series_price_scale(volume, PriceScaleTarget::Right);
-    assert_eq!(
-        chart.series_entry(volume).unwrap().price_format.kind,
-        PriceFormatKind::Volume
-    );
-    let sma = chart.add_sma(0, 2).expect("valid SMA");
-    assert_eq!(chart.series_entry(sma).unwrap().price_format.precision, 0);
-    assert!(chart.try_set_series_pane(sma, 1, Some(0.3)));
-    assert_eq!(chart.series_entry(sma).unwrap().price_format.precision, 0);
-
-    // Moving the scale's series to another built-in scale carries the selection with them.
-    assert!(chart.rebind_price_scale_series(0, PriceScaleTarget::Right, PriceScaleTarget::Left));
-    let late = chart.add_series(SeriesKind::Line);
-    chart.set_series_price_scale(late, PriceScaleTarget::Left);
-    assert_eq!(chart.series_entry(late).unwrap().price_format.precision, 0);
-    let bands = chart.add_indicator_kind(
-        0,
-        IndicatorKind::Bollinger {
-            period: 2,
-            deviation: 2.0,
-        },
-        None,
-    );
-    assert_eq!(bands.len(), 3);
-    for id in bands {
-        let output = chart.series_entry(id).unwrap();
-        assert_eq!(output.pane_index, 0);
-        assert_eq!(output.price_scale_target, PriceScaleTarget::Left);
-        assert_eq!(output.price_format.precision, 0);
-    }
 }
 
 #[test]
@@ -5205,237 +2467,6 @@ fn price_scale_series_operations_are_typed_and_atomic() {
 }
 
 #[test]
-fn a_dragged_short_pane_contracts_its_scale_instead_of_flipping_it() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0, 4.0, 3.0, 2.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    chart.add_rsi(0, 2).expect("valid rsi");
-    chart.time_scale.set_width(800.0);
-    chart.fit_content();
-
-    let upright = |chart: &ChartEngine, pi: usize| {
-        let scale = &chart.panes[pi].price_scale;
-        let range = *scale.price_range().expect("a price range");
-        scale.internal_height() > 0.0
-            && scale.price_to_coordinate(range.max_value(), 0.0)
-                < scale.price_to_coordinate(range.min_value(), 0.0)
-    };
-
-    // Default oscillator stretch: the small pane keeps an upright, positive-height mapping.
-    chart.layout_panes(400.0);
-    chart.autoscale_visible();
-    assert!(upright(&chart, 0), "main pane upright");
-    assert!(upright(&chart, 1), "indicator pane upright");
-
-    // Squeeze the main pane to a strip and grow the indicator pane (the separator-drag
-    // extremes): both scales contract but never flip.
-    chart.panes[0].stretch_factor = 0.2;
-    chart.panes[1].stretch_factor = 2.0;
-    chart.layout_panes(400.0);
-    chart.autoscale_visible();
-    assert!(upright(&chart, 0), "squeezed main pane stays upright");
-    assert!(upright(&chart, 1), "grown indicator pane stays upright");
-    // The fractional margins (0.2 + 0.1) resolve against the pane's own slot: the internal
-    // height is 70% of the pane height regardless of the total content height.
-    let slot = chart.panes[1].height;
-    assert!((chart.panes[1].price_scale.internal_height() - 0.7 * slot).abs() < 1e-9);
-}
-
-#[test]
-fn oscillator_indicators_get_their_own_pane_and_band_levels() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-        )
-        .unwrap();
-    let rsi = chart.add_rsi(0, 2).expect("valid rsi");
-    // A fresh oscillator pane holds the output at the reduced stretch.
-    assert_eq!(chart.panes.len(), 2);
-    assert!((chart.panes[1].stretch_factor - crate::SEPARATE_INDICATOR_PANE_STRETCH).abs() < 1e-9);
-    let entry = chart.series.iter().find(|s| s.id == rsi).unwrap();
-    assert_eq!(entry.pane_index, 1);
-    assert_eq!(
-        entry.threshold_region,
-        Some(SeriesThresholdRegion {
-            lower: 30.0,
-            upper: 70.0,
-        })
-    );
-    assert!(entry.price_lines.is_empty());
-    assert_eq!(chart.indicator_info(rsi).unwrap().kind, "rsi");
-}
-
-#[test]
-fn macd_outputs_are_line_line_histogram_with_four_state_colors() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 2.0, 3.0, 4.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let ids = chart.add_macd(0, 2, 3, 2);
-    assert_eq!(ids.len(), 3);
-    assert_eq!(chart.series_kind(ids[0]), Some(SeriesKind::Line));
-    assert_eq!(chart.series_kind(ids[1]), Some(SeriesKind::Line));
-    assert_eq!(chart.series_kind(ids[2]), Some(SeriesKind::Histogram));
-    // All three live in the same new oscillator pane.
-    assert!(
-        ids.iter()
-            .all(|&id| chart.series.iter().find(|s| s.id == id).unwrap().pane_index == 1)
-    );
-    // Output slots and the packed signal period.
-    assert_eq!(chart.indicator_info(ids[0]).unwrap().output_index, 0);
-    assert_eq!(chart.indicator_info(ids[2]).unwrap().output_index, 2);
-    let info = chart.indicator_info(ids[0]).unwrap();
-    assert_eq!(
-        (info.kind.as_ref(), info.period, info.deviation),
-        ("macd", 3, Some(2.0))
-    );
-    // Every installed histogram row carries one of the four palette colors.
-    let rows = chart.data.series_data(ids[2]).unwrap().1[3].len();
-    assert!(rows > 0);
-    const PALETTE: [u32; 4] = [0x55b891ff, 0x55b89180, 0xb95d6fff, 0xb95d6f80];
-    for r in 0..rows {
-        let color = chart
-            .data
-            .point_color(
-                ids[2],
-                aeris_charts_core::model::data_layer::PointColorChannel::Body,
-                r,
-            )
-            .expect("every histogram row is colored");
-        assert!(
-            PALETTE.contains(&color),
-            "color {color:#x} is in the palette"
-        );
-    }
-}
-
-#[test]
-fn a_volume_binding_moves_between_the_price_pane_and_its_own_pane_as_one_unit() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [10.0, 20.0, 30.0, 20.0, 10.0, 30.0];
-    let times = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    chart
-        .set_series_data(0, &times, &values, &values, &values, &values)
-        .unwrap();
-    let weights = chart.add_series(SeriesKind::Histogram);
-    chart
-        .set_series_data(weights, &times, &values, &values, &values, &values)
-        .unwrap();
-    let volume = chart.add_indicator_kind(
-        0,
-        IndicatorKind::Volume {
-            period: 3,
-            exponential: true,
-        },
-        Some(weights),
-    );
-    let rsi = chart.add_indicator_kind(0, IndicatorKind::Rsi { period: 2 }, None);
-    let binding = volume[0];
-    assert_eq!(
-        chart.indicator_binding_pane(binding),
-        Some(IndicatorPane::Separate)
-    );
-    assert_eq!(chart.panes.len(), 3);
-
-    assert!(chart.set_indicator_binding_pane(binding, IndicatorPane::Source));
-    assert_eq!(
-        chart.indicator_binding_pane(binding),
-        Some(IndicatorPane::Source)
-    );
-    for &output in &volume {
-        assert_eq!(
-            chart.series_price_scale(output),
-            Some((0, PriceScaleTarget::Overlay))
-        );
-    }
-    assert_eq!(chart.panes.len(), 2, "the emptied volume pane collapses");
-    assert_eq!(
-        chart.series_price_scale(rsi[0]).map(|(pane, _)| pane),
-        Some(1)
-    );
-    assert!(
-        !chart.set_indicator_binding_pane(binding, IndicatorPane::Source),
-        "an unchanged placement reports no change"
-    );
-
-    assert!(chart.set_indicator_binding_pane(binding, IndicatorPane::Separate));
-    let (pane, scale) = chart.series_price_scale(volume[0]).unwrap();
-    assert_ne!(pane, 0);
-    assert_eq!(scale, PriceScaleTarget::Right);
-    assert_eq!(chart.series_price_scale(volume[1]), Some((pane, scale)));
-    assert_eq!(chart.panes.len(), 3);
-    assert_indicator_binding_matches_full(&chart, 0);
-}
-
-#[test]
-fn a_volume_binding_over_its_own_weights_keeps_columns_where_price_rows_are_whitespace() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let times = [1.0, 2.0, 3.0, 4.0];
-    let price = [10.0, f64::NAN, 12.0, f64::NAN];
-    chart
-        .set_series_data(0, &times, &price, &price, &price, &price)
-        .unwrap();
-    let weights = chart.add_series(SeriesKind::Histogram);
-    let volume = [5.0, 7.0, 9.0, 11.0];
-    chart
-        .set_series_data(weights, &times, &volume, &volume, &volume, &volume)
-        .unwrap();
-    let kind = IndicatorKind::Volume {
-        period: 2,
-        exponential: false,
-    };
-    let drawn = |chart: &ChartEngine, id| {
-        chart.data.series_data(id).unwrap().1[3]
-            .iter()
-            .copied()
-            .filter(|value| value.is_finite())
-            .collect::<Vec<_>>()
-    };
-
-    let over_price = chart.add_indicator_kind(0, kind.clone(), Some(weights));
-    assert_eq!(
-        drawn(&chart, over_price[0]),
-        [5.0, 9.0],
-        "a price source drops the columns of its whitespace rows"
-    );
-
-    let over_weights = chart.add_indicator_kind(weights, kind, Some(weights));
-    assert_eq!(over_weights.len(), 2);
-    assert_eq!(drawn(&chart, over_weights[0]), volume);
-    assert_eq!(drawn(&chart, over_weights[1]), [6.0, 8.0, 10.0]);
-    assert!(
-        chart
-            .add_indicator_kind(weights, IndicatorKind::Obv, Some(weights))
-            .is_empty(),
-        "other volume studies still need a distinct volume series"
-    );
-    assert_indicator_binding_matches_full(&chart, 1);
-}
-
-#[test]
 fn the_volume_average_defaults_to_a_thin_line_over_thicker_columns() {
     let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
     let times = [1.0, 2.0, 3.0, 4.0];
@@ -5464,87 +2495,6 @@ fn the_volume_average_defaults_to_a_thin_line_over_thicker_columns() {
     };
     assert_eq!(width(&chart, outputs[0]), Some(2.0));
     assert_eq!(width(&chart, outputs[1]), Some(1.0));
-}
-
-#[test]
-fn every_new_financial_pane_opens_at_the_indicator_pane_height() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let times = [1.0, 2.0, 3.0, 4.0, 5.0];
-    let price = [1.0, 2.0, 3.0, 4.0, 5.0];
-    chart
-        .set_series_data(0, &times, &price, &price, &price, &price)
-        .unwrap();
-    chart.add_rsi(0, 2).expect("valid rsi");
-    let indicator_share = chart.pane_height_share(1).unwrap();
-    assert!((indicator_share - crate::SEPARATE_INDICATOR_PANE_STRETCH).abs() < 1e-9);
-
-    // Host series placed into a new pane, moved into one, and an empty financial pane all open at
-    // the same share as the engine's own indicator pane.
-    let calls = chart.add_series(SeriesKind::Histogram);
-    assert!(chart.try_set_series_pane_and_scale(calls, 2, None, "right"));
-    let moved = chart.add_series(SeriesKind::Line);
-    assert!(chart.try_set_series_pane(moved, 3, None));
-    let empty = chart.add_pane(true).unwrap();
-    for pane in [2, 3, empty] {
-        let share = chart.pane_height_share(pane).unwrap();
-        assert!(
-            (share - indicator_share).abs() < 1e-9,
-            "pane {pane} opened at {share}"
-        );
-    }
-
-    // An explicit host stretch still wins, and general-domain panes keep their full share.
-    let sized = chart.add_series(SeriesKind::Line);
-    assert!(chart.try_set_series_pane(sized, 5, Some(0.5)));
-    assert!((chart.panes[5].stretch_factor - 0.5).abs() < 1e-9);
-    let general = chart
-        .add_pane_with_domain(
-            true,
-            HorizontalDomain::Continuous {
-                scale: ContinuousScaleType::Linear,
-            },
-        )
-        .unwrap();
-    assert!((chart.panes[general].stretch_factor - 1.0).abs() < 1e-9);
-}
-
-#[test]
-fn a_recreated_indicator_pane_keeps_its_share_after_a_separator_drag() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let times = [1.0, 2.0, 3.0, 4.0, 5.0];
-    let price = [1.0, 2.0, 3.0, 4.0, 5.0];
-    chart
-        .set_series_data(0, &times, &price, &price, &price, &price)
-        .unwrap();
-    let rsi = chart.add_rsi(0, 2).expect("valid rsi");
-    chart.layout_panes(400.0);
-    chart.drag_pane_separator(0, 40.0);
-    chart.layout_panes(400.0);
-    let main_stretch = chart.panes[0].stretch_factor;
-    assert!(
-        main_stretch > 100.0,
-        "a separator drag stores pane heights as pixel-sized stretch factors"
-    );
-
-    // Replacing an indicator, as a volume settings change does, drops and recreates its pane.
-    assert!(chart.remove_indicator_binding(rsi));
-    assert_eq!(chart.panes.len(), 1);
-    let rsi = chart.add_rsi(0, 2).expect("valid rsi");
-    assert_eq!(chart.panes.len(), 2);
-    assert!(
-        (chart.panes[1].stretch_factor - crate::SEPARATE_INDICATOR_PANE_STRETCH * main_stretch)
-            .abs()
-            < 1e-9
-    );
-    chart.layout_panes(400.0);
-    // 0.15 / 1.15 of the layout, less the separator.
-    assert!(
-        chart.panes[1].height > 400.0 * 0.12,
-        "the recreated pane keeps its share of the layout: {}",
-        chart.panes[1].height
-    );
-    let entry = chart.series.iter().find(|s| s.id == rsi).unwrap();
-    assert_eq!(entry.pane_index, 1);
 }
 
 #[test]
@@ -5643,705 +2593,6 @@ fn generic_momentum_histogram_style_uses_the_canonical_four_state_palette() {
     assert_eq!(color(3), None);
     assert_eq!(color(4), Some(0xb95d6f80));
     assert_eq!(color(5), Some(0xb95d6fff));
-}
-
-#[test]
-fn vwap_stays_on_the_source_pane_and_weights_by_the_volume_series() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[0.0, 3_600.0, 86_400.0],
-            &[10.0, 20.0, 30.0],
-            &[10.0, 20.0, 30.0],
-            &[10.0, 20.0, 30.0],
-            &[10.0, 20.0, 30.0],
-        )
-        .unwrap();
-    let volume = chart.add_series(SeriesKind::Histogram);
-    chart
-        .set_series_data(
-            volume,
-            &[0.0, 3_600.0, 86_400.0],
-            &[1.0, 3.0, 5.0],
-            &[1.0, 3.0, 5.0],
-            &[1.0, 3.0, 5.0],
-            &[1.0, 3.0, 5.0],
-        )
-        .unwrap();
-    let vwap = chart.add_vwap(0, Some(volume)).expect("valid vwap");
-    assert_eq!(
-        chart
-            .series
-            .iter()
-            .find(|s| s.id == vwap)
-            .unwrap()
-            .pane_index,
-        0
-    );
-    assert_eq!(chart.indicator_info(vwap).unwrap().kind, "vwap");
-    let values = &chart.data.series_data(vwap).unwrap().1[3];
-    // (10*1 + 20*3) / 4 = 17.5 on day 0; the new UTC day restarts at 30.
-    assert!((values[1] - 17.5).abs() < 1e-9);
-    assert!((values[2] - 30.0).abs() < 1e-9);
-}
-
-#[test]
-fn vwma_donchian_atr_and_stochastic_place_and_report() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let vwma = chart.add_vwma(0, None, 3).expect("valid vwma");
-    assert_eq!(
-        chart
-            .series
-            .iter()
-            .find(|s| s.id == vwma)
-            .unwrap()
-            .pane_index,
-        0
-    );
-    assert_eq!(chart.indicator_info(vwma).unwrap().kind, "vwma");
-    let donchian = chart.add_donchian(0, 3);
-    assert_eq!(donchian.len(), 3);
-    assert_eq!(chart.indicator_info(donchian[0]).unwrap().kind, "donchian");
-
-    let atr = chart.add_atr(0, 2).expect("valid atr");
-    assert_ne!(
-        chart
-            .series
-            .iter()
-            .find(|s| s.id == atr)
-            .unwrap()
-            .pane_index,
-        0
-    );
-    assert_eq!(chart.indicator_info(atr).unwrap().kind, "atr");
-
-    let stoch = chart.add_stochastic(0, 2, 2);
-    assert_eq!(stoch.len(), 2);
-    let info = chart.indicator_info(stoch[0]).unwrap();
-    assert_eq!(
-        (info.kind.as_ref(), info.period, info.deviation),
-        ("stochastic", 2, Some(2.0))
-    );
-    assert_eq!(chart.indicator_info(stoch[1]).unwrap().output_index, 1);
-    // 20/80 oscillator channel on the %K output; boundary geometry is engine-owned rather than
-    // exposed as mutable price-line state.
-    assert_eq!(
-        chart
-            .series
-            .iter()
-            .find(|s| s.id == stoch[0])
-            .unwrap()
-            .threshold_region,
-        Some(SeriesThresholdRegion {
-            lower: 20.0,
-            upper: 80.0,
-        })
-    );
-}
-
-#[test]
-fn bollinger_creates_three_output_series() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-        )
-        .unwrap();
-    let ids = chart.add_bollinger(0, 3, 2.0);
-    assert_eq!(ids.len(), 3);
-    assert!(chart.data.series_data(ids[0]).unwrap().1[3][0] > 3.0);
-    assert_eq!(chart.data.series_data(ids[1]).unwrap().1[3], &[2.0]);
-}
-
-#[test]
-fn indicator_info_reports_lineage_and_output_slots() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-        )
-        .unwrap();
-    let sma = chart.add_sma(0, 2).expect("valid indicator");
-    let info = chart.indicator_info(sma).expect("output carries lineage");
-    assert_eq!(info.kind, "sma");
-    assert_eq!(info.period, 2);
-    assert_eq!(info.deviation, None);
-    assert_eq!(info.source, 0);
-    assert_eq!(info.output_index, 0);
-    assert_eq!(info.binding_id, sma);
-    assert_eq!(info.parameters.period, Some(2));
-    assert_eq!(info.output_name, "SMA");
-    assert_eq!(info.output_count, 1);
-    assert_eq!(info.volume_source, None);
-
-    let ids = chart.add_bollinger(0, 3, 2.5);
-    let upper = chart.indicator_info(ids[0]).unwrap();
-    assert_eq!(upper.kind, "bollinger");
-    assert_eq!(upper.deviation, Some(2.5));
-    assert_eq!(upper.parameters.deviation, Some(2.5));
-    assert_eq!(upper.output_name, "Upper");
-    assert_eq!(chart.indicator_info(ids[1]).unwrap().output_name, "Basis");
-    assert_eq!(chart.indicator_info(ids[2]).unwrap().output_name, "Lower");
-    assert!(
-        ids.iter()
-            .all(|&id| chart.indicator_info(id).unwrap().binding_id == ids[0])
-    );
-    assert_eq!(
-        (0..3)
-            .map(|i| chart.indicator_info(ids[i]).unwrap().output_index)
-            .collect::<Vec<_>>(),
-        [0, 1, 2]
-    );
-
-    // The source series itself and unknown ids are not indicator outputs.
-    assert_eq!(chart.indicator_info(0), None);
-    assert_eq!(chart.indicator_info(999), None);
-}
-
-#[test]
-fn typed_indicator_bindings_preserve_duplicates_output_order_and_dependencies() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let source = chart.add_series(SeriesKind::Candlestick);
-    let volume = chart.add_series(SeriesKind::Histogram);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    chart
-        .set_series_data(source, &values, &values, &values, &values, &values)
-        .unwrap();
-    chart
-        .set_series_data(volume, &values, &values, &values, &values, &values)
-        .unwrap();
-
-    let first = chart.add_sma(source, 2).unwrap();
-    let duplicate = chart.add_sma(source, 2).unwrap();
-    let bands = chart.add_bollinger(first, 3, 2.5);
-    let vwap = chart.add_vwap(source, Some(volume)).unwrap();
-
-    let bindings = chart.indicator_bindings();
-    assert_eq!(bindings.len(), 4);
-    assert_eq!(bindings[0].kind, IndicatorKind::Sma { period: 2 });
-    assert_eq!(bindings[0].binding_id, first);
-    assert_eq!(bindings[0].outputs, [first]);
-    assert_eq!(bindings[1].kind, IndicatorKind::Sma { period: 2 });
-    assert_eq!(bindings[1].outputs, [duplicate]);
-    assert_eq!(bindings[2].source, first);
-    assert_eq!(bindings[2].outputs, bands);
-    assert_eq!(bindings[3].volume_source, Some(volume));
-    assert_eq!(bindings[3].outputs, [vwap]);
-
-    let mut restored = ChartEngine::new(800.0, 500.0, 1.0);
-    let _unrelated = restored.add_series(SeriesKind::Line);
-    let restored_source = restored.add_series(SeriesKind::Candlestick);
-    let restored_volume = restored.add_series(SeriesKind::Histogram);
-    restored
-        .set_series_data(restored_source, &values, &values, &values, &values, &values)
-        .unwrap();
-    restored
-        .set_series_data(restored_volume, &values, &values, &values, &values, &values)
-        .unwrap();
-    let mut remapped = vec![(source, restored_source), (volume, restored_volume)];
-    for binding in &bindings {
-        let remap = |id| {
-            remapped
-                .iter()
-                .find_map(|&(old, new)| (old == id).then_some(new))
-                .expect("dependency was restored earlier")
-        };
-        let outputs = restored.add_indicator_kind(
-            remap(binding.source),
-            binding.kind.clone(),
-            binding.volume_source.map(remap),
-        );
-        assert_eq!(outputs.len(), binding.outputs.len());
-        remapped.extend(binding.outputs.iter().copied().zip(outputs));
-    }
-
-    let restored_bindings = restored.indicator_bindings();
-    assert_eq!(restored_bindings.len(), bindings.len());
-    for (old, new) in bindings.iter().zip(&restored_bindings) {
-        assert_eq!(new.kind, old.kind);
-        assert_eq!(
-            new.source,
-            remapped.iter().find(|pair| pair.0 == old.source).unwrap().1
-        );
-        assert_eq!(
-            new.volume_source,
-            old.volume_source
-                .map(|id| remapped.iter().find(|pair| pair.0 == id).unwrap().1)
-        );
-        assert_eq!(new.outputs.len(), old.outputs.len());
-        for (&old_output, &new_output) in old.outputs.iter().zip(&new.outputs) {
-            assert_eq!(
-                chart.data.series_data(old_output),
-                restored.data.series_data(new_output)
-            );
-        }
-    }
-}
-
-#[test]
-fn generic_indicator_creation_rejects_invalid_definitions_atomically() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let stale = chart.add_series(SeriesKind::Histogram);
-    let candle_volume = chart.add_series(SeriesKind::Candlestick);
-    let scalar_volume = chart.add_series(SeriesKind::Histogram);
-    assert!(chart.remove_series(stale));
-    let order = chart.series_order().to_vec();
-    let pane_count = chart.panes.len();
-
-    assert!(
-        chart
-            .add_indicator_kind(u32::MAX, IndicatorKind::Sma { period: 2 }, None)
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Sma { period: 0 }, None)
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(
-                0,
-                IndicatorKind::Keltner {
-                    period: 14,
-                    multiplier: -1.0,
-                },
-                None,
-            )
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::AdxDmi { period: 0 }, None)
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(stale, IndicatorKind::Sma { period: 2 }, None)
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Vwap, Some(u32::MAX))
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Vwap, Some(stale))
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Vwap, Some(candle_volume))
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Vwap, Some(0))
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(
-                0,
-                IndicatorKind::VwapBands {
-                    reset: VwapReset::Session,
-                    standard_deviation: f64::NAN,
-                    percent: 10.0,
-                },
-                None,
-            )
-            .is_empty()
-    );
-    assert!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Rsi { period: 2 }, Some(0))
-            .is_empty()
-    );
-    for kind in [
-        IndicatorKind::Macd {
-            fast: 0,
-            slow: 26,
-            signal: 9,
-        },
-        IndicatorKind::Macd {
-            fast: 12,
-            slow: 0,
-            signal: 9,
-        },
-        IndicatorKind::Macd {
-            fast: 12,
-            slow: 26,
-            signal: 0,
-        },
-        IndicatorKind::Stochastic {
-            k_period: 0,
-            d_period: 3,
-        },
-        IndicatorKind::Stochastic {
-            k_period: 14,
-            d_period: 0,
-        },
-        IndicatorKind::AdxDmi { period: 0 },
-    ] {
-        assert!(chart.add_indicator_kind(0, kind, None).is_empty());
-    }
-
-    assert_eq!(chart.series_order(), order);
-    assert_eq!(chart.panes.len(), pane_count);
-    assert!(chart.indicator_bindings().is_empty());
-    assert_eq!(
-        chart
-            .add_indicator_kind(0, IndicatorKind::Vwap, Some(scalar_volume))
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn typed_indicator_inputs_select_ohlc_aggregates_and_rebind_incrementally() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let source = chart.add_series(SeriesKind::Candlestick);
-    let times = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0];
-    let open = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0];
-    let high = [12.0, 14.0, 16.0, 18.0, 20.0, 22.0];
-    let low = [8.0, 9.0, 10.0, 11.0, 12.0, 13.0];
-    let close = [11.0, 13.0, 15.0, 17.0, 19.0, 21.0];
-    chart
-        .set_series_data(source, &times, &open, &high, &low, &close)
-        .unwrap();
-
-    let rsi = chart
-        .add_indicator_kind_with_input(
-            source,
-            IndicatorInputSource::Hlc3,
-            IndicatorKind::Rsi { period: 2 },
-            None,
-        )
-        .into_iter()
-        .next()
-        .unwrap();
-    let expected_input = high
-        .iter()
-        .zip(low.iter())
-        .zip(close.iter())
-        .map(|((&high, &low), &close)| (high + low + close) / 3.0)
-        .collect::<Vec<_>>();
-    let expected = aeris_charts_indicators::rsi(&expected_input, 2);
-    let actual = &chart.data.series_data(rsi).unwrap().1[3];
-    for (actual, expected) in actual.iter().zip(expected.into_iter().skip(2)) {
-        match expected {
-            Some(expected) => assert!((*actual - expected).abs() < 1e-12),
-            None => panic!("warm-up row was not expected in the aligned output: {actual}"),
-        }
-    }
-    assert_eq!(
-        chart.indicator_info(rsi).unwrap().source_input,
-        IndicatorInputSource::Hlc3
-    );
-
-    let sma = chart.add_sma(rsi, 2).unwrap();
-    assert_eq!(
-        chart.indicator_info(sma).unwrap().source_input,
-        IndicatorInputSource::Close
-    );
-    assert!(chart.set_indicator_input_source(rsi, IndicatorInputSource::Open));
-    assert_eq!(
-        chart.indicator_info(rsi).unwrap().source_input,
-        IndicatorInputSource::Open
-    );
-    assert!(
-        chart
-            .indicator_bindings()
-            .iter()
-            .any(|binding| { binding.outputs.contains(&sma) && binding.source == rsi })
-    );
-    assert!(!chart.set_indicator_input_source(u32::MAX, IndicatorInputSource::Close));
-}
-
-#[test]
-fn pivot_points_align_previous_session_levels_and_expose_all_outputs() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let times = [0.0, 3_600.0, 86_400.0, 90_000.0];
-    let open = [10.0, 11.0, 12.0, 13.0];
-    let high = [12.0, 14.0, 15.0, 16.0];
-    let low = [8.0, 9.0, 10.0, 11.0];
-    let close = [11.0, 13.0, 14.0, 15.0];
-    chart
-        .set_series_data(0, &times, &open, &high, &low, &close)
-        .unwrap();
-    let outputs = chart.add_pivot_points(0, aeris_charts_indicators::PivotKind::Standard);
-    assert_eq!(outputs.len(), 5);
-    let expected = aeris_charts_indicators::pivot_points(
-        &[0, 3_600, 86_400, 90_000],
-        &open,
-        &high,
-        &low,
-        &close,
-        aeris_charts_indicators::PivotKind::Standard,
-    );
-    for (output_index, output) in outputs.iter().enumerate() {
-        let (output_times, values) = chart.data.series_data(*output).unwrap();
-        assert_eq!(output_times, &[86_400, 90_000]);
-        let expected = [
-            expected[2].pivot,
-            expected[2].resistance_1,
-            expected[2].support_1,
-            expected[2].resistance_2,
-            expected[2].support_2,
-        ][output_index]
-            .unwrap();
-        let actual = values[3][0];
-        assert!((actual - expected).abs() < 1e-12, "output {output_index}");
-        assert_eq!(values[3][1], values[3][0]);
-    }
-}
-
-#[test]
-fn indicator_schema_exposes_typed_parameters_and_outputs() {
-    let schema = ChartEngine::indicator_schema(&IndicatorKind::Bollinger {
-        period: 20,
-        deviation: 2.0,
-    });
-    assert_eq!(schema.revision, INDICATOR_SCHEMA_REVISION);
-    assert_eq!(schema.kind, "bollinger");
-    assert_eq!(
-        schema.parameters[0].parameter_type,
-        IndicatorParameterType::Source
-    );
-    assert_eq!(schema.parameters[1].name, "period");
-    assert_eq!(schema.parameters[2].name, "deviation");
-    assert_eq!(schema.outputs.len(), 3);
-    assert_eq!(schema.outputs[0].name, "Upper");
-    assert!(schema.outputs.iter().all(|output| output.supports_style));
-
-    for (kind, names, defaults, outputs) in [
-        (
-            IndicatorKind::Macd {
-                fast: 11,
-                slow: 22,
-                signal: 7,
-            },
-            vec!["fast", "slow", "signal"],
-            vec![11, 22, 7],
-            vec!["MACD", "Signal", "Histogram"],
-        ),
-        (
-            IndicatorKind::Stochastic {
-                k_period: 14,
-                d_period: 3,
-            },
-            vec!["k_period", "d_period"],
-            vec![14, 3],
-            vec!["%K", "%D"],
-        ),
-        (
-            IndicatorKind::AdxDmi { period: 16 },
-            vec!["period"],
-            vec![16],
-            vec!["+DI", "-DI", "ADX"],
-        ),
-    ] {
-        let schema = ChartEngine::indicator_schema(&kind);
-        assert_eq!(
-            schema
-                .parameters
-                .iter()
-                .skip(1)
-                .map(|parameter| parameter.name.as_str())
-                .collect::<Vec<_>>(),
-            names
-        );
-        assert_eq!(
-            schema
-                .parameters
-                .iter()
-                .skip(1)
-                .map(|parameter| parameter.default.as_u64().unwrap())
-                .collect::<Vec<_>>(),
-            defaults
-        );
-        assert_eq!(
-            schema
-                .outputs
-                .iter()
-                .map(|output| output.name.as_str())
-                .collect::<Vec<_>>(),
-            outputs
-        );
-    }
-}
-
-#[test]
-fn indicator_output_styles_are_queryable_and_rebound_without_losing_identity() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let outputs = chart.add_bollinger(0, 2, 2.0);
-    let style = IndicatorOutputStyle {
-        visible: false,
-        line_color: Some("#123456".into()),
-        line_width: Some(3.5),
-        line_style: 2,
-        point_markers: true,
-        up_color: Some("#00ff00".into()),
-        down_color: Some("#ff0000".into()),
-        area_top_color: Some("rgba(1, 2, 3, 0.4)".into()),
-        area_bottom_color: Some("rgba(4, 5, 6, 0.2)".into()),
-    };
-    assert!(chart.set_indicator_output_style(outputs[0], style.clone()));
-    let binding = chart
-        .indicator_bindings()
-        .into_iter()
-        .find(|binding| binding.outputs == outputs)
-        .unwrap();
-    assert_eq!(binding.styles[0], style);
-    assert_eq!(
-        chart.indicator_info(outputs[0]).unwrap().binding_id,
-        outputs[0]
-    );
-    assert!(!chart.set_indicator_output_style(
-        outputs[0],
-        IndicatorOutputStyle {
-            line_width: Some(0.0),
-            ..style
-        }
-    ));
-}
-
-#[test]
-fn indicator_snapshot_values_and_complete_multi_output_metadata_stay_ordered() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let macd = chart.add_macd(0, 2, 3, 2);
-    let names = macd
-        .iter()
-        .map(|&id| chart.indicator_info(id).unwrap().output_name)
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["MACD", "Signal", "Histogram"]);
-    for (index, &id) in macd.iter().enumerate() {
-        let info = chart.indicator_info(id).unwrap();
-        assert_eq!(info.binding_id, macd[0]);
-        assert_eq!(info.output_index, index);
-        assert_eq!(info.output_count, 3);
-        assert_eq!(info.parameters.fast, Some(2));
-        assert_eq!(info.parameters.slow, Some(3));
-        assert_eq!(info.parameters.signal, Some(2));
-    }
-    let snapshot = chart.value_snapshot(None);
-    for &id in &macd {
-        let output = snapshot.iter().find(|value| value.series_id == id).unwrap();
-        assert!(output.value.is_some());
-        assert!(output.formatted_value.is_some());
-    }
-    let previous_macd = snapshot
-        .iter()
-        .find(|value| value.series_id == macd[0])
-        .and_then(|value| value.value)
-        .unwrap();
-    assert!(chart.update_series_bar(0, 6.0, [12.0; 4]));
-    let updated_macd = chart
-        .value_snapshot(None)
-        .into_iter()
-        .find(|value| value.series_id == macd[0])
-        .and_then(|value| value.value)
-        .unwrap();
-    assert_ne!(updated_macd, previous_macd);
-
-    let volume = chart.add_series(SeriesKind::Histogram);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    chart
-        .set_series_data(
-            volume,
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let vwap = chart.add_vwap(0, Some(volume)).unwrap();
-    assert_eq!(
-        chart.indicator_info(vwap).unwrap().volume_source,
-        Some(volume)
-    );
-}
-
-#[test]
-fn remove_series_tracked_reports_the_series_and_its_derived_outputs() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-            &[1.0, 2.0, 3.0],
-        )
-        .unwrap();
-    let sma = chart.add_sma(0, 2).expect("valid indicator");
-    let bands = chart.add_bollinger(0, 3, 2.0);
-
-    let mut dropped = chart.remove_series_tracked(0);
-    dropped.sort_unstable();
-    let mut expected = vec![0, sma];
-    expected.extend(bands);
-    expected.sort_unstable();
-    assert_eq!(dropped, expected);
-    // Everything tombstoned: a second attempt (or an unknown id) reports nothing.
-    assert!(chart.remove_series_tracked(0).is_empty());
-    assert!(chart.remove_series_tracked(42).is_empty());
 }
 
 #[test]
@@ -9983,124 +6234,7 @@ fn unpinned_candles_follow_engine_theme_while_explicit_colors_stay_pinned() {
     );
 }
 
-#[test]
-fn market_defaults_beyond_candles_follow_the_theme_pair() {
-    use aeris_charts_core::model::data_layer::PointColorChannel;
-    use aeris_charts_core::style::{
-        DARK_NEGATIVE_RGB, DARK_POSITIVE_RGB, LIGHT_NEGATIVE_RGB, LIGHT_POSITIVE_RGB,
-    };
-    let rgb = |c: (u8, u8, u8)| Color::rgb(c.0, c.1, c.2);
-    let hue = |c: Color| Color::rgb(c.r(), c.g(), c.b());
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let values = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 2.0, 3.0, 4.0];
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
-            &values,
-            &values,
-            &values,
-            &values,
-        )
-        .unwrap();
-    let histogram = chart.add_macd(0, 2, 3, 2)[2];
-    let hues = |chart: &ChartEngine| {
-        let rows = chart.data.series_data(histogram).unwrap().1[3].len();
-        (0..rows)
-            .filter_map(|row| {
-                chart
-                    .data
-                    .point_color(histogram, PointColorChannel::Body, row)
-                    .map(|color| hue(Color(color)))
-            })
-            .collect::<std::collections::HashSet<_>>()
-    };
-    let dark = [rgb(DARK_POSITIVE_RGB), rgb(DARK_NEGATIVE_RGB)];
-    let light = [rgb(LIGHT_POSITIVE_RGB), rgb(LIGHT_NEGATIVE_RGB)];
-    assert!(hues(&chart).iter().all(|color| dark.contains(color)));
-
-    chart.set_theme(ChartTheme::Light);
-    assert!(
-        hues(&chart).iter().all(|color| light.contains(color)),
-        "stored momentum colors recolor on a theme switch"
-    );
-    let style = chart.trading_style();
-    let primary = rgb(aeris_charts_core::style::DEFAULT_ACCENT_RGB);
-    let gain_fill = rgb(aeris_charts_core::style::LIGHT_POSITIVE_RGB);
-    let loss_fill = rgb(aeris_charts_core::style::LIGHT_NEGATIVE_RGB);
-    let loss = rgb(aeris_charts_core::style::LIGHT_TEXT_NEGATIVE_RGB);
-    assert_eq!(
-        (style.buy, style.sell, style.take_profit),
-        (primary, loss, primary),
-        "trading chrome keeps the blue/red trade tokens instead of the chart pair"
-    );
-    assert_eq!(
-        (style.profit, style.risk, style.stop_loss),
-        (gain_fill, loss_fill, loss)
-    );
-    assert_eq!(chart.gain_loss_colors(), (gain_fill, loss_fill));
-    let market = chart.market_colors();
-    let translucent_token = Color::rgba(
-        DARK_POSITIVE_RGB.0,
-        DARK_POSITIVE_RGB.1,
-        DARK_POSITIVE_RGB.2,
-        0x80,
-    );
-    assert_eq!(
-        market.follow(translucent_token),
-        Color::rgba(
-            LIGHT_POSITIVE_RGB.0,
-            LIGHT_POSITIVE_RGB.1,
-            LIGHT_POSITIVE_RGB.2,
-            0x80
-        ),
-        "stored defaults keep their alpha and take the theme hue"
-    );
-    assert_eq!(market.follow(Color::rgb(1, 2, 3)), Color::rgb(1, 2, 3));
-    let late = chart.add_macd(0, 2, 3, 2)[2];
-    assert!(
-        chart
-            .data
-            .point_color(late, PointColorChannel::Body, 0)
-            .is_some_and(|color| light.contains(&hue(Color(color))))
-    );
-
-    chart.set_theme(ChartTheme::Dark);
-    assert!(hues(&chart).iter().all(|color| dark.contains(color)));
-    assert_eq!(
-        chart.trading_style(),
-        style,
-        "trading chrome ignores the theme pair"
-    );
-    assert_eq!(chart.gain_loss_colors(), (gain_fill, loss_fill));
-}
-
 // --- pane-local price scale geometry (issue #25) ------------------------------------------------
-
-/// Main price pane (100..200) plus a bounded RSI pane, laid out through the real host path.
-fn chart_with_indicator_pane() -> ChartEngine {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    let n = 40usize;
-    let times: Vec<f64> = (1..=n).map(|i| i as f64).collect();
-    let close: Vec<f64> = (0..n)
-        .map(|i| 100.0 + (i as f64 * 0.7).sin() * 45.0 + 50.0)
-        .collect();
-    let high: Vec<f64> = close.iter().map(|v| v + 2.0).collect();
-    let low: Vec<f64> = close.iter().map(|v| v - 2.0).collect();
-    chart
-        .set_series_data(0, &times, &close, &high, &low, &close)
-        .unwrap();
-    chart.add_rsi(0, 14).expect("valid rsi");
-    chart.time_scale.set_width(800.0);
-    chart.fit_content();
-    chart.recompute_layout_with_measure(
-        true,
-        |text, _bold| text.len() as f64 * 6.0,
-        |text, _bold| text.len() as f64 * 5.0,
-    );
-    chart.build_frame();
-    chart
-}
 
 /// Every scale a pane owns is laid out against that pane's own slot and carries the pane offset
 /// as its only chart-space transform — no full-content-height internal-margin simulation.
@@ -10126,274 +6260,481 @@ fn assert_scales_are_pane_local(chart: &ChartEngine) {
     }
 }
 
+/// A hollow candle's chrome follows what is painted, not the invisible body.
 #[test]
-fn pane_scales_own_local_geometry_and_round_trip_inside_their_pane() {
-    let mut chart = chart_with_indicator_pane();
-    assert_eq!(chart.panes.len(), 2);
-    assert_scales_are_pane_local(&chart);
+fn hollow_candles_keep_their_direction_color_on_the_live_price_chip() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    // Last bar closes UP, so the cluster follows the up direction.
+    chart
+        .set_series_data(
+            0,
+            &[1.0, 2.0, 3.0],
+            &[10.0, 11.0, 12.0],
+            &[11.0, 12.0, 14.0],
+            &[9.0, 10.0, 11.0],
+            &[10.5, 11.5, 13.5],
+        )
+        .unwrap();
+    chart.time_scale.set_width(800.0);
+    chart.fit_content();
 
-    let round_trip = |chart: &ChartEngine, pi: usize| {
-        let pane = &chart.panes[pi];
-        let scale = &pane.price_scale;
-        let range = *scale.price_range().expect("an autoscaled range");
-        for price in [
-            range.min_value(),
-            (range.min_value() + range.max_value()) / 2.0,
-            range.max_value(),
-        ] {
-            let y = scale.price_to_coordinate(price, 0.0);
-            assert!(
-                y >= pane.top - 1.0 && y <= pane.top + pane.height + 1.0,
-                "pane {pi}: price {price} maps to {y}, outside its slot \
-                 [{}, {}]",
-                pane.top,
-                pane.top + pane.height
-            );
-            let back = scale.coordinate_to_price(y, 0.0);
-            assert!(
-                (back - price).abs() < 1e-6,
-                "pane {pi}: {price} -> {y} -> {back} is not a round trip"
-            );
+    let up = Color::rgb(0x08, 0x99, 0x81);
+    let border_up = Color::rgb(0x26, 0xa6, 0x9a);
+    let wick_up = Color::rgb(0xff, 0x00, 0xff);
+    let chip_color = |chart: &mut ChartEngine| {
+        chart
+            .build_axis_frame(
+                80.0,
+                |t, _bold| t.len() as f64 * 7.0,
+                |t, _bold| t.len() as f64 * 6.0,
+            )
+            .labels
+            .into_iter()
+            .find_map(|label| match label.background {
+                Some((.., color)) if label.midpoint == AxisTextMidpoint::Label => Some(color),
+                _ => None,
+            })
+            .expect("a last-value chip")
+    };
+
+    // Solid body: the chip is the body color, as before.
+    chart.series[0].up_color = Some("#089981".into());
+    assert_eq!(chip_color(&mut chart), up);
+
+    // Hollow body with a pinned border: the border frame is what the eye sees, so the chip
+    // follows it instead of turning into a fully transparent (surface-colored) chip.
+    chart.series[0].up_color = Some("transparent".into());
+    chart.series[0].border_up_color = Some("#26a69a".into());
+    let hollow = chip_color(&mut chart);
+    assert_eq!(hollow, border_up);
+    assert_ne!(hollow.a(), 0, "the chip must never be painted transparent");
+
+    // Borders switched off: the wick is the only painted part left.
+    chart.series[0].border_visible = Some(false);
+    chart.series[0].wick_up_color = Some("#ff00ff".into());
+    assert_eq!(chip_color(&mut chart), wick_up);
+
+    // Nothing painted at all (an entirely invisible candle): there is no bar color to follow, so
+    // the body still stands. The chip stays opaque either way — `Color::solid` pins the chip
+    // alpha, which is what turned a transparent body into an opaque BLACK chip before this
+    // resolution existed.
+    chart.series[0].wick_visible = Some(false);
+    assert_eq!(chip_color(&mut chart).a(), 0xFF);
+}
+
+#[test]
+fn comparison_anchor_drives_shared_bases_and_bounded_legend_values() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    chart
+        .set_series_data(
+            0,
+            &[1.0, 2.0, 3.0],
+            &[100.0, 110.0, 120.0],
+            &[100.0, 110.0, 120.0],
+            &[100.0, 110.0, 120.0],
+            &[100.0, 110.0, 120.0],
+        )
+        .unwrap();
+    let second = chart.add_series(SeriesKind::Line);
+    chart
+        .set_series_data(
+            second,
+            &[1.0, 2.0, 3.0],
+            &[200.0, 180.0, 220.0],
+            &[200.0, 180.0, 220.0],
+            &[200.0, 180.0, 220.0],
+            &[200.0, 180.0, 220.0],
+        )
+        .unwrap();
+    assert!(chart.set_comparison_anchor(Some(2.0)));
+    assert_eq!(chart.series_base_value(0, 0), Some(110.0));
+    assert_eq!(chart.series_base_value(second, 0), Some(180.0));
+    let legend = chart.comparison_legend_snapshot();
+    assert_eq!(legend.len(), 2);
+    assert_eq!(legend[0].anchor_value, Some(110.0));
+    assert_eq!(legend[0].latest_value, Some(120.0));
+    assert_eq!(legend[0].percent_change, Some(100.0 / 11.0));
+    assert_eq!(legend[1].anchor_value, Some(180.0));
+    assert_eq!(legend[1].latest_value, Some(220.0));
+    assert_eq!(legend[1].percent_change, Some(200.0 / 9.0));
+    assert!(chart.set_comparison_anchor(None));
+    assert_eq!(chart.comparison_anchor(), None);
+}
+
+#[test]
+fn content_corner_insets_follow_the_general_plot_and_the_financial_scales() {
+    let mut chart = ChartEngine::new_with_initial_domain(
+        400.0,
+        300.0,
+        1.0,
+        HorizontalDomain::Category {
+            scale: CategoryScaleType::Point,
+        },
+    )
+    .unwrap();
+    chart
+        .add_general_axis(GeneralAxisOptions::new(
+            "x",
+            0,
+            AxisDimension::X,
+            GeneralScaleType::Point,
+        ))
+        .unwrap();
+    chart
+        .add_general_axis(GeneralAxisOptions::new(
+            "y",
+            0,
+            AxisDimension::Y,
+            GeneralScaleType::Linear,
+        ))
+        .unwrap();
+    let dataset = chart
+        .create_general_xy_dataset(GeneralXyInput::Category {
+            ids: None,
+            categories: ["A", "B", "C"].map(str::to_owned).to_vec(),
+            category_indices: vec![0, 1, 2],
+            y: vec![1200.0, 1800.0, 2400.0],
+            y_valid: None,
+        })
+        .unwrap();
+    chart
+        .add_general_series(GeneralSeriesOptions::xy_line(0, dataset, "x", "y"))
+        .unwrap();
+    let measure = |text: &str, _: bool| text.len() as f64 * 7.0;
+    chart.recompute_layout_with_measure(true, measure, |_, _| 0.0);
+    let plot = chart.general_plot_rect(0).unwrap();
+    let (left, bottom) = chart.content_corner_insets();
+    assert!(
+        left > 0.0,
+        "the corner sits right of the left Y-axis labels"
+    );
+    assert_eq!(left, plot.x);
+    assert!(bottom > 0.0, "the corner sits above the X-axis strip");
+    assert_eq!(bottom, 300.0 - plot.y - plot.height);
+
+    chart
+        .apply_options(r#"{"generalLegend":{"visible":true}}"#)
+        .unwrap();
+    chart.recompute_layout_with_measure(true, measure, |_, _| 0.0);
+    let (_, with_legend) = chart.content_corner_insets();
+    assert!(with_legend > bottom, "a bottom legend raises the corner");
+
+    let financial = ChartEngine::new(800.0, 500.0, 1.0);
+    assert_eq!(
+        financial.content_corner_insets(),
+        (
+            financial
+                .price_scale_axis_width(0, PriceScaleTarget::Left)
+                .unwrap_or(0.0),
+            financial.time_axis_height(),
+        )
+    );
+}
+/// A hidden volume series on the source's timestamps plus a Volume moving average over it: one
+/// study in its own separate pane, the shape every pane-layout regression needs.
+fn add_pane_study(chart: &mut ChartEngine, period: usize) -> Option<SeriesId> {
+    let volume = chart.add_series(SeriesKind::Histogram);
+    let (times, columns) = chart.data.series_data(0).unwrap();
+    let rows = columns[3].len();
+    let times = times.iter().map(|&time| time as f64).collect::<Vec<_>>();
+    // Bounded, small values: the study pane holds a range far from the price pane, as an
+    // oscillator pane does.
+    let bounded = (0..rows).map(|row| (row % 50) as f64).collect::<Vec<_>>();
+    chart
+        .set_series_data(volume, &times, &bounded, &bounded, &bounded, &bounded)
+        .unwrap();
+    chart.set_series_visible(volume, false);
+    chart.add_volume(0, volume, period).into_iter().next()
+}
+
+/// Main price pane (100..200) plus a bounded RSI pane, laid out through the real host path.
+fn chart_with_indicator_pane() -> ChartEngine {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let n = 40usize;
+    let times: Vec<f64> = (1..=n).map(|i| i as f64).collect();
+    let close: Vec<f64> = (0..n)
+        .map(|i| 100.0 + (i as f64 * 0.7).sin() * 45.0 + 50.0)
+        .collect();
+    let high: Vec<f64> = close.iter().map(|v| v + 2.0).collect();
+    let low: Vec<f64> = close.iter().map(|v| v - 2.0).collect();
+    chart
+        .set_series_data(0, &times, &close, &high, &low, &close)
+        .unwrap();
+    add_pane_study(&mut chart, 14).expect("valid rsi");
+    chart.time_scale.set_width(800.0);
+    chart.fit_content();
+    chart.recompute_layout_with_measure(
+        true,
+        |text, _bold| text.len() as f64 * 6.0,
+        |text, _bold| text.len() as f64 * 5.0,
+    );
+    chart.build_frame();
+    chart
+}
+
+fn add_test_indicator(
+    chart: &mut ChartEngine,
+    kind: &IndicatorKind,
+    volume: Option<SeriesId>,
+) -> Vec<SeriesId> {
+    chart.add_indicator_kind(
+        0,
+        kind.clone(),
+        matches!(kind, IndicatorKind::Volume { .. })
+            .then_some(volume)
+            .flatten(),
+    )
+}
+
+fn all_engine_indicator_kinds() -> Vec<IndicatorKind> {
+    vec![
+        IndicatorKind::Sma { period: 5 },
+        IndicatorKind::Ema { period: 5 },
+        IndicatorKind::Volume {
+            period: 5,
+            exponential: false,
+        },
+        IndicatorKind::Volume {
+            period: 5,
+            exponential: true,
+        },
+    ]
+}
+
+fn assert_indicator_binding_matches_full(chart: &ChartEngine, binding_index: usize) {
+    let binding = &chart.indicators[binding_index];
+    let (times, source) = chart.data.series_data(binding.source).unwrap();
+    let first_source = source[3]
+        .iter()
+        .position(|value| value.is_finite())
+        .unwrap_or(times.len());
+    let times = &times[first_source..];
+    let source = source.map(|column| &column[first_source..]);
+    let expected = match binding.kind {
+        IndicatorKind::Custom { .. } => return,
+        IndicatorKind::Sma { period } => vec![aeris_charts_indicators::sma(source[3], period)],
+        IndicatorKind::Ema { period } => vec![aeris_charts_indicators::ema(source[3], period)],
+        IndicatorKind::Volume {
+            period,
+            exponential,
+        } => {
+            let volume = binding
+                .volume_source
+                .and_then(|id| chart.data.series_data(id))
+                .map(|(volume_times, values)| {
+                    let mut aligned = vec![0.0; times.len()];
+                    let mut volume_row = 0;
+                    for (source_row, &time) in times.iter().enumerate() {
+                        while volume_row < volume_times.len() && volume_times[volume_row] < time {
+                            volume_row += 1;
+                        }
+                        if volume_times.get(volume_row) == Some(&time) {
+                            aligned[source_row] = values[3][volume_row];
+                        }
+                    }
+                    aligned
+                })
+                .unwrap_or_default();
+            let masked = volume
+                .iter()
+                .zip(source[3])
+                .map(|(&v, &c)| if c.is_finite() { v } else { f64::NAN })
+                .collect::<Vec<_>>();
+            vec![
+                masked.iter().copied().map(Some).collect(),
+                if exponential {
+                    aeris_charts_indicators::ema(&masked, period)
+                } else {
+                    aeris_charts_indicators::sma(&masked, period)
+                },
+            ]
         }
     };
 
-    // The two panes hold materially different ranges.
-    let main = *chart.panes[0].price_scale.price_range().unwrap();
-    let rsi = *chart.panes[1].price_scale.price_range().unwrap();
-    assert!(
-        main.min_value() > rsi.max_value() || rsi.min_value() > main.max_value(),
-        "the fixture panes must hold disjoint ranges (main {main:?}, rsi {rsi:?})"
-    );
-    round_trip(&chart, 0);
-    round_trip(&chart, 1);
-
-    // ...and still round-trip inside the owning pane after a divider resize.
-    chart.drag_pane_separator(0, 90.0);
-    chart.build_frame();
-    assert_scales_are_pane_local(&chart);
-    round_trip(&chart, 0);
-    round_trip(&chart, 1);
-}
-
-#[test]
-fn repeated_divider_resizes_keep_every_pane_scale_local() {
-    let mut chart = chart_with_indicator_pane();
-    let content_h = chart.pane_h;
-
-    for delta in [60.0, -35.0, 120.0, -200.0, 15.0] {
-        chart.drag_pane_separator(0, delta);
-        chart.build_frame();
-        let axis = chart.build_axis_frame(
-            80.0,
-            |text, _bold| text.len() as f64 * 6.0,
-            |text, _bold| text.len() as f64 * 5.0,
+    for (&output, expected) in binding.outputs.iter().zip(expected) {
+        let from = expected
+            .iter()
+            .position(|value| value.is_some_and(|value| !value.is_nan()))
+            .unwrap_or(times.len());
+        let expected = times
+            .iter()
+            .copied()
+            .zip(expected)
+            .skip(from)
+            .map(|(time, value)| (time, value.unwrap_or(f64::NAN)))
+            .collect::<Vec<_>>();
+        let (actual_times, actual) = chart.data.series_data(output).unwrap();
+        assert_eq!(
+            actual_times.len(),
+            expected.len(),
+            "{:?} output {output:?} times count, source {}, from {from}",
+            binding.kind,
+            times.len()
         );
-        assert_scales_are_pane_local(&chart);
-
-        let total: f64 = chart.panes.iter().map(|p| p.height).sum();
-        assert!(
-            (total + PANE_SEPARATOR - content_h).abs() < 1e-6,
-            "panes still tile the content area"
+        assert_eq!(
+            actual_times,
+            expected.iter().map(|(time, _)| *time).collect::<Vec<_>>(),
+            "{kind:?} output {output:?}",
+            kind = binding.kind,
+            output = output,
         );
-        for pane in &chart.panes {
-            assert!(pane.height >= 24.0, "the reference 24px minimum holds");
-            let range = pane.price_scale.price_range().expect("a live range");
-            assert!(
-                range.length() > 0.0 && range.min_value().is_finite(),
-                "pane keeps a valid independent range across resizes"
-            );
-            assert!(
-                pane.price_scale.internal_height() > 0.0,
-                "pane keeps a positive internal height"
-            );
-        }
-        // Ticks and labels resolve inside the pane that owns their scale.
-        for tick in &axis.price_ticks {
-            let pane = &chart.panes[chart.pane_index_at_y(tick.y)];
-            assert!(
-                tick.y >= pane.top - 0.5 && tick.y <= pane.top + pane.height + 0.5,
-                "tick {} escapes its pane [{}, {}]",
-                tick.y,
-                pane.top,
-                pane.top + pane.height
-            );
+        assert_eq!(actual[3].len(), expected.len());
+        for (index, (&actual, (_, expected))) in actual[3].iter().zip(expected).enumerate() {
+            if expected.is_nan() {
+                assert!(
+                    actual.is_nan(),
+                    "{:?} row {index}: expected NaN, actual {actual}",
+                    binding.kind,
+                );
+            } else {
+                assert!(
+                    (actual - expected).abs() < 1e-10,
+                    "{:?} row {index}: {actual} != {expected}",
+                    binding.kind,
+                );
+            }
         }
     }
 }
 
 #[test]
-fn panning_or_zooming_one_pane_scale_leaves_the_other_panes_untouched() {
-    let mut chart = chart_with_indicator_pane();
-    let target = PriceScaleTarget::Right;
-    chart.set_price_scale_auto_scale_for(0, target, false);
-    chart.set_price_scale_auto_scale_for(1, target, false);
-    chart.build_frame();
-
-    let main_before = *chart.panes[0].price_scale.price_range().unwrap();
-    let main_revision = chart.panes[0].price_scale.revision();
-    let main_probe = chart.panes[0].price_scale.price_to_coordinate(150.0, 0.0);
-    let lower_before = *chart.panes[1].price_scale.price_range().unwrap();
-
-    // Pan the lower pane's axis with chart-space coordinates inside that pane.
-    let inside = chart.panes[1].top + chart.panes[1].height / 2.0;
-    chart.price_axis_start_scroll(1, target, inside);
-    chart.price_axis_scroll_to(1, target, inside + 25.0);
-    chart.price_axis_end_scroll(1, target);
-    // ...then zoom it.
-    chart.price_axis_wheel_zoom(1, target, inside, 1.0);
-
-    assert_ne!(
-        *chart.panes[1].price_scale.price_range().unwrap(),
-        lower_before,
-        "the dragged pane's own range moved"
-    );
-    assert_eq!(
-        *chart.panes[0].price_scale.price_range().unwrap(),
-        main_before,
-        "the main pane's range is untouched"
-    );
-    assert_eq!(
-        chart.panes[0].price_scale.revision(),
-        main_revision,
-        "the main pane's scale state did not change"
-    );
-    assert_eq!(
-        chart.panes[0].price_scale.price_to_coordinate(150.0, 0.0),
-        main_probe,
-        "the main pane's coordinates do not depend on the other pane's scale"
-    );
-}
-
-#[test]
-fn two_indicator_panes_and_a_named_pane_scale_stay_independent() {
-    let mut chart = chart_with_indicator_pane();
-    let extra = chart.add_series(SeriesKind::Line);
-    chart.set_series_pane(extra, 2, Some(1.0));
-    let times: Vec<f64> = (1..=40).map(|i| i as f64).collect();
-    let values: Vec<f64> = (0..40).map(|i| -50.0 - i as f64).collect();
-    chart
-        .set_series_data(extra, &times, &values, &values, &values, &values)
-        .unwrap();
-    let named = chart
-        .add_price_scale(1, "indicator-left", PriceScaleSide::Left, None, true)
-        .expect("a named pane scale");
-    let named_series = chart.add_series(SeriesKind::Line);
-    chart.set_series_pane(named_series, 1, Some(1.0));
-    let named_values: Vec<f64> = (0..40).map(|i| 1000.0 + i as f64 * 3.0).collect();
+fn a_dragged_short_pane_contracts_its_scale_instead_of_flipping_it() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let values = [1.0, 2.0, 3.0, 4.0, 5.0, 4.0, 3.0, 2.0];
     chart
         .set_series_data(
-            named_series,
-            &times,
-            &named_values,
-            &named_values,
-            &named_values,
-            &named_values,
+            0,
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+            &values,
+            &values,
+            &values,
+            &values,
         )
         .unwrap();
-    chart.set_series_price_scale(named_series, named);
-    chart.recompute_layout_with_measure(
-        true,
-        |text, _bold| text.len() as f64 * 6.0,
-        |text, _bold| text.len() as f64 * 5.0,
-    );
-    chart.build_frame();
+    add_pane_study(&mut chart, 2).expect("valid rsi");
+    chart.time_scale.set_width(800.0);
+    chart.fit_content();
 
-    assert_eq!(chart.panes.len(), 3);
-    assert_scales_are_pane_local(&chart);
-    for (pi, pane) in chart.panes.iter().enumerate() {
-        for entry in &pane.named_scales {
-            assert_eq!(entry.scale.height(), pane.height, "pane {pi} named height");
-            assert_eq!(
-                entry.scale.pane_offset(),
-                pane.top,
-                "pane {pi} named offset"
-            );
-        }
-    }
+    let upright = |chart: &ChartEngine, pi: usize| {
+        let scale = &chart.panes[pi].price_scale;
+        let range = *scale.price_range().expect("a price range");
+        scale.internal_height() > 0.0
+            && scale.price_to_coordinate(range.max_value(), 0.0)
+                < scale.price_to_coordinate(range.min_value(), 0.0)
+    };
 
-    // The named scale inside the indicator pane round-trips against its own pane, not the chart.
-    let pane = &chart.panes[1];
-    let scale = pane.scale(named).expect("the named scale");
-    let range = *scale.price_range().expect("an autoscaled range");
-    let y = scale.price_to_coordinate(range.max_value(), 0.0);
-    assert!(
-        y >= pane.top - 1.0 && y <= pane.top + pane.height + 1.0,
-        "named scale coordinate {y} escapes its pane"
-    );
-    assert!((scale.coordinate_to_price(y, 0.0) - range.max_value()).abs() < 1e-6);
+    // Default oscillator stretch: the small pane keeps an upright, positive-height mapping.
+    chart.layout_panes(400.0);
+    chart.autoscale_visible();
+    assert!(upright(&chart, 0), "main pane upright");
+    assert!(upright(&chart, 1), "indicator pane upright");
 
-    // Each pane's main scale keeps its own disjoint range.
-    let ranges: Vec<_> = chart
-        .panes
-        .iter()
-        .map(|p| *p.price_scale.price_range().unwrap())
-        .collect();
-    assert!(ranges[0].min_value() > ranges[1].max_value());
-    assert!(ranges[1].min_value() > ranges[2].max_value());
+    // Squeeze the main pane to a strip and grow the indicator pane (the separator-drag
+    // extremes): both scales contract but never flip.
+    chart.panes[0].stretch_factor = 0.2;
+    chart.panes[1].stretch_factor = 2.0;
+    chart.layout_panes(400.0);
+    chart.autoscale_visible();
+    assert!(upright(&chart, 0), "squeezed main pane stays upright");
+    assert!(upright(&chart, 1), "grown indicator pane stays upright");
+    // The fractional margins (0.2 + 0.1) resolve against the pane's own slot: the internal
+    // height is 70% of the pane height regardless of the total content height.
+    let slot = chart.panes[1].height;
+    assert!((chart.panes[1].price_scale.internal_height() - 0.7 * slot).abs() < 1e-9);
 }
 
 #[test]
-fn pane_separators_span_the_full_chart_width_at_rest_and_on_hover() {
-    use aeris_charts_render::draw_list::Prim;
-
-    let mut chart = chart_with_indicator_pane();
+fn a_recreated_indicator_pane_keeps_its_share_after_a_separator_drag() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let times = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let price = [1.0, 2.0, 3.0, 4.0, 5.0];
     chart
-        .apply_options(r##"{"leftPriceScale":{"visible":true}}"##)
+        .set_series_data(0, &times, &price, &price, &price, &price)
         .unwrap();
-    chart.recompute_layout_with_measure(
-        true,
-        |text, _bold| text.len() as f64 * 6.0,
-        |text, _bold| text.len() as f64 * 5.0,
+    let rsi = add_pane_study(&mut chart, 2).expect("valid rsi");
+    chart.layout_panes(400.0);
+    chart.drag_pane_separator(0, 40.0);
+    chart.layout_panes(400.0);
+    let main_stretch = chart.panes[0].stretch_factor;
+    assert!(
+        main_stretch > 100.0,
+        "a separator drag stores pane heights as pixel-sized stretch factors"
     );
-    chart.build_frame();
-    assert!(chart.left_axis_w > 0.0, "the left axis strip is visible");
-    assert!(chart.axis_w > 0.0, "the right axis strip is visible");
 
-    let bitmap_w = (chart.css_width * chart.dpr).round().max(1.0) as i32;
-    let axis = chart.build_axis_frame(
-        80.0,
-        |text, _bold| text.len() as f64 * 6.0,
-        |text, _bold| text.len() as f64 * 5.0,
+    // Replacing an indicator, as a volume settings change does, drops and recreates its pane.
+    assert!(chart.remove_indicator_binding(rsi));
+    assert_eq!(chart.panes.len(), 1);
+    let rsi = add_pane_study(&mut chart, 2).expect("valid rsi");
+    assert_eq!(chart.panes.len(), 2);
+    assert!(
+        (chart.panes[1].stretch_factor - crate::SEPARATE_INDICATOR_PANE_STRETCH * main_stretch)
+            .abs()
+            < 1e-9
     );
-    assert_eq!(axis.separators.len(), 1);
-    let separator_y = (axis.separators[0] * chart.dpr).round() as i32;
+    chart.layout_panes(400.0);
+    // 0.15 / 1.15 of the layout, less the separator.
+    assert!(
+        chart.panes[1].height > 400.0 * 0.12,
+        "the recreated pane keeps its share of the layout: {}",
+        chart.panes[1].height
+    );
+    let entry = chart.series.iter().find(|s| s.id == rsi).unwrap();
+    assert_eq!(entry.pane_index, 1);
+}
 
-    let mut prims = Vec::new();
-    chart.build_axis_primitives_into(&axis, &mut prims);
-    let resting = prims
-        .iter()
-        .filter_map(|p| match p {
-            Prim::Rect { rect, .. } if rect.y == separator_y && rect.h == 1 => Some(*rect),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(resting.len(), 1, "one resting separator line");
+#[test]
+fn a_volume_binding_moves_between_the_price_pane_and_its_own_pane_as_one_unit() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let values = [10.0, 20.0, 30.0, 20.0, 10.0, 30.0];
+    let times = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    chart
+        .set_series_data(0, &times, &values, &values, &values, &values)
+        .unwrap();
+    let weights = chart.add_series(SeriesKind::Histogram);
+    chart
+        .set_series_data(weights, &times, &values, &values, &values, &values)
+        .unwrap();
+    let volume = chart.add_indicator_kind(
+        0,
+        IndicatorKind::Volume {
+            period: 3,
+            exponential: true,
+        },
+        Some(weights),
+    );
+    let rsi = add_pane_study(&mut chart, 2).expect("study pane");
+    let binding = volume[0];
     assert_eq!(
-        resting[0].x, 0,
-        "the divider starts at the chart's left edge"
+        chart.indicator_binding_pane(binding),
+        Some(IndicatorPane::Separate)
     );
+    assert_eq!(chart.panes.len(), 3);
+
+    assert!(chart.set_indicator_binding_pane(binding, IndicatorPane::Source));
     assert_eq!(
-        resting[0].w, bitmap_w,
-        "the divider covers the complete bitmap width, price-scale strips included"
+        chart.indicator_binding_pane(binding),
+        Some(IndicatorPane::Source)
+    );
+    for &output in &volume {
+        assert_eq!(
+            chart.series_price_scale(output),
+            Some((0, PriceScaleTarget::Overlay))
+        );
+    }
+    assert_eq!(chart.panes.len(), 2, "the emptied volume pane collapses");
+    assert_eq!(chart.series_price_scale(rsi).map(|(pane, _)| pane), Some(1));
+    assert!(
+        !chart.set_indicator_binding_pane(binding, IndicatorPane::Source),
+        "an unchanged placement reports no change"
     );
 
-    chart.set_separator_hover(Some(0));
-    let axis = chart.build_axis_frame(
-        80.0,
-        |text, _bold| text.len() as f64 * 6.0,
-        |text, _bold| text.len() as f64 * 5.0,
-    );
-    chart.build_axis_primitives_into(&axis, &mut prims);
-    let hover = prims
-        .iter()
-        .find_map(|p| match p {
-            Prim::Rect { rect, .. } if rect.h == 9 => Some(*rect),
-            _ => None,
-        })
-        .expect("the hover band");
-    assert_eq!(hover.x, 0);
-    assert_eq!(hover.w, bitmap_w, "the hover band matches the resting line");
-    assert_eq!(hover.y, separator_y - 4);
+    assert!(chart.set_indicator_binding_pane(binding, IndicatorPane::Separate));
+    let (pane, scale) = chart.series_price_scale(volume[0]).unwrap();
+    assert_ne!(pane, 0);
+    assert_eq!(scale, PriceScaleTarget::Right);
+    assert_eq!(chart.series_price_scale(volume[1]), Some((pane, scale)));
+    assert_eq!(chart.panes.len(), 3);
+    assert_indicator_binding_matches_full(&chart, 0);
 }
 
 #[test]
@@ -10467,6 +6808,155 @@ fn axis_borders_and_pane_separators_are_one_css_px() {
 }
 
 #[test]
+fn chained_indicators_propagate_every_source_change_and_remove_together() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let times = (0..20).map(|index| index as f64 * 60.0).collect::<Vec<_>>();
+    let close = (0..20)
+        .map(|index| 100.0 + index as f64)
+        .collect::<Vec<_>>();
+    chart
+        .set_series_data(0, &times, &close, &close, &close, &close)
+        .unwrap();
+    let sma = chart.add_sma(0, 3).unwrap();
+    let ema = chart.add_ema(sma, 2).unwrap();
+    let chained = chart.add_sma(ema, 2).unwrap();
+    for binding in 0..chart.indicators.len() {
+        assert_indicator_binding_matches_full(&chart, binding);
+    }
+
+    let generation = chart.data.series_generation(chained).unwrap();
+    chart.update_series_bar(0, 19.0 * 60.0, [125.0; 4]);
+    assert!(chart.data.series_generation(chained).unwrap() > generation);
+    for binding in 0..chart.indicators.len() {
+        assert_indicator_binding_matches_full(&chart, binding);
+    }
+
+    chart.update_series_bar(0, 20.0 * 60.0, [126.0; 4]);
+    chart.update_series_bar(0, 7.0 * 60.0, [111.0; 4]);
+    for binding in 0..chart.indicators.len() {
+        assert_indicator_binding_matches_full(&chart, binding);
+    }
+
+    let replacement_times = (0..12)
+        .map(|index| 86_400.0 + index as f64 * 60.0)
+        .collect::<Vec<_>>();
+    let replacement = (0..12)
+        .map(|index| 75.0 + index as f64 * 0.5)
+        .collect::<Vec<_>>();
+    chart
+        .set_series_data(
+            0,
+            &replacement_times,
+            &replacement,
+            &replacement,
+            &replacement,
+            &replacement,
+        )
+        .unwrap();
+    for binding in 0..chart.indicators.len() {
+        assert_indicator_binding_matches_full(&chart, binding);
+    }
+
+    let mut removed = chart.remove_series_tracked(sma);
+    removed.sort_unstable();
+    let mut expected = vec![sma, ema, chained];
+    expected.sort_unstable();
+    assert_eq!(removed, expected);
+    assert!(chart.indicators.is_empty());
+}
+
+#[test]
+fn every_new_financial_pane_opens_at_the_indicator_pane_height() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let times = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let price = [1.0, 2.0, 3.0, 4.0, 5.0];
+    chart
+        .set_series_data(0, &times, &price, &price, &price, &price)
+        .unwrap();
+    add_pane_study(&mut chart, 2).expect("valid rsi");
+    let indicator_share = chart.pane_height_share(1).unwrap();
+    assert!((indicator_share - crate::SEPARATE_INDICATOR_PANE_STRETCH).abs() < 1e-9);
+
+    // Host series placed into a new pane, moved into one, and an empty financial pane all open at
+    // the same share as the engine's own indicator pane.
+    let calls = chart.add_series(SeriesKind::Histogram);
+    assert!(chart.try_set_series_pane_and_scale(calls, 2, None, "right"));
+    let moved = chart.add_series(SeriesKind::Line);
+    assert!(chart.try_set_series_pane(moved, 3, None));
+    let empty = chart.add_pane(true).unwrap();
+    for pane in [2, 3, empty] {
+        let share = chart.pane_height_share(pane).unwrap();
+        assert!(
+            (share - indicator_share).abs() < 1e-9,
+            "pane {pane} opened at {share}"
+        );
+    }
+
+    // An explicit host stretch still wins, and general-domain panes keep their full share.
+    let sized = chart.add_series(SeriesKind::Line);
+    assert!(chart.try_set_series_pane(sized, 5, Some(0.5)));
+    assert!((chart.panes[5].stretch_factor - 0.5).abs() < 1e-9);
+    let general = chart
+        .add_pane_with_domain(
+            true,
+            HorizontalDomain::Continuous {
+                scale: ContinuousScaleType::Linear,
+            },
+        )
+        .unwrap();
+    assert!((chart.panes[general].stretch_factor - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn pane_scales_own_local_geometry_and_round_trip_inside_their_pane() {
+    let mut chart = chart_with_indicator_pane();
+    assert_eq!(chart.panes.len(), 2);
+    assert_scales_are_pane_local(&chart);
+
+    let round_trip = |chart: &ChartEngine, pi: usize| {
+        let pane = &chart.panes[pi];
+        let scale = &pane.price_scale;
+        let range = *scale.price_range().expect("an autoscaled range");
+        for price in [
+            range.min_value(),
+            (range.min_value() + range.max_value()) / 2.0,
+            range.max_value(),
+        ] {
+            let y = scale.price_to_coordinate(price, 0.0);
+            assert!(
+                y >= pane.top - 1.0 && y <= pane.top + pane.height + 1.0,
+                "pane {pi}: price {price} maps to {y}, outside its slot \
+                 [{}, {}]",
+                pane.top,
+                pane.top + pane.height
+            );
+            let back = scale.coordinate_to_price(y, 0.0);
+            assert!(
+                (back - price).abs() < 1e-6,
+                "pane {pi}: {price} -> {y} -> {back} is not a round trip"
+            );
+        }
+    };
+
+    // The two panes hold materially different ranges.
+    let main = *chart.panes[0].price_scale.price_range().unwrap();
+    let rsi = *chart.panes[1].price_scale.price_range().unwrap();
+    assert!(
+        main.min_value() > rsi.max_value() || rsi.min_value() > main.max_value(),
+        "the fixture panes must hold disjoint ranges (main {main:?}, rsi {rsi:?})"
+    );
+    round_trip(&chart, 0);
+    round_trip(&chart, 1);
+
+    // ...and still round-trip inside the owning pane after a divider resize.
+    chart.drag_pane_separator(0, 90.0);
+    chart.build_frame();
+    assert_scales_are_pane_local(&chart);
+    round_trip(&chart, 0);
+    round_trip(&chart, 1);
+}
+
+#[test]
 fn pane_separators_have_identical_device_thickness_at_fractional_dpr() {
     use aeris_charts_render::draw_list::Prim;
 
@@ -10507,66 +6997,111 @@ fn pane_separators_have_identical_device_thickness_at_fractional_dpr() {
     assert_eq!(heights, vec![expected_height; 2]);
 }
 
-/// A hollow candle's chrome follows what is painted, not the invisible body.
 #[test]
-fn hollow_candles_keep_their_direction_color_on_the_live_price_chip() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    // Last bar closes UP, so the cluster follows the up direction.
+fn pane_separators_span_the_full_chart_width_at_rest_and_on_hover() {
+    use aeris_charts_render::draw_list::Prim;
+
+    let mut chart = chart_with_indicator_pane();
     chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0],
-            &[10.0, 11.0, 12.0],
-            &[11.0, 12.0, 14.0],
-            &[9.0, 10.0, 11.0],
-            &[10.5, 11.5, 13.5],
-        )
+        .apply_options(r##"{"leftPriceScale":{"visible":true}}"##)
         .unwrap();
-    chart.time_scale.set_width(800.0);
-    chart.fit_content();
+    chart.recompute_layout_with_measure(
+        true,
+        |text, _bold| text.len() as f64 * 6.0,
+        |text, _bold| text.len() as f64 * 5.0,
+    );
+    chart.build_frame();
+    assert!(chart.left_axis_w > 0.0, "the left axis strip is visible");
+    assert!(chart.axis_w > 0.0, "the right axis strip is visible");
 
-    let up = Color::rgb(0x08, 0x99, 0x81);
-    let border_up = Color::rgb(0x26, 0xa6, 0x9a);
-    let wick_up = Color::rgb(0xff, 0x00, 0xff);
-    let chip_color = |chart: &mut ChartEngine| {
-        chart
-            .build_axis_frame(
-                80.0,
-                |t, _bold| t.len() as f64 * 7.0,
-                |t, _bold| t.len() as f64 * 6.0,
-            )
-            .labels
-            .into_iter()
-            .find_map(|label| match label.background {
-                Some((.., color)) if label.midpoint == AxisTextMidpoint::Label => Some(color),
-                _ => None,
-            })
-            .expect("a last-value chip")
-    };
+    let bitmap_w = (chart.css_width * chart.dpr).round().max(1.0) as i32;
+    let axis = chart.build_axis_frame(
+        80.0,
+        |text, _bold| text.len() as f64 * 6.0,
+        |text, _bold| text.len() as f64 * 5.0,
+    );
+    assert_eq!(axis.separators.len(), 1);
+    let separator_y = (axis.separators[0] * chart.dpr).round() as i32;
 
-    // Solid body: the chip is the body color, as before.
-    chart.series[0].up_color = Some("#089981".into());
-    assert_eq!(chip_color(&mut chart), up);
+    let mut prims = Vec::new();
+    chart.build_axis_primitives_into(&axis, &mut prims);
+    let resting = prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::Rect { rect, .. } if rect.y == separator_y && rect.h == 1 => Some(*rect),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(resting.len(), 1, "one resting separator line");
+    assert_eq!(
+        resting[0].x, 0,
+        "the divider starts at the chart's left edge"
+    );
+    assert_eq!(
+        resting[0].w, bitmap_w,
+        "the divider covers the complete bitmap width, price-scale strips included"
+    );
 
-    // Hollow body with a pinned border: the border frame is what the eye sees, so the chip
-    // follows it instead of turning into a fully transparent (surface-colored) chip.
-    chart.series[0].up_color = Some("transparent".into());
-    chart.series[0].border_up_color = Some("#26a69a".into());
-    let hollow = chip_color(&mut chart);
-    assert_eq!(hollow, border_up);
-    assert_ne!(hollow.a(), 0, "the chip must never be painted transparent");
+    chart.set_separator_hover(Some(0));
+    let axis = chart.build_axis_frame(
+        80.0,
+        |text, _bold| text.len() as f64 * 6.0,
+        |text, _bold| text.len() as f64 * 5.0,
+    );
+    chart.build_axis_primitives_into(&axis, &mut prims);
+    let hover = prims
+        .iter()
+        .find_map(|p| match p {
+            Prim::Rect { rect, .. } if rect.h == 9 => Some(*rect),
+            _ => None,
+        })
+        .expect("the hover band");
+    assert_eq!(hover.x, 0);
+    assert_eq!(hover.w, bitmap_w, "the hover band matches the resting line");
+    assert_eq!(hover.y, separator_y - 4);
+}
 
-    // Borders switched off: the wick is the only painted part left.
-    chart.series[0].border_visible = Some(false);
-    chart.series[0].wick_up_color = Some("#ff00ff".into());
-    assert_eq!(chip_color(&mut chart), wick_up);
+#[test]
+fn panning_or_zooming_one_pane_scale_leaves_the_other_panes_untouched() {
+    let mut chart = chart_with_indicator_pane();
+    let target = PriceScaleTarget::Right;
+    chart.set_price_scale_auto_scale_for(0, target, false);
+    chart.set_price_scale_auto_scale_for(1, target, false);
+    chart.build_frame();
 
-    // Nothing painted at all (an entirely invisible candle): there is no bar color to follow, so
-    // the body still stands. The chip stays opaque either way — `Color::solid` pins the chip
-    // alpha, which is what turned a transparent body into an opaque BLACK chip before this
-    // resolution existed.
-    chart.series[0].wick_visible = Some(false);
-    assert_eq!(chip_color(&mut chart).a(), 0xFF);
+    let main_before = *chart.panes[0].price_scale.price_range().unwrap();
+    let main_revision = chart.panes[0].price_scale.revision();
+    let main_probe = chart.panes[0].price_scale.price_to_coordinate(150.0, 0.0);
+    let lower_before = *chart.panes[1].price_scale.price_range().unwrap();
+
+    // Pan the lower pane's axis with chart-space coordinates inside that pane.
+    let inside = chart.panes[1].top + chart.panes[1].height / 2.0;
+    chart.price_axis_start_scroll(1, target, inside);
+    chart.price_axis_scroll_to(1, target, inside + 25.0);
+    chart.price_axis_end_scroll(1, target);
+    // ...then zoom it.
+    chart.price_axis_wheel_zoom(1, target, inside, 1.0);
+
+    assert_ne!(
+        *chart.panes[1].price_scale.price_range().unwrap(),
+        lower_before,
+        "the dragged pane's own range moved"
+    );
+    assert_eq!(
+        *chart.panes[0].price_scale.price_range().unwrap(),
+        main_before,
+        "the main pane's range is untouched"
+    );
+    assert_eq!(
+        chart.panes[0].price_scale.revision(),
+        main_revision,
+        "the main pane's scale state did not change"
+    );
+    assert_eq!(
+        chart.panes[0].price_scale.price_to_coordinate(150.0, 0.0),
+        main_probe,
+        "the main pane's coordinates do not depend on the other pane's scale"
+    );
 }
 
 #[test]
@@ -10619,723 +7154,918 @@ fn price_tick_labels_keep_their_full_height_clear_of_pane_dividers() {
 }
 
 #[test]
-fn comparison_anchor_drives_shared_bases_and_bounded_legend_values() {
-    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-    chart
-        .set_series_data(
-            0,
-            &[1.0, 2.0, 3.0],
-            &[100.0, 110.0, 120.0],
-            &[100.0, 110.0, 120.0],
-            &[100.0, 110.0, 120.0],
-            &[100.0, 110.0, 120.0],
-        )
-        .unwrap();
-    let second = chart.add_series(SeriesKind::Line);
-    chart
-        .set_series_data(
-            second,
-            &[1.0, 2.0, 3.0],
-            &[200.0, 180.0, 220.0],
-            &[200.0, 180.0, 220.0],
-            &[200.0, 180.0, 220.0],
-            &[200.0, 180.0, 220.0],
-        )
-        .unwrap();
-    assert!(chart.set_comparison_anchor(Some(2.0)));
-    assert_eq!(chart.series_base_value(0, 0), Some(110.0));
-    assert_eq!(chart.series_base_value(second, 0), Some(180.0));
-    let legend = chart.comparison_legend_snapshot();
-    assert_eq!(legend.len(), 2);
-    assert_eq!(legend[0].anchor_value, Some(110.0));
-    assert_eq!(legend[0].latest_value, Some(120.0));
-    assert_eq!(legend[0].percent_change, Some(100.0 / 11.0));
-    assert_eq!(legend[1].anchor_value, Some(180.0));
-    assert_eq!(legend[1].latest_value, Some(220.0));
-    assert_eq!(legend[1].percent_change, Some(200.0 / 9.0));
-    assert!(chart.set_comparison_anchor(None));
-    assert_eq!(chart.comparison_anchor(), None);
-}
+fn repeated_divider_resizes_keep_every_pane_scale_local() {
+    let mut chart = chart_with_indicator_pane();
+    let content_h = chart.pane_h;
 
-mod session_study_regressions {
-    use super::*;
-
-    fn boundary(start_time: i64, end_time: i64, session_id: u64) -> ResampleBoundary {
-        ResampleBoundary {
-            start_time,
-            end_time,
-            session_id,
-        }
-    }
-
-    fn install(chart: &mut ChartEngine, times: &[f64], highs: &[f64], lows: &[f64]) {
-        let open = highs
-            .iter()
-            .zip(lows)
-            .map(|(h, l)| (h + l) / 2.0)
-            .collect::<Vec<_>>();
-        chart
-            .set_series_data(0, times, &open, highs, lows, &open)
-            .unwrap();
-    }
-
-    fn values(chart: &ChartEngine, id: SeriesId) -> Vec<Option<f64>> {
-        let (times, columns) = chart.data.series_data(id).unwrap();
-        let mut row = 0;
-        chart
-            .data
-            .series_data(0)
-            .unwrap()
-            .0
-            .iter()
-            .map(|source_time| {
-                if times.get(row) == Some(source_time) {
-                    let value = columns[3][row];
-                    row += 1;
-                    value.is_finite().then_some(value)
-                } else {
-                    None
-                }
-            })
-            .collect()
-    }
-
-    fn all_studies(chart: &mut ChartEngine) -> Vec<Vec<SeriesId>> {
-        let mut bindings = Vec::new();
-        for calendar in [StudyCalendarPolicy::Utc, StudyCalendarPolicy::Host] {
-            bindings.push(chart.add_session_levels(0, calendar));
-            for period in [
-                PreviousPeriod::Day,
-                PreviousPeriod::Week,
-                PreviousPeriod::Month,
-            ] {
-                bindings.push(chart.add_previous_period_levels(0, period, calendar));
-            }
-            bindings.push(chart.add_opening_range(0, 60, calendar));
-        }
-        assert_eq!(
-            bindings.iter().map(Vec::len).collect::<Vec<_>>(),
-            [2, 3, 3, 3, 3, 2, 3, 3, 3, 3]
+    for delta in [60.0, -35.0, 120.0, -200.0, 15.0] {
+        chart.drag_pane_separator(0, delta);
+        chart.build_frame();
+        let axis = chart.build_axis_frame(
+            80.0,
+            |text, _bold| text.len() as f64 * 6.0,
+            |text, _bold| text.len() as f64 * 5.0,
         );
-        bindings
-    }
+        assert_scales_are_pane_local(&chart);
 
-    #[test]
-    fn host_calendar_merges_touching_identity_but_keeps_gaps_and_new_sessions_empty() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let times = [0., 30., 60., 90., 120., 150., 160., 86400., 86430.];
-        let high = [12., 15., 14., 20., 17., 16., 50., 30., 34.];
-        let low = [8., 7., 9., 6., 10., 11., 40., 25., 24.];
-        install(&mut chart, &times, &high, &low);
-        chart
-            .set_study_calendar(vec![
-                boundary(0, 100, 7),
-                boundary(100, 160, 7),
-                boundary(86400, 86500, 8),
-            ])
-            .unwrap();
-        assert_eq!(
-            chart.study_session_spans(),
-            vec![
-                aeris_charts_indicators::SessionSpan {
-                    start: 0,
-                    end: 160,
-                    session_id: 7
-                },
-                aeris_charts_indicators::SessionSpan {
-                    start: 86400,
-                    end: 86500,
-                    session_id: 8
-                }
-            ]
-        );
-        let session = chart.add_session_levels(0, StudyCalendarPolicy::Host);
-        let previous =
-            chart.add_previous_period_levels(0, PreviousPeriod::Day, StudyCalendarPolicy::Host);
-        let opening = chart.add_opening_range(0, 70, StudyCalendarPolicy::Host);
-        assert_eq!(
-            values(&chart, session[0]),
-            [
-                Some(12.),
-                Some(15.),
-                Some(15.),
-                Some(20.),
-                Some(20.),
-                Some(20.),
-                None,
-                Some(30.),
-                Some(34.)
-            ]
-        );
-        assert_eq!(
-            values(&chart, session[1]),
-            [
-                Some(8.),
-                Some(7.),
-                Some(7.),
-                Some(6.),
-                Some(6.),
-                Some(6.),
-                None,
-                Some(25.),
-                Some(24.)
-            ]
-        );
-        assert_eq!(
-            values(&chart, opening[0]),
-            [
-                Some(12.),
-                Some(15.),
-                Some(15.),
-                Some(15.),
-                Some(15.),
-                Some(15.),
-                None,
-                Some(30.),
-                Some(34.)
-            ]
-        );
-        assert_eq!(
-            values(&chart, opening[2]),
-            [
-                Some(10.),
-                Some(11.),
-                Some(11.),
-                Some(11.),
-                Some(11.),
-                Some(11.),
-                None,
-                Some(27.5),
-                Some(29.)
-            ]
-        );
-        assert_eq!(values(&chart, previous[0])[..7], [None; 7]);
-        assert_eq!(values(&chart, previous[0])[7..], [Some(20.), Some(20.)]);
-        assert_eq!(values(&chart, previous[1])[7..], [Some(6.), Some(6.)]);
-        assert_eq!(values(&chart, previous[2])[7..], [Some(13.5), Some(13.5)]);
-
-        // A rejected replacement cannot disturb the live calendar or any outputs.
-        let before = values(&chart, session[0]);
+        let total: f64 = chart.panes.iter().map(|p| p.height).sum();
         assert!(
-            chart
-                .set_study_calendar(vec![boundary(0, 100, 1), boundary(90, 200, 2)])
-                .is_err()
+            (total + PANE_SEPARATOR - content_h).abs() < 1e-6,
+            "panes still tile the content area"
         );
-        assert_eq!(values(&chart, session[0]), before);
-        chart
-            .set_study_calendar(vec![boundary(0, 80, 1), boundary(86400, 86500, 8)])
-            .unwrap();
-        assert_eq!(values(&chart, session[0])[3..7], [None; 4]);
-        chart.clear_study_calendar();
-        assert!(values(&chart, session[0]).iter().all(Option::is_none));
-    }
-
-    #[test]
-    fn utc_previous_periods_use_day_monday_week_and_civil_month_not_host_boundaries() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        // Monday Jan 29, Wednesday Jan 31, Thursday Feb 1, Monday Feb 5, 2024.
-        let times = [1706486400., 1706659200., 1706745600., 1707091200.];
-        install(
-            &mut chart,
-            &times,
-            &[12., 22., 32., 42.],
-            &[8., 18., 28., 38.],
-        );
-        chart
-            .set_study_calendar(vec![boundary(1706486400, 1707177600, 1)])
-            .unwrap();
-        let day =
-            chart.add_previous_period_levels(0, PreviousPeriod::Day, StudyCalendarPolicy::Utc);
-        let week =
-            chart.add_previous_period_levels(0, PreviousPeriod::Week, StudyCalendarPolicy::Utc);
-        let month =
-            chart.add_previous_period_levels(0, PreviousPeriod::Month, StudyCalendarPolicy::Utc);
-        let session = chart.add_session_levels(0, StudyCalendarPolicy::Utc);
-        let opening = chart.add_opening_range(0, 60, StudyCalendarPolicy::Utc);
-        assert_eq!(
-            values(&chart, session[0]),
-            [Some(12.), Some(22.), Some(32.), Some(42.)]
-        );
-        assert_eq!(
-            values(&chart, opening[2]),
-            [Some(10.), Some(20.), Some(30.), Some(40.)]
-        );
-        assert_eq!(
-            values(&chart, day[0]),
-            [None, Some(12.), Some(22.), Some(32.)]
-        );
-        assert_eq!(values(&chart, week[0]), [None, None, None, Some(32.)]);
-        assert_eq!(values(&chart, week[1]), [None, None, None, Some(8.)]);
-        assert_eq!(values(&chart, month[0]), [None, None, Some(22.), Some(22.)]);
-        assert_eq!(values(&chart, month[2]), [None, None, Some(20.), Some(20.)]);
-        chart.clear_study_calendar();
-        assert_eq!(values(&chart, week[0])[3], Some(32.));
-    }
-
-    #[test]
-    fn calendar_replacement_tip_updates_and_chained_sma_match_fresh_engine() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let times = [0., 30., 60., 90., 120., 180.];
-        let high = [12., 15., 14., 20., 17., 30.];
-        let low = [8., 7., 9., 6., 10., 25.];
-        install(&mut chart, &times, &high, &low);
-        let calendar = vec![boundary(0, 160, 1), boundary(180, 260, 2)];
-        chart.set_study_calendar(calendar.clone()).unwrap();
-        let levels = chart.add_session_levels(0, StudyCalendarPolicy::Host);
-        let opening = chart.add_opening_range(0, 90, StudyCalendarPolicy::Host);
-        let sma = chart.add_indicator_kind(levels[0], IndicatorKind::Sma { period: 2 }, None)[0];
-        let check =
-            |chart: &ChartEngine, calendar: Vec<ResampleBoundary>, high: &[f64], low: &[f64]| {
-                let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-                install(&mut fresh, &times, high, low);
-                fresh.set_study_calendar(calendar).unwrap();
-                let expected = fresh.add_session_levels(0, StudyCalendarPolicy::Host);
-                let expected_open = fresh.add_opening_range(0, 90, StudyCalendarPolicy::Host);
-                let expected_sma =
-                    fresh.add_indicator_kind(expected[0], IndicatorKind::Sma { period: 2 }, None)
-                        [0];
-                for (left, right) in levels
-                    .iter()
-                    .zip(expected.iter())
-                    .chain(opening.iter().zip(expected_open.iter()))
-                {
-                    assert_eq!(values(chart, *left), values(&fresh, *right));
-                }
-                assert_eq!(values(chart, sma), values(&fresh, expected_sma));
-            };
-        check(&chart, calendar.clone(), &high, &low);
-        assert!(chart.update_series_bar(0, 180., [31., 36., 22., 29.]));
-        let mut high = high;
-        let mut low = low;
-        high[5] = 36.;
-        low[5] = 22.;
-        check(&chart, calendar.clone(), &high, &low);
-        let changed = vec![boundary(0, 100, 1), boundary(100, 200, 2)];
-        chart.set_study_calendar(changed.clone()).unwrap();
-        check(&chart, changed, &high, &low);
-        assert!(chart.update_series_bar(0, 190., [29., 38., 20., 31.]));
-        assert_eq!(values(&chart, levels[0]).last(), Some(&Some(38.)));
-        assert_eq!(values(&chart, opening[0]).last(), Some(&Some(36.)));
-        assert_eq!(values(&chart, sma).last(), Some(&Some(37.)));
-    }
-
-    #[test]
-    fn all_session_variants_are_prefix_stable_through_replay_seek_and_tip_replacement() {
-        let times = [
-            1706486400.,
-            1706486460.,
-            1706659200.,
-            1706745600.,
-            1706745660.,
-            1707091200.,
-        ];
-        let high = [12., 15., 22., 32., 34., 42.];
-        let low = [8., 7., 18., 28., 24., 38.];
-        let calendar = vec![
-            boundary(1706486400, 1706659200, 1),
-            boundary(1706659200, 1706745600, 1),
-            boundary(1706745600, 1706918400, 2),
-            boundary(1707091200, 1707177600, 3),
-        ];
-        let mut replay = ChartEngine::new(800.0, 500.0, 1.0);
-        replay.set_study_calendar(calendar.clone()).unwrap();
-        let bindings = all_studies(&mut replay);
-        for len in (0..=times.len()).chain((0..times.len()).rev()) {
-            install(&mut replay, &times[..len], &high[..len], &low[..len]);
-            let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-            fresh.set_study_calendar(calendar.clone()).unwrap();
-            install(&mut fresh, &times[..len], &high[..len], &low[..len]);
-            let reference = all_studies(&mut fresh);
-            for (actual, expected) in bindings.iter().zip(reference.iter()) {
-                for (&actual, &expected) in actual.iter().zip(expected) {
-                    assert_eq!(
-                        values(&replay, actual),
-                        values(&fresh, expected),
-                        "prefix {len}"
-                    );
-                }
-            }
-        }
-        install(&mut replay, &times, &high, &low);
-        assert!(replay.update_series_bar(0, times[5], [40., 60., 35., 45.]));
-        let mut high = high;
-        let mut low = low;
-        high[5] = 60.;
-        low[5] = 35.;
-        let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-        fresh.set_study_calendar(calendar).unwrap();
-        install(&mut fresh, &times, &high, &low);
-        let reference = all_studies(&mut fresh);
-        for (actual, expected) in bindings.iter().zip(reference.iter()) {
-            for (&actual, &expected) in actual.iter().zip(expected) {
-                assert_eq!(values(&replay, actual), values(&fresh, expected));
-            }
-        }
-    }
-
-    #[test]
-    fn pd2_clock_seek_matches_fresh_prefix_for_all_four_structure_studies() {
-        let times = (1..=12).map(f64::from).collect::<Vec<_>>();
-        let highs = [10., 14., 12., 18., 16., 20., 19., 17., 25., 21., 24., 15.];
-        let lows = [8., 9., 10., 15., 11., 8., 16., 13., 22., 17., 20., 9.];
-        let kinds = [
-            IndicatorKind::SwingPoints { left: 1, right: 1 },
-            IndicatorKind::SessionLevels {
-                calendar: StudyCalendarPolicy::Utc,
-            },
-            IndicatorKind::PreviousPeriodLevels {
-                period: PreviousPeriod::Day,
-                calendar: StudyCalendarPolicy::Utc,
-            },
-            IndicatorKind::OpeningRange {
-                duration_seconds: 3,
-                calendar: StudyCalendarPolicy::Utc,
-            },
-        ];
-        let mut replay = ChartEngine::new(800.0, 500.0, 1.0);
-        install(&mut replay, &times, &highs, &lows);
-        let outputs = kinds
-            .iter()
-            .map(|kind| replay.add_indicator_kind(0, kind.clone(), None))
-            .collect::<Vec<_>>();
-        for len in [8usize, 4, 11, 1, 12, 6] {
-            replay
-                .set_replay_clock_micros(Some(times[len - 1] as i64 * 1_000_000))
-                .unwrap();
-            let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-            install(&mut fresh, &times[..len], &highs[..len], &lows[..len]);
-            for (kind, actual) in kinds.iter().zip(&outputs) {
-                let expected = fresh.add_indicator_kind(0, kind.clone(), None);
-                for (&actual, &expected) in actual.iter().zip(&expected) {
-                    assert_eq!(
-                        values(&replay, actual),
-                        values(&fresh, expected),
-                        "{kind:?} prefix {len}"
-                    );
-                }
-                if matches!(kind, IndicatorKind::SwingPoints { .. }) {
-                    assert_eq!(
-                        replay.study_annotations(actual[0]).unwrap(),
-                        fresh.study_annotations(expected[0]).unwrap(),
-                        "{kind:?} prefix {len}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn retention_trim_rebuilds_structure_from_only_the_retained_rows() {
-        let times = (0..96).map(|row| row as f64 + 1.).collect::<Vec<_>>();
-        let highs = (0..96)
-            .map(|row| 30. + (row / 7) as f64 * 16. + [0., 4., 2., 8., 6., 10., 11.][row % 7])
-            .collect::<Vec<_>>();
-        let lows = highs.iter().map(|high| high - 6.).collect::<Vec<_>>();
-        let opens = highs
-            .iter()
-            .enumerate()
-            .map(|(row, high)| high - if row % 7 == 4 { 1. } else { 3. })
-            .collect::<Vec<_>>();
-        let closes = highs
-            .iter()
-            .enumerate()
-            .map(|(row, high)| high - if row % 7 == 4 { 5. } else { 3. })
-            .collect::<Vec<_>>();
-        let kinds = [
-            IndicatorKind::SwingPoints { left: 1, right: 1 },
-            IndicatorKind::SwingPoints { left: 2, right: 1 },
-        ];
-        let mut chart = ChartEngine::new(800., 500., 1.);
-        chart
-            .set_series_data(0, &times, &opens, &highs, &lows, &closes)
-            .unwrap();
-        let bindings = kinds
-            .iter()
-            .map(|kind| chart.add_indicator_kind(0, kind.clone(), None))
-            .collect::<Vec<_>>();
-        assert!(chart.set_series_max_points(0, Some(40)));
-        for row in 96..110 {
-            let high = 30. + (row / 7) as f64 * 16. + [0., 4., 2., 8., 6., 10., 11.][row % 7];
-            let (open, close) = if row % 7 == 4 {
-                (high - 1., high - 5.)
-            } else {
-                (high - 3., high - 3.)
-            };
-            assert!(chart.update_series_bar(0, row as f64 + 1., [open, high, high - 6., close]));
-        }
-        let (retained, columns) = chart.data.series_data(0).unwrap();
-        let (retained, open, high, low, close) = (
-            retained.to_vec(),
-            columns[0].to_vec(),
-            columns[1].to_vec(),
-            columns[2].to_vec(),
-            columns[3].to_vec(),
-        );
-        assert!(
-            retained[0] > times[56] as i64,
-            "streaming must evict additional leading rows"
-        );
-        let mut fresh = ChartEngine::new(800., 500., 1.);
-        fresh
-            .set_series_data(
-                0,
-                &retained.iter().map(|&t| t as f64).collect::<Vec<_>>(),
-                &open,
-                &high,
-                &low,
-                &close,
-            )
-            .unwrap();
-        for (kind, actual) in kinds.iter().zip(&bindings) {
-            let expected = fresh.add_indicator_kind(0, kind.clone(), None);
-            for (&actual, &expected) in actual.iter().zip(&expected) {
-                assert_eq!(values(&chart, actual), values(&fresh, expected), "{kind:?}");
-            }
-            let snapshot = chart.study_annotations(actual[0]).unwrap();
+        for pane in &chart.panes {
+            assert!(pane.height >= 24.0, "the reference 24px minimum holds");
+            let range = pane.price_scale.price_range().expect("a live range");
             assert!(
-                !snapshot.markers().is_empty(),
-                "{kind:?} must generate annotations after trimming"
-            );
-            assert_eq!(
-                snapshot,
-                fresh.study_annotations(expected[0]).unwrap(),
-                "{kind:?}"
+                range.length() > 0.0 && range.min_value().is_finite(),
+                "pane keeps a valid independent range across resizes"
             );
             assert!(
-                snapshot
-                    .markers()
-                    .iter()
-                    .all(|marker| marker.row < retained.len())
+                pane.price_scale.internal_height() > 0.0,
+                "pane keeps a positive internal height"
             );
         }
-    }
-
-    #[test]
-    fn ema_and_swings_on_chained_indicator_outputs_follow_source_repairs() {
-        let times = (1..=16).map(f64::from).collect::<Vec<_>>();
-        let high = [
-            12., 14., 18., 14., 11., 16., 22., 19., 15., 12., 17., 24., 18., 13., 20., 15.,
-        ];
-        let low = high.map(|high| high - 4.0);
-        let setup = |chart: &mut ChartEngine| {
-            let base = chart.add_indicator_kind(0, IndicatorKind::Sma { period: 2 }, None)[0];
-            let chained = chart.add_indicator_kind(base, IndicatorKind::Ema { period: 3 }, None)[0];
-            let swings = chart.add_swing_points(chained, 1, 1);
-            assert_eq!(swings.len(), 2);
-            (base, chained, swings)
-        };
-        let mut incremental = ChartEngine::new(800.0, 500.0, 1.0);
-        install(&mut incremental, &times[..8], &high[..8], &low[..8]);
-        let (base, kama, swings) = setup(&mut incremental);
-        let mut final_high = high;
-        let mut final_low = low;
-        for len in 9..=times.len() {
-            assert!(incremental.update_series_bar(
-                0,
-                times[len - 1],
-                [
-                    (high[len - 1] + low[len - 1]) / 2.0,
-                    high[len - 1],
-                    low[len - 1],
-                    (high[len - 1] + low[len - 1]) / 2.0
-                ],
-            ));
-        }
-        for (row, new_high) in [(15, 28.), (4, 25.)] {
-            final_high[row] = new_high;
-            final_low[row] = new_high - 4.0;
-            assert!(incremental.update_series_bar(
-                0,
-                times[row],
-                [new_high - 2.0, new_high, new_high - 4.0, new_high - 2.0],
-            ));
-            let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
-            install(&mut fresh, &times, &final_high, &final_low);
-            let (fresh_base, fresh_kama, fresh_swings) = setup(&mut fresh);
-            for (actual, expected) in [(base, fresh_base), (kama, fresh_kama)]
-                .into_iter()
-                .chain(swings.iter().copied().zip(fresh_swings.iter().copied()))
-            {
-                assert_eq!(values(&incremental, actual), values(&fresh, expected));
-            }
-            assert_eq!(
-                incremental.study_annotations(swings[0]).unwrap(),
-                fresh.study_annotations(fresh_swings[0]).unwrap(),
-            );
-        }
-    }
-
-    #[test]
-    fn opening_range_zero_and_invalid_sources_are_atomic() {
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        let before = chart.indicator_bindings().len();
-        assert!(
-            chart
-                .add_opening_range(0, 0, StudyCalendarPolicy::Utc)
-                .is_empty()
-        );
-        assert!(
-            chart
-                .add_session_levels(u32::MAX, StudyCalendarPolicy::Host)
-                .is_empty()
-        );
-        assert!(
-            chart
-                .add_previous_period_levels(
-                    u32::MAX,
-                    PreviousPeriod::Month,
-                    StudyCalendarPolicy::Utc
-                )
-                .is_empty()
-        );
-        assert!(
-            chart
-                .add_opening_range(u32::MAX, 30, StudyCalendarPolicy::Host)
-                .is_empty()
-        );
-        assert_eq!(chart.indicator_bindings().len(), before);
-        let valid = chart.add_opening_range(0, 1, StudyCalendarPolicy::Utc);
-        assert_eq!(valid.len(), 3);
-    }
-
-    #[test]
-    fn v3_persists_study_policies_not_runtime_calendar_or_annotations() {
-        let times = [0., 30., 60., 86400.];
-        let high = [12., 15., 14., 20.];
-        let low = [8., 7., 9., 16.];
-        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        install(&mut chart, &times, &high, &low);
-        chart
-            .set_study_calendar(vec![boundary(0, 100, 1), boundary(86400, 86500, 2)])
-            .unwrap();
-        let session = chart.add_session_levels(0, StudyCalendarPolicy::Host);
-        let previous =
-            chart.add_previous_period_levels(0, PreviousPeriod::Day, StudyCalendarPolicy::Utc);
-        let opening = chart.add_opening_range(0, 50, StudyCalendarPolicy::Host);
-        let sma = chart.add_indicator_kind(session[0], IndicatorKind::Sma { period: 2 }, None)[0];
-        let mut annotations = aeris_charts_indicators::StudyAnnotations::default();
-        annotations.push_marker(aeris_charts_indicators::StudyMarker {
-            row: 1,
-            confirm_row: 2,
-            price: 15.,
-            kind: aeris_charts_indicators::StudyMarkerKind::SwingHigh,
-        });
-        assert!(chart.inject_study_annotations_for_test(session[0], annotations));
-        let document = chart.export_state_json().unwrap();
-        let json: serde_json::Value = serde_json::from_str(&document).unwrap();
-        assert_eq!(json["schema_version"], 3);
-        assert!(json.get("study_calendar").is_none());
-        assert!(!document.contains("\"annotations\""));
-        assert_eq!(json["indicators"][0]["kind"]["calendar"], "host");
-        assert_eq!(json["indicators"][1]["kind"]["period"], "day");
-        assert_eq!(json["indicators"][2]["kind"]["duration_seconds"], 50);
-
-        let mut restored = ChartEngine::new(800.0, 500.0, 1.0);
-        install(&mut restored, &times, &high, &low);
-        restored.import_state_json(&document).unwrap();
-        assert!(restored.study_session_spans().is_empty());
-        assert_eq!(restored.indicator_bindings().len(), 4);
-        assert_eq!(restored.indicator_bindings()[0].outputs, session);
-        assert_eq!(restored.indicator_bindings()[1].outputs, previous);
-        assert_eq!(restored.indicator_bindings()[2].outputs, opening);
-        assert_eq!(restored.indicator_bindings()[3].outputs, [sma]);
-        assert!(values(&restored, session[0]).iter().all(Option::is_none));
-        assert_eq!(values(&restored, previous[0]), values(&chart, previous[0]));
-        assert!(restored.study_annotations(session[0]).is_err());
-        restored
-            .set_study_calendar(vec![boundary(0, 100, 1), boundary(86400, 86500, 2)])
-            .unwrap();
-        for id in session.into_iter().chain(opening).chain([sma]) {
-            assert_eq!(values(&restored, id), values(&chart, id));
-        }
-
-        // Invalid persisted parameters fail without installing any binding.
-        for (index, field, invalid) in [
-            (0, "calendar", serde_json::json!("local")),
-            (1, "period", serde_json::json!("quarter")),
-            (2, "duration_seconds", serde_json::json!(0)),
-        ] {
-            let mut invalid_document = json.clone();
-            invalid_document["indicators"][index]["kind"][field] = invalid;
-            let mut target = ChartEngine::new(800.0, 500.0, 1.0);
-            install(&mut target, &times, &high, &low);
-            let before = target.export_state_json().unwrap();
+        // Ticks and labels resolve inside the pane that owns their scale.
+        for tick in &axis.price_ticks {
+            let pane = &chart.panes[chart.pane_index_at_y(tick.y)];
             assert!(
-                target
-                    .import_state_json(&invalid_document.to_string())
-                    .is_err()
+                tick.y >= pane.top - 0.5 && tick.y <= pane.top + pane.height + 0.5,
+                "tick {} escapes its pane [{}, {}]",
+                tick.y,
+                pane.top,
+                pane.top + pane.height
             );
-            assert_eq!(target.export_state_json().unwrap(), before);
         }
     }
 }
 
 #[test]
-fn content_corner_insets_follow_the_general_plot_and_the_financial_scales() {
-    let mut chart = ChartEngine::new_with_initial_domain(
-        400.0,
-        300.0,
-        1.0,
-        HorizontalDomain::Category {
-            scale: CategoryScaleType::Point,
+fn reset_style_to_defaults_preserves_runtime_view_and_semantic_state() {
+    let mut chart = ChartEngine::new(640.0, 400.0, 1.0);
+    chart
+        .set_series_data(
+            0,
+            &[1.0, 2.0, 3.0, 4.0, 5.0],
+            &[100.0, 101.0, 102.0, 103.0, 104.0],
+            &[101.0, 102.0, 103.0, 104.0, 105.0],
+            &[99.0, 100.0, 101.0, 102.0, 103.0],
+            &[100.5, 101.5, 102.5, 103.5, 104.5],
+        )
+        .unwrap();
+    chart.set_theme(ChartTheme::Light);
+    chart
+        .apply_options(
+            r##"{
+                "layout":{"background":{"color":"#123456"},"fontSize":20},
+                "grid":{"vertLines":{"visible":false,"color":"#abcdef"}},
+                "crosshair":{"vertLine":{"color":"#abcdef","width":4}},
+                "rightPriceScale":{"borderColor":"#abcdef","textColor":"#abcdef"},
+                "timeScale":{"borderColor":"#abcdef"},
+                "watermark":{"visible":true,"text":"KEEP","color":"#abcdef","fontSize":70}
+            }"##,
+        )
+        .unwrap();
+
+    chart.set_series_visible(0, false);
+    assert!(chart.series_apply_options_json(
+        0,
+        r##"{
+            "color":"#ff00ff",
+            "up_color":"#00ff00",
+            "line_width":7,
+            "line_style":2,
+            "price_line_color":"#ff00ff",
+            "title":"Primary",
+            "title_visible":false,
+            "countdown_visible":false
+        }"##,
+    ));
+    assert!(
+        chart.series_apply_price_format_json(
+            0,
+            r#"{"type":"price","precision":4,"min_move":0.0001}"#,
+        )
+    );
+
+    add_pane_study(&mut chart, 2).expect("valid study");
+    let rsi = chart.indicators.last().unwrap().outputs[1];
+    assert!(chart.set_series_threshold_region(
+        rsi,
+        Some(SeriesThresholdRegion {
+            lower: 30.0,
+            upper: 70.0
+        })
+    ));
+    assert!(chart.series_apply_options_json(
+        rsi,
+        r##"{
+            "color":"#ff0000",
+            "line_width":9,
+            "countdown_visible":true,
+            "title":"Custom RSI",
+            "title_visible":false
+        }"##,
+    ));
+
+    let feature = chart.add_feature_series(
+        FeatureSeriesKind::PrettyHistogram,
+        FeatureSeriesOptionsPatch {
+            color: Some(Color::rgb(1, 2, 3)),
+            line_width: Some(8.0),
+            base_price: Some(42.0),
+            width_percent: Some(37.0),
+            low_value: Some(-10.0),
+            high_value: Some(250.0),
+            ..FeatureSeriesOptionsPatch::default()
         },
+    );
+
+    let mut footprint_options = FootprintSeriesOptions::default();
+    footprint_options.aggregation.tick_size = 0.5;
+    footprint_options.visual.cell_mode = FootprintCellMode::Delta;
+    footprint_options.visual.font_size = 19.0;
+    footprint_options.visual.text_color = Some(Color::rgb(1, 2, 3));
+    footprint_options.visual.show_bar_summary = false;
+    let footprint = chart
+        .add_footprint_series(footprint_options)
+        .expect("valid footprint options");
+
+    let drawing = chart
+        .add_drawing(
+            DrawingKind::TrendLine,
+            0,
+            vec![
+                DrawingPoint {
+                    logical: 0.0,
+                    price: 100.0,
+                },
+                DrawingPoint {
+                    logical: 3.0,
+                    price: 103.0,
+                },
+            ],
+            Some(r##"{"color":"#ff0000","width":4}"##),
+        )
+        .expect("valid drawing");
+    let drawing_before = chart.drawing_options_json(drawing).unwrap();
+
+    let named = chart
+        .add_price_scale(0, "custom", PriceScaleSide::Left, Some(0), true)
+        .unwrap();
+    assert!(chart.price_scale_apply_options_json(
+        0,
+        named,
+        r##"{
+            "mode":1,
+            "auto_scale":false,
+            "invert_scale":true,
+            "scale_margins":{"top":0.3,"bottom":0.2},
+            "align_labels":false,
+            "ticks_visible":true,
+            "entire_text_only":true,
+            "minimum_width":91,
+            "text_color":"#ff0000",
+            "bold_round_labels":false
+        }"##,
+    ));
+    chart.set_price_scale_visible_range_for(0, named, 90.0, 110.0);
+    let named_range = chart
+        .price_scale_visible_range_for(0, named)
+        .expect("named range");
+
+    chart.time_scale.set_width(640.0);
+    chart.set_bar_spacing(17.0);
+    chart.set_right_offset(4.25);
+
+    let panes_before = chart.panes.len();
+    let indicators_before = chart.indicators.len();
+    let data_before = chart.series_data(0);
+
+    chart.reset_style_to_defaults();
+
+    assert_eq!(chart.bar_spacing(), 17.0);
+    assert_eq!(chart.right_offset(), 4.25);
+    assert_eq!(chart.panes.len(), panes_before);
+    assert_eq!(chart.indicators.len(), indicators_before);
+    assert_eq!(chart.drawings().len(), 1);
+    assert_eq!(
+        chart.drawing_options_json(drawing).as_deref(),
+        Some(drawing_before.as_str())
+    );
+    assert_eq!(chart.series_data(0), data_before);
+
+    let options = chart.options.get();
+    assert_eq!(
+        options.layout.background.color,
+        aeris_charts_core::style::LIGHT_SURFACE_PRIMARY_CSS
+    );
+    assert_eq!(options.layout.font_size, 12.0);
+    assert!(!options.grid.vert_lines.visible);
+    assert_eq!(
+        options.grid.vert_lines.color,
+        aeris_charts_core::style::LIGHT_BORDER_DIVIDER_CSS
+    );
+    assert!(options.watermark.visible);
+    assert_eq!(options.watermark.text, "KEEP");
+    assert_eq!(options.watermark.color, "rgba(0, 0, 0, 0)");
+    assert_eq!(options.watermark.font_size, 48.0);
+    assert_eq!(options.right_price_scale.text_color, None);
+
+    let primary: serde_json::Value =
+        serde_json::from_str(&chart.series_options_json(0).unwrap()).unwrap();
+    assert_eq!(primary["up_color"], "");
+    assert_eq!(primary["line_width"], crate::frame::LINE_WIDTH);
+    assert_eq!(primary["line_style"], 0);
+    assert_eq!(primary["price_line_color"], "");
+    assert_eq!(primary["title"], "Primary");
+    assert_eq!(primary["visible"], false);
+    assert_eq!(primary["price_format"]["precision"], 4);
+    assert_eq!(primary["price_format"]["min_move"], 0.0001);
+    assert_eq!(primary["countdown_visible"], false);
+
+    let rsi_entry = chart.series_entry(rsi).unwrap();
+    assert_eq!(rsi_entry.line_color, None);
+    assert_eq!(rsi_entry.line_width, Some(1.0));
+    assert!(!rsi_entry.countdown_visible);
+    assert_eq!(rsi_entry.title, "Custom RSI");
+    assert!(rsi_entry.title_visible);
+    assert_eq!(
+        rsi_entry.threshold_region,
+        Some(SeriesThresholdRegion {
+            lower: 30.0,
+            upper: 70.0
+        })
+    );
+
+    let feature_options: serde_json::Value =
+        serde_json::from_str(&chart.feature_series_options_json(feature).unwrap()).unwrap();
+    assert_eq!(feature_options["line_width"], 2.0);
+    assert_ne!(feature_options["color"], "rgb(1, 2, 3)");
+    assert_eq!(feature_options["base_price"], 42.0);
+    assert_eq!(feature_options["width_percent"], 37.0);
+    assert_eq!(feature_options["low_value"], -10.0);
+    assert_eq!(feature_options["high_value"], 250.0);
+
+    let footprint_options = chart.footprint_series_options(footprint).unwrap();
+    assert_eq!(footprint_options.aggregation.tick_size, 0.5);
+    assert_eq!(footprint_options.visual.cell_mode, FootprintCellMode::Delta);
+    assert!(!footprint_options.visual.show_bar_summary);
+    assert_eq!(
+        footprint_options.visual.font_size,
+        FootprintVisualOptions::default().font_size
+    );
+    assert_eq!(footprint_options.visual.text_color, None);
+    assert_eq!(
+        footprint_options.visual.bid_color,
+        FootprintVisualOptions::default().bid_color
+    );
+    assert_eq!(
+        chart.series_entry(footprint).unwrap().price_format.min_move,
+        0.5
+    );
+
+    let named_options: serde_json::Value = serde_json::from_str(
+        &chart
+            .price_scale_options_json(0, named)
+            .expect("named scale options"),
     )
     .unwrap();
-    chart
-        .add_general_axis(GeneralAxisOptions::new(
-            "x",
-            0,
-            AxisDimension::X,
-            GeneralScaleType::Point,
-        ))
-        .unwrap();
-    chart
-        .add_general_axis(GeneralAxisOptions::new(
-            "y",
-            0,
-            AxisDimension::Y,
-            GeneralScaleType::Linear,
-        ))
-        .unwrap();
-    let dataset = chart
-        .create_general_xy_dataset(GeneralXyInput::Category {
-            ids: None,
-            categories: ["A", "B", "C"].map(str::to_owned).to_vec(),
-            category_indices: vec![0, 1, 2],
-            y: vec![1200.0, 1800.0, 2400.0],
-            y_valid: None,
-        })
-        .unwrap();
-    chart
-        .add_general_series(GeneralSeriesOptions::xy_line(0, dataset, "x", "y"))
-        .unwrap();
-    let measure = |text: &str, _: bool| text.len() as f64 * 7.0;
-    chart.recompute_layout_with_measure(true, measure, |_, _| 0.0);
-    let plot = chart.general_plot_rect(0).unwrap();
-    let (left, bottom) = chart.content_corner_insets();
-    assert!(
-        left > 0.0,
-        "the corner sits right of the left Y-axis labels"
-    );
-    assert_eq!(left, plot.x);
-    assert!(bottom > 0.0, "the corner sits above the X-axis strip");
-    assert_eq!(bottom, 300.0 - plot.y - plot.height);
-
-    chart
-        .apply_options(r#"{"generalLegend":{"visible":true}}"#)
-        .unwrap();
-    chart.recompute_layout_with_measure(true, measure, |_, _| 0.0);
-    let (_, with_legend) = chart.content_corner_insets();
-    assert!(with_legend > bottom, "a bottom legend raises the corner");
-
-    let financial = ChartEngine::new(800.0, 500.0, 1.0);
+    assert_eq!(named_options["mode"], 1);
+    assert_eq!(named_options["auto_scale"], false);
+    assert_eq!(named_options["invert_scale"], true);
+    assert_eq!(named_options["scale_margins"]["top"], 0.3);
+    assert_eq!(named_options["scale_margins"]["bottom"], 0.2);
+    assert_eq!(named_options["align_labels"], false);
+    assert_eq!(named_options["entire_text_only"], true);
+    assert_eq!(named_options["minimum_width"], 91.0);
+    assert_eq!(named_options["ticks_visible"], false);
+    assert_eq!(named_options["text_color"], serde_json::Value::Null);
+    assert_eq!(named_options["bold_round_labels"], true);
     assert_eq!(
-        financial.content_corner_insets(),
-        (
-            financial
-                .price_scale_axis_width(0, PriceScaleTarget::Left)
-                .unwrap_or(0.0),
-            financial.time_axis_height(),
+        chart.price_scale_visible_range_for(0, named),
+        Some(named_range)
+    );
+}
+
+#[test]
+fn two_indicator_panes_and_a_named_pane_scale_stay_independent() {
+    let mut chart = chart_with_indicator_pane();
+    let extra = chart.add_series(SeriesKind::Line);
+    chart.set_series_pane(extra, 2, Some(1.0));
+    let times: Vec<f64> = (1..=40).map(|i| i as f64).collect();
+    let values: Vec<f64> = (0..40).map(|i| -50.0 - i as f64).collect();
+    chart
+        .set_series_data(extra, &times, &values, &values, &values, &values)
+        .unwrap();
+    let named = chart
+        .add_price_scale(1, "indicator-left", PriceScaleSide::Left, None, true)
+        .expect("a named pane scale");
+    let named_series = chart.add_series(SeriesKind::Line);
+    chart.set_series_pane(named_series, 1, Some(1.0));
+    let named_values: Vec<f64> = (0..40).map(|i| 1000.0 + i as f64 * 3.0).collect();
+    chart
+        .set_series_data(
+            named_series,
+            &times,
+            &named_values,
+            &named_values,
+            &named_values,
+            &named_values,
         )
+        .unwrap();
+    chart.set_series_price_scale(named_series, named);
+    chart.recompute_layout_with_measure(
+        true,
+        |text, _bold| text.len() as f64 * 6.0,
+        |text, _bold| text.len() as f64 * 5.0,
+    );
+    chart.build_frame();
+
+    assert_eq!(chart.panes.len(), 3);
+    assert_scales_are_pane_local(&chart);
+    for (pi, pane) in chart.panes.iter().enumerate() {
+        for entry in &pane.named_scales {
+            assert_eq!(entry.scale.height(), pane.height, "pane {pi} named height");
+            assert_eq!(
+                entry.scale.pane_offset(),
+                pane.top,
+                "pane {pi} named offset"
+            );
+        }
+    }
+
+    // The named scale inside the indicator pane round-trips against its own pane, not the chart.
+    let pane = &chart.panes[1];
+    let scale = pane.scale(named).expect("the named scale");
+    let range = *scale.price_range().expect("an autoscaled range");
+    let y = scale.price_to_coordinate(range.max_value(), 0.0);
+    assert!(
+        y >= pane.top - 1.0 && y <= pane.top + pane.height + 1.0,
+        "named scale coordinate {y} escapes its pane"
+    );
+    assert!((scale.coordinate_to_price(y, 0.0) - range.max_value()).abs() < 1e-6);
+
+    // Each pane's main scale keeps its own disjoint range.
+    let ranges: Vec<_> = chart
+        .panes
+        .iter()
+        .map(|p| *p.price_scale.price_range().unwrap())
+        .collect();
+    assert!(ranges[0].min_value() > ranges[1].max_value());
+    assert!(ranges[1].min_value() > ranges[2].max_value());
+}
+
+#[test]
+fn batch_and_single_updates_are_semantically_identical_for_every_indicator() {
+    let kinds = all_engine_indicator_kinds();
+    for kind in kinds {
+        let setup = || {
+            let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+            let volume = chart.add_series(SeriesKind::Histogram);
+            let times = (0..40)
+                .map(|index| index as f64 * 3_600.0)
+                .collect::<Vec<_>>();
+            let mut close = (0..40)
+                .map(|index| 90.0 + index as f64 * 0.4)
+                .collect::<Vec<_>>();
+            let mut high = close.iter().map(|value| value + 2.0).collect::<Vec<_>>();
+            let mut low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
+            close[20] = f64::NAN;
+            high[20] = f64::NAN;
+            low[20] = f64::NAN;
+            let volumes = (0..40).map(|index| (index % 7) as f64).collect::<Vec<_>>();
+            chart
+                .set_series_data(0, &times, &close, &high, &low, &close)
+                .unwrap();
+            chart
+                .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
+                .unwrap();
+            add_test_indicator(&mut chart, &kind, Some(volume));
+            chart
+        };
+        let mut singles = setup();
+        let mut batch = setup();
+        let rows = [
+            (41.0 * 3_600.0, [106.0, 108.0, 105.0, 107.0]),
+            (10.0 * 3_600.0, [95.0, 99.0, 94.0, 98.0]),
+            (f64::NAN, [1.0; 4]),
+            (10.0 * 3_600.0, [96.0, 100.0, 95.0, 99.0]),
+            (42.0 * 3_600.0, [f64::NAN; 4]),
+            (43.0 * 3_600.0, [107.0, 109.0, 106.0, 108.0]),
+        ];
+        for (time, values) in rows {
+            singles.update_series_bar(0, time, values);
+        }
+        assert_eq!(batch.update_series_bars(0, rows), 5);
+
+        assert_eq!(
+            singles.data.time_points_generation(),
+            batch.data.time_points_generation()
+        );
+        assert_eq!(singles.data.merged_times(), batch.data.merged_times());
+        assert_eq!(singles.series_order(), batch.series_order());
+        for &series in singles.series_order() {
+            let single = singles.data.series_data(series).unwrap();
+            let batched = batch.data.series_data(series).unwrap();
+            assert_eq!(single.0, batched.0);
+            for (single_column, batched_column) in single.1.iter().zip(batched.1.iter()) {
+                assert_eq!(single_column.len(), batched_column.len());
+                for (&single_value, &batched_value) in
+                    single_column.iter().zip(batched_column.iter())
+                {
+                    assert!(
+                        single_value == batched_value
+                            || (single_value.is_nan() && batched_value.is_nan()),
+                        "{kind:?} output {series}: {single_value} != {batched_value}"
+                    );
+                }
+            }
+        }
+
+        singles.time_scale.set_width(800.0);
+        batch.time_scale.set_width(800.0);
+        singles.fit_content();
+        batch.fit_content();
+        assert_eq!(
+            singles.tick_marks.build(6.0, 50.0),
+            batch.tick_marks.build(6.0, 50.0)
+        );
+        assert_eq!(singles.build_frame(), batch.build_frame());
+        for (single, batched) in singles.panes.iter().zip(&batch.panes) {
+            assert_eq!(
+                single.price_scale.price_range(),
+                batched.price_scale.price_range()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_indicator_binding_matches_fresh_engine_on_flat_runs_after_large_moves() {
+    // Large $1M and $100 moves followed by exact flat runs (one straddling the 1,024-row
+    // checkpoint), $1M prices with 1e-7 moves, near-flat and alternating runs, single- and
+    // multi-row gaps. Half-ranges are dyadic so flat closes keep exactly flat midpoints while
+    // the range and volume change on every row; a running window sum leaves residue here.
+    const N: usize = 1_100;
+    let mut seed = 0x9e37_79b9_u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut close = 1e6;
+    let mut bars = Vec::with_capacity(N + 3);
+    let mut volumes = Vec::with_capacity(N + 3);
+    for row in 0..N + 3 {
+        let unit = (next() >> 11) as f64 / (1_u64 << 53) as f64 * 2.0 - 1.0;
+        let tick = (next() % 11) as f64 - 5.0;
+        close = match row {
+            0..150 => close + unit * 5_000.0,
+            300..450 => 1e6 + tick * 1e-7,
+            450..600 => (if row == 450 { 100.0 } else { close } + unit * 5.0).max(25.0),
+            600..750 => 100.0 + tick * 1e-8,
+            750..900 => 100.0 + if row % 2 == 0 { 1.0 } else { -1.0 },
+            900..960 => (if row == 900 { 1e6 } else { close }) + unit * 5_000.0,
+            _ => close,
+        };
+        let half = 0.25
+            * (1 + next()
+                % match row {
+                    0..150 | 900..960 => 3_600,
+                    450..600 => 40,
+                    _ => 8,
+                }) as f64;
+        bars.push([close, close + half, close - half, close]);
+        volumes.push(if row % 29 == 0 {
+            0.0
+        } else if next() % 50 == 0 {
+            1e6
+        } else {
+            (1 + next() % 1_000) as f64
+        });
+    }
+    for row in [200, 640, 641, 1_019, 1_020, 1_021, 1_022, 1_023, 1_060] {
+        bars[row] = [f64::NAN; 4];
+    }
+    let times = (0..N + 3)
+        .map(|row| row as f64 * 3_600.0)
+        .collect::<Vec<_>>();
+    let column = |rows: usize, index: usize| bars[..rows].iter().map(|bar| bar[index]).collect();
+    let install = |rows: usize, kind: &IndicatorKind| {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let volume = chart.add_series(SeriesKind::Histogram);
+        let [open, high, low, close]: [Vec<f64>; 4] =
+            std::array::from_fn(|index| column(rows, index));
+        chart
+            .set_series_data(0, &times[..rows], &open, &high, &low, &close)
+            .unwrap();
+        let v = &volumes[..rows];
+        chart
+            .set_series_data(volume, &times[..rows], v, v, v, v)
+            .unwrap();
+        let outputs = add_test_indicator(&mut chart, kind, Some(volume));
+        (chart, volume, outputs)
+    };
+    for kind in all_engine_indicator_kinds() {
+        let (mut chart, volume, outputs) = install(N, &kind);
+        for rows in N + 1..=N + 3 {
+            let row = rows - 1;
+            assert!(
+                chart.update_series_bar(0, times[row], bars[row]),
+                "{kind:?}"
+            );
+            assert!(
+                chart.update_series_bar(volume, times[row], [volumes[row]; 4]),
+                "{kind:?}"
+            );
+            let (fresh, _, expected) = install(rows, &kind);
+            for (&id, &reference) in outputs.iter().zip(&expected) {
+                let (_, actual) = chart.data.series_data(id).unwrap();
+                let (_, wanted) = fresh.data.series_data(reference).unwrap();
+                assert_eq!(actual[3].len(), wanted[3].len(), "{kind:?} rows {rows}");
+                for (index, (&a, &b)) in actual[3].iter().zip(wanted[3]).enumerate() {
+                    assert!(
+                        (a.is_nan() && b.is_nan())
+                            || (a - b).abs() <= 1e-12_f64.max(1e-9 * b.abs()),
+                        "{kind:?} rows {rows} output {id} point {index}: binding {a:e} != fresh {b:e}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_indicator_engine_path_matches_fresh_engine_on_gap_mutations() {
+    let kinds = all_engine_indicator_kinds();
+    assert_eq!(kinds.len(), 4, "SMA, EMA and both Volume average modes");
+    // Rebuild each kind in a *different* engine, not merely via the dense
+    // formula used by assert_indicator_binding_matches_full.
+    for kind in kinds {
+        let mut times = (0..1050)
+            .map(|row| row as f64 * 3_600.0)
+            .collect::<Vec<_>>();
+        let mut close = (0..1050)
+            .map(|row| 90.0 + row as f64 * 0.05 + (row as f64 * 0.37).sin() * 2.0)
+            .collect::<Vec<_>>();
+        for row in [30, 75, 76, 1023, 1024, 1025] {
+            close[row] = f64::NAN;
+        }
+        let ohlc = |value: f64| {
+            if value.is_finite() {
+                [value - 0.35, value + 1.4, value - 1.2, value]
+            } else {
+                [f64::NAN; 4]
+            }
+        };
+        let open = close.iter().map(|&v| ohlc(v)[0]).collect::<Vec<_>>();
+        let high = close.iter().map(|&v| ohlc(v)[1]).collect::<Vec<_>>();
+        let low = close.iter().map(|&v| ohlc(v)[2]).collect::<Vec<_>>();
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let volume = chart.add_series(SeriesKind::Histogram);
+        let volumes = (0..1053)
+            .map(|row| (row % 7 + 1) as f64)
+            .collect::<Vec<_>>();
+        chart
+            .set_series_data(0, &times, &open, &high, &low, &close)
+            .unwrap();
+        chart
+            .set_series_data(
+                volume,
+                &times,
+                &volumes[..times.len()],
+                &volumes[..times.len()],
+                &volumes[..times.len()],
+                &volumes[..times.len()],
+            )
+            .unwrap();
+        let outputs = add_test_indicator(&mut chart, &kind, Some(volume));
+        assert!(!outputs.is_empty(), "{kind:?}");
+        let verify = |chart: &ChartEngine, times: &[f64], close: &[f64], stage: &str| {
+            let open = close.iter().map(|&v| ohlc(v)[0]).collect::<Vec<_>>();
+            let high = close.iter().map(|&v| ohlc(v)[1]).collect::<Vec<_>>();
+            let low = close.iter().map(|&v| ohlc(v)[2]).collect::<Vec<_>>();
+            let mut fresh = ChartEngine::new(800.0, 500.0, 1.0);
+            let fresh_volume = fresh.add_series(SeriesKind::Histogram);
+            fresh
+                .set_series_data(0, times, &open, &high, &low, close)
+                .unwrap();
+            fresh
+                .set_series_data(
+                    fresh_volume,
+                    times,
+                    &volumes[..times.len()],
+                    &volumes[..times.len()],
+                    &volumes[..times.len()],
+                    &volumes[..times.len()],
+                )
+                .unwrap();
+            let expected = add_test_indicator(&mut fresh, &kind, Some(fresh_volume));
+            assert_eq!(outputs.len(), expected.len(), "{kind:?} {stage}");
+            for (&id, &reference) in outputs.iter().zip(&expected) {
+                let (actual_times, actual) = chart.data.series_data(id).unwrap();
+                let (expected_times, expected_values) = fresh.data.series_data(reference).unwrap();
+                assert_eq!(actual_times, expected_times, "{kind:?} {stage}");
+                assert_eq!(
+                    actual[3].len(),
+                    expected_values[3].len(),
+                    "{kind:?} {stage}"
+                );
+                for (row, (&a, &b)) in actual[3].iter().zip(expected_values[3]).enumerate() {
+                    assert!(
+                        (a.is_nan() && b.is_nan()) || (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+                        "{kind:?} {stage} output {id} row {row}: {a:?} != {b:?}"
+                    );
+                }
+            }
+        };
+        verify(&chart, &times, &close, "initial");
+        for (row, value) in [
+            (1050, 139.0),    // one-row append
+            (1051, f64::NAN), // append a gap
+            (1052, 140.0),    // cross the gap one row at a time
+        ] {
+            times.push(row as f64 * 3_600.0);
+            close.push(value);
+            assert!(
+                chart.update_series_bar(0, times[row], ohlc(value)),
+                "{kind:?} append row {row}"
+            );
+            assert!(
+                chart.update_series_bar(volume, times[row], [volumes[row]; 4]),
+                "{kind:?} volume append row {row}"
+            );
+            verify(&chart, &times, &close, "single append");
+        }
+        for (row, value, stage) in [
+            (1052, f64::NAN, "tip becomes whitespace"),
+            (1052, 140.0, "tip filled"),
+            (1030, f64::NAN, "historical gap created"),
+            (1030, 145.0, "historical gap filled"),
+            (1024, 143.0, "checkpoint gap filled"),
+            (1024, f64::NAN, "checkpoint gap restored"),
+        ] {
+            close[row] = value;
+            assert!(
+                chart.update_series_bar(0, times[row], ohlc(value)),
+                "{kind:?} {stage}"
+            );
+            verify(&chart, &times, &close, stage);
+        }
+    }
+}
+
+#[test]
+fn every_indicator_engine_path_matches_full_recomputation() {
+    let kinds = all_engine_indicator_kinds();
+    for kind in kinds {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let volume = chart.add_series(SeriesKind::Histogram);
+        let times = (0..40)
+            .map(|index| index as f64 * 3_600.0)
+            .collect::<Vec<_>>();
+        let close = (0..40)
+            .map(|index| 90.0 + index as f64 * 0.4)
+            .collect::<Vec<_>>();
+        let high = close.iter().map(|value| value + 2.0).collect::<Vec<_>>();
+        let low = close.iter().map(|value| value - 1.0).collect::<Vec<_>>();
+        let volumes = (0..40).map(|index| (index % 7) as f64).collect::<Vec<_>>();
+        chart
+            .set_series_data(0, &times, &close, &high, &low, &close)
+            .unwrap();
+        chart
+            .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
+            .unwrap();
+        let outputs = add_test_indicator(&mut chart, &kind, Some(volume));
+        let binding = chart.indicators.len() - 1;
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        chart.update_series_bar(0, 40.0 * 3_600.0, [106.0, 108.0, 105.0, 107.0]);
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        let batch_times = (41..46).map(|index| index * 3_600).collect::<Vec<_>>();
+        let batch_close = (41..46)
+            .map(|index| 90.0 + index as f64 * 0.4)
+            .collect::<Vec<_>>();
+        let batch_high = batch_close
+            .iter()
+            .map(|value| value + 2.0)
+            .collect::<Vec<_>>();
+        let batch_low = batch_close
+            .iter()
+            .map(|value| value - 1.0)
+            .collect::<Vec<_>>();
+        chart.update_series_bars_sanitized(
+            0,
+            batch_times,
+            batch_close.clone(),
+            batch_high,
+            batch_low,
+            batch_close,
+        );
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        for replacement in 0..1_000 {
+            let close = 111.0 + replacement as f64 * 0.001;
+            chart.update_series_bar(0, 45.0 * 3_600.0, [close, close + 1.0, close - 1.0, close]);
+        }
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        chart.update_series_bar(0, 17.0 * 3_600.0, [99.0, 102.0, 97.0, 100.0]);
+        assert_indicator_binding_matches_full(&chart, binding);
+        chart.update_series_bar(0, 17.5 * 3_600.0, [98.0, 101.0, 96.0, 99.0]);
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        chart.series_pop(0, 7).unwrap();
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        let replacement_times = (0..31)
+            .map(|index| 86_400.0 + index as f64 * 1_800.0)
+            .collect::<Vec<_>>();
+        let replacement = (0..31)
+            .map(|index| 70.0 + index as f64 * 0.75)
+            .collect::<Vec<_>>();
+        let replacement_high = replacement
+            .iter()
+            .map(|value| value + 3.0)
+            .collect::<Vec<_>>();
+        let replacement_low = replacement
+            .iter()
+            .map(|value| value - 2.0)
+            .collect::<Vec<_>>();
+        chart
+            .set_series_data(
+                0,
+                &replacement_times,
+                &replacement,
+                &replacement_high,
+                &replacement_low,
+                &replacement,
+            )
+            .unwrap();
+        assert_indicator_binding_matches_full(&chart, binding);
+
+        assert!(chart.remove_series(0));
+        assert!(
+            outputs
+                .iter()
+                .all(|&output| chart.series_kind(output).is_none())
+        );
+        assert!(chart.indicators.is_empty());
+    }
+}
+
+#[test]
+fn every_scalar_engine_binding_keeps_gap_rows_blank_after_repair() {
+    for kind in all_engine_indicator_kinds() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let volume_id = chart.add_series(SeriesKind::Histogram);
+        let n = 1100;
+        let times = (0..n).map(|row| row as f64 * 3_600.0).collect::<Vec<_>>();
+        let mut close = (0..n)
+            .map(|row| 100.0 + row as f64 * 0.04 + (row as f64 * 0.43).sin() * 2.0)
+            .collect::<Vec<_>>();
+        let mut high = close.iter().map(|v| v + 1.0).collect::<Vec<_>>();
+        let mut low = close.iter().map(|v| v - 1.0).collect::<Vec<_>>();
+        let volumes = (0..n).map(|row| (row % 11 + 1) as f64).collect::<Vec<_>>();
+        for row in (70..72).chain(1023..1026) {
+            close[row] = f64::NAN;
+            high[row] = f64::NAN;
+            low[row] = f64::NAN;
+        }
+        chart
+            .set_series_data(0, &times, &close, &high, &low, &close)
+            .unwrap();
+        chart
+            .set_series_data(volume_id, &times, &volumes, &volumes, &volumes, &volumes)
+            .unwrap();
+        let outputs = add_test_indicator(&mut chart, &kind, Some(volume_id));
+        assert!(!outputs.is_empty(), "{kind:?}");
+        let binding = chart.indicators.len() - 1;
+        let check = |chart: &ChartEngine, gaps: &[usize]| {
+            assert_indicator_binding_matches_full(chart, binding);
+            for &output in &outputs {
+                let (output_times, values) = chart.data.series_data(output).unwrap();
+                for &row in gaps {
+                    let pos = output_times
+                        .iter()
+                        .position(|&time| time == times[row] as i64)
+                        .expect("interior gap time remains aligned");
+                    assert!(values[3][pos].is_nan(), "{kind:?} gap row {row}");
+                }
+            }
+        };
+        check(&chart, &[70, 71, 1023, 1024, 1025]);
+        chart.update_series_bar(0, times[1024], [149.0, 150.0, 148.0, 149.0]);
+        check(&chart, &[70, 71, 1023, 1025]);
+        chart.update_series_bar(0, times[1010], [f64::NAN; 4]);
+        check(&chart, &[70, 71, 1010, 1023, 1025]);
+        chart.update_series_bar(0, times[1010], [148.0, 149.0, 147.0, 148.0]);
+        check(&chart, &[70, 71, 1023, 1025]);
+    }
+}
+
+#[test]
+fn every_scalar_indicator_trims_leading_whitespace_and_repairs_before_its_start() {
+    for kind in all_engine_indicator_kinds() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let volume = chart.add_series(SeriesKind::Histogram);
+        let times = (0..80).map(|i| i as f64 * 60.0).collect::<Vec<_>>();
+        let mut values = (0..80).map(|i| 100.0 + i as f64).collect::<Vec<_>>();
+        let volumes = (0..80).map(|i| 10.0 + i as f64).collect::<Vec<_>>();
+        values[..3].fill(f64::NAN);
+        values[35] = f64::NAN;
+        chart
+            .set_series_data(0, &times, &values, &values, &values, &values)
+            .unwrap();
+        chart
+            .set_series_data(volume, &times, &volumes, &volumes, &volumes, &volumes)
+            .unwrap();
+        let outputs = add_test_indicator(&mut chart, &kind, Some(volume));
+        let binding = chart.indicators.len() - 1;
+        let mut without_leading = ChartEngine::new(800.0, 500.0, 1.0);
+        let volume_without_leading = without_leading.add_series(SeriesKind::Histogram);
+        without_leading
+            .set_series_data(
+                0,
+                &times[3..],
+                &values[3..],
+                &values[3..],
+                &values[3..],
+                &values[3..],
+            )
+            .unwrap();
+        without_leading
+            .set_series_data(
+                volume_without_leading,
+                &times[3..],
+                &volumes[3..],
+                &volumes[3..],
+                &volumes[3..],
+                &volumes[3..],
+            )
+            .unwrap();
+        let oracle = add_test_indicator(&mut without_leading, &kind, Some(volume_without_leading));
+        for (&actual, &expected) in outputs.iter().zip(&oracle) {
+            let (actual_times, actual_values) = chart.data.series_data(actual).unwrap();
+            let (expected_times, expected_values) =
+                without_leading.data.series_data(expected).unwrap();
+            assert_eq!(actual_times, expected_times, "{kind:?}");
+            for (&a, &b) in actual_values[3].iter().zip(expected_values[3]) {
+                assert!(
+                    (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-9,
+                    "{kind:?}: {a} != {b}"
+                );
+            }
+        }
+        let check = |chart: &ChartEngine| {
+            assert_indicator_binding_matches_full(chart, binding);
+            for &id in &outputs {
+                let (_, columns) = chart.data.series_data(id).unwrap();
+                assert!(columns[3].first().is_none_or(|v| !v.is_nan()), "{kind:?}");
+            }
+        };
+        check(&chart);
+        for (row, value) in [(0, 101.0), (1, 102.0), (3, f64::NAN), (4, 105.0)] {
+            assert!(
+                chart.update_series_bar(0, times[row], [value; 4]),
+                "{kind:?}"
+            );
+            check(&chart);
+        }
+    }
+}
+
+#[test]
+fn engine_live_updates_with_every_kind_attached_do_bounded_work_and_match_a_fresh_engine() {
+    let mut work = Vec::new();
+    for rows in [4_096, 65_536] {
+        let mut fixture = LiveIndicatorFixture::new(rows);
+        let row = rows;
+        fixture.write(row, LiveIndicatorFixture::bar(row), 333.0);
+        let append = fixture.work();
+        let [open, high, low, close] = LiveIndicatorFixture::bar(row);
+        fixture.write(row, [open, high + 0.75, low - 0.5, close + 0.25], 444.0);
+        let replace = fixture.work();
+        work.push((rows, append, replace));
+        if rows == 4_096 {
+            fixture.assert_matches_fresh_engine("live tip");
+            // A historical volume sample at a timestamp the sparse series did not have shifts
+            // every later sparse volume row; the aligned rows before it must stay unchanged.
+            fixture.write(rows - 7, LiveIndicatorFixture::bar(rows - 7), 555.0);
+            fixture.assert_matches_fresh_engine("historical sparse volume insert");
+        }
+    }
+    let (_, small_append, small_replace) = work[0];
+    let (_, large_append, large_replace) = work[1];
+    assert_eq!(
+        (small_append.0, small_replace.0),
+        (large_append.0, large_replace.0),
+        "indicator source rows read per live update grow with history: {work:?}"
+    );
+    assert!(
+        large_append.1 <= 16 && large_replace.1 <= 16,
+        "an output series was rewritten beyond its tail: {work:?}"
     );
 }
