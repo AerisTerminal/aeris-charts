@@ -242,7 +242,7 @@ test("portable design tokens and disabled controls match the brand contract", as
     "surface-primary": "#ffffff", "surface-secondary": "#f0f2f4", "surface-backdrop": "#e5e5e5",
     "border-primary": "#e5e6e8", "border-secondary": "#e4e7e9", "border-divider": "#dddddd",
     "hover-bg": "#f2f2f2", "active-bg": "#ebebeb", "border-width": "1px",
-    "text-primary": "#1a1d1c", "text-default": "#262521", "text-secondary": "#707776", "text-tertiary": "#999999",
+    "text-primary": "#262521", "text-default": "#262521", "text-secondary": "#707776", "text-tertiary": "#999999",
     "text-positive": "#1f8a5e", "text-negative": "#f23645", accent: "#0066ff", "accent-active": "#0050b2",
     positive: "#55b891", negative: "#b95d6f", "positive-subtle": "#e5f8ef", "negative-subtle": "#f6e3e7",
     "order-book-negative": "#ffacbf", "danger-hover": "#e5404d", "warning-hover": "#e05c00",

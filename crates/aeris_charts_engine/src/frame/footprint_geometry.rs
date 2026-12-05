@@ -38,9 +38,14 @@ const CLUSTER_WIDTH: f64 = 0.9;
 const CANDLE_WIDTH: f64 = 5.0;
 /// Gap (CSS px) between the candle and the value columns.
 const CANDLE_GAP: f64 = 2.0;
-/// Default histogram opacity: rows encode volume by length, so one opacity keeps the profile
-/// calm behind prints.
-pub(crate) const HISTOGRAM_ALPHA: u8 = 170;
+/// Gap (CSS px) between footprint rows.
+const ROW_GAP: f64 = 2.0;
+/// Width (CSS px) of the point-of-control edge badges at `poc_width` 1; each extra width unit adds
+/// one CSS px.
+const POC_BADGE_WIDTH: f64 = 3.0;
+/// Default bar fill opacity: the platform order-book and footprint bars fill at 0.8 inside a
+/// full-opacity border (platform-CSS.md "Shared bars").
+pub(crate) const HISTOGRAM_ALPHA: u8 = aeris_charts_core::style::ORDER_BOOK_FILL_ALPHA;
 /// Default tint of a single imbalance's bid or ask; stacked runs are opaque.
 pub(crate) const SINGLE_IMBALANCE_ALPHA: u8 = 150;
 /// Lightest box-mode shade, as a share of the histogram opacity, for a near-zero row.
@@ -79,9 +84,12 @@ enum FootprintLod {
 #[derive(Clone, Copy)]
 struct FootprintTextStyle<'a> {
     fallback_color: Color,
-    explicit_text: bool,
-    surface: Color,
     cell_fill: Color,
+    /// Negative-delta summary text: the untinted sell color, never the light order-book bar pink,
+    /// which is too faint for text on a white pane.
+    negative_text: Color,
+    /// Device-px width of the 1 CSS px border around each volume bar.
+    bar_border: f32,
     size: f32,
     pad: f32,
     family: &'a str,
@@ -162,12 +170,26 @@ impl ClusterColumn {
         let half = spacing * CLUSTER_WIDTH / 2.0;
         let left = ((x - half) * hpr).round() as i32;
         let right = (((x + half) * hpr).round() as i32).max(left + 1);
-        let width = right - left;
-        let candle_width = ((CANDLE_WIDTH * hpr).round() as i32)
+        let mut width = right - left;
+        let mut candle_width = ((CANDLE_WIDTH * hpr).round() as i32)
             .max(3)
             .min((width / 4).max(1));
+        // The wick centers on the body only when both have the same parity; at fractional DPRs
+        // (1.25 gives a 6 px body and a 1 px wick) one side of the body would be a pixel wider.
+        if (candle_width - candle_wick(hpr, candle_width)) % 2 != 0 {
+            candle_width = if candle_width > 1 {
+                candle_width - 1
+            } else {
+                candle_width + 1
+            };
+        }
         let gap = ((CANDLE_GAP * hpr).round() as i32).max(1);
         if mode.is_dual_column() {
+            // Both value columns get the same width: an odd remainder drops one edge pixel.
+            if (width - candle_width) % 2 != 0 && width > candle_width + 2 {
+                width -= 1;
+            }
+            let right = left + width;
             let candle_left = left + (width - candle_width) / 2;
             let candle_right = candle_left + candle_width;
             Self {
@@ -201,14 +223,38 @@ impl ClusterColumn {
             .min()
             .unwrap_or(0)
     }
+}
 
-    /// Horizontal extent of a row across every value column (and the candle between them).
-    fn row_span(self) -> (i32, i32) {
-        (
-            self.first.0,
-            self.second.map_or(self.first.1, |second| second.1),
-        )
+/// The footprint's visual options with its cell bars resolved for the painted theme. Cell bars
+/// follow the platform order-book bar style: buy bars `--positive`, sell bars the order-book
+/// negative (`#ffacbf` in light, `--negative` in dark). A sell color still at its compiled
+/// `--negative` default takes the theme's value; a host color stays authoritative. The cluster
+/// candle keeps the untouched sell color, so bearish candles stay `--negative` in both themes.
+fn themed_footprint_visual(
+    visual: &crate::FootprintVisualOptions,
+    theme: crate::ChartTheme,
+) -> crate::FootprintVisualOptions {
+    use aeris_charts_core::style::{
+        DARK_ORDER_BOOK_NEGATIVE_RGB, DEFAULT_NEGATIVE_RGB, LIGHT_ORDER_BOOK_NEGATIVE_RGB,
+    };
+    let rgb = |(r, g, b): (u8, u8, u8)| Color::rgb(r, g, b);
+    let default_sell = rgb(DEFAULT_NEGATIVE_RGB);
+    let sell = rgb(match theme {
+        crate::ChartTheme::Light => LIGHT_ORDER_BOOK_NEGATIVE_RGB,
+        crate::ChartTheme::Dark => DARK_ORDER_BOOK_NEGATIVE_RGB,
+    });
+    let mut themed = visual.clone();
+    themed.range_down_color = Some(visual.range_down_color.unwrap_or(visual.bid_color));
+    for color in [
+        &mut themed.bid_color,
+        &mut themed.negative_delta_color,
+        &mut themed.stacked_bid_color,
+    ] {
+        if *color == default_sell {
+            *color = sell;
+        }
     }
+    themed
 }
 
 /// CSS px row height that prints `font` px cell numbers.
@@ -346,7 +392,8 @@ impl ChartEngine {
             return;
         };
         let start = out.len();
-        let visual = &state.visual;
+        let themed = themed_footprint_visual(&state.visual, self.surface_theme());
+        let visual = &themed;
         let mode = visual.cell_mode;
         let plot = self.data.plot(rs.id);
         let spacing = self.time_scale.bar_spacing();
@@ -411,7 +458,13 @@ impl ChartEngine {
             .font_family
             .clone()
             .unwrap_or_else(|| layout.font_family.clone());
-        let foreground = Color::parse_css(&layout.text_color).unwrap_or(Color::rgb(215, 219, 228));
+        // Every footprint number prints in the theme's `--text-primary` (platform-CSS.md
+        // "Order book and footprint"); a host text color stays authoritative.
+        let (r, g, b) = match self.surface_theme() {
+            crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_TEXT_PRIMARY_RGB,
+            crate::ChartTheme::Dark => aeris_charts_core::style::DARK_TEXT_PRIMARY_RGB,
+        };
+        let foreground = Color::rgb(r, g, b);
         let fallback_text = visual.text_color.unwrap_or(foreground);
         let surface = Color::parse_css(&layout.background.color).unwrap_or(Color::rgb(
             aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB.0,
@@ -430,9 +483,9 @@ impl ChartEngine {
         });
         let text_style = FootprintTextStyle {
             fallback_color: fallback_text,
-            explicit_text: visual.text_color.is_some(),
-            surface,
             cell_fill,
+            bar_border: aeris_charts_core::style::border_width_device_px(hpr) as f32,
+            negative_text: state.visual.negative_delta_color,
             size: (font_size * vpr) as f32,
             pad: (NUMBER_PAD * hpr).round().max(1.0) as f32,
             family: &family,
@@ -927,7 +980,12 @@ fn row_cell(
     let top = (upper.min(lower) * vpr).round() as i32;
     let bottom = (upper.max(lower) * vpr).round() as i32;
     let full_height = (bottom - top).max(1);
-    let height = if full_height > 2 {
+    // A 2 CSS px gap separates rows (platform-CSS.md "Shared bars"); rows too short to spare it
+    // keep a 1 device px gap, and the thinnest rows none.
+    let gap = (ROW_GAP * vpr).round().max(1.0) as i32;
+    let height = if full_height > 2 * gap {
+        full_height - gap
+    } else if full_height > 2 {
         full_height - 1
     } else {
         full_height
@@ -1054,7 +1112,7 @@ fn row_cells(
         SideCell {
             label: compact_volume(volume),
             fill,
-            extent: if boxed || (imbalanced && stacked) {
+            extent: if boxed {
                 Extent::Full
             } else {
                 Extent::Proportional {
@@ -1097,7 +1155,8 @@ fn row_cells(
 }
 
 /// Paints one side cell in its column. A left column of a dual-column mode anchors at the
-/// candle on its right edge and right-aligns its label; every other column anchors left.
+/// candle on its right edge and right-aligns its label; every other column anchors left. Returns
+/// how far (device px) the fill and the printed label reach from the anchored edge.
 fn push_side_cell(
     out: &mut Vec<Prim>,
     cell: &SideCell,
@@ -1106,43 +1165,51 @@ fn push_side_cell(
     row: CellRect,
     style: &FootprintTextStyle<'_>,
     text: Option<&FootprintTextStyle<'_>>,
-) {
+) -> i32 {
     let width = (right - left).max(1);
     let fill_width = match cell.extent {
         Extent::Full => width,
         Extent::Proportional { value, peak } => profile_width(width, value, peak),
     };
     if fill_width > 0 && cell.fill.a() > 0 {
-        out.push(Prim::Rect {
-            rect: IRect {
-                x: if anchored_right {
-                    right - fill_width
-                } else {
-                    left
+        let x = if anchored_right {
+            right - fill_width
+        } else {
+            left
+        };
+        if matches!(cell.extent, Extent::Proportional { .. }) {
+            // A volume bar: flat fill with a full-opacity 1 CSS px border in its own color and
+            // square corners, the platform order-book bar.
+            out.push(Prim::RoundRect {
+                x: x as f32,
+                y: row.top as f32,
+                w: fill_width as f32,
+                h: row.height as f32,
+                radii: [0.0; 4],
+                fill: cell.fill,
+                border_width: style.bar_border,
+                border_color: cell.fill.solid(),
+            });
+        } else {
+            out.push(Prim::Rect {
+                rect: IRect {
+                    x,
+                    y: row.top,
+                    w: fill_width,
+                    h: row.height,
                 },
-                y: row.top,
-                w: fill_width,
-                h: row.height,
-            },
-            color: cell.fill,
-        });
+                color: cell.fill,
+            });
+        }
     }
     let Some(text) = text else {
-        return;
+        return fill_width;
     };
-    // The label sits at the anchored edge. Only an opaque fill under it (POC, stacked run)
-    // switches it to the contrast glyph: translucent histograms and box shades keep the layout
-    // foreground, so a number keeps one color, and one cached text raster, at every volume.
-    let covered = cell.fill.a() == u8::MAX
-        && fill_width as f32 >= text_width(&cell.label, text) + 2.0 * text.pad;
-    let background = if covered {
-        cell.fill
-    } else {
-        Color::rgba(0, 0, 0, 0)
-    };
-    let color = cell
-        .text_color
-        .unwrap_or_else(|| contrast_on(background, style));
+    // The label sits at the anchored edge in `--text-primary` (or the host text color) at every
+    // fill, so a number keeps one color and one cached text raster at every volume. Only the
+    // filled POC row sets its own contrast glyph.
+    let label_width = (text_width(&cell.label, text) + 2.0 * text.pad).ceil() as i32;
+    let color = cell.text_color.unwrap_or(style.fallback_color);
     let (x, align) = if anchored_right {
         (right as f32 - text.pad, TextAlign::Right)
     } else {
@@ -1160,6 +1227,7 @@ fn push_side_cell(
         color,
         cell.strong,
     );
+    fill_width.max(label_width).min(width)
 }
 
 /// The cluster's thin OHLC candle: a wick from high to low and a body from open to close.
@@ -1172,9 +1240,20 @@ fn push_cluster_candle(
     push_candle(out, ohlc, column.candle_left, column.candle_width, geometry);
 }
 
+/// Device-px wick width for a candle body `width` px wide.
+fn candle_wick(hpr: f64, width: i32) -> i32 {
+    (hpr.round() as i32).clamp(1, width.max(1))
+}
+
 fn push_candle(out: &mut Vec<Prim>, ohlc: Ohlc, left: i32, width: i32, geometry: &RowGeometry<'_>) {
     let color = geometry.candle_color(ohlc);
-    let wick = (geometry.hpr.round() as i32).clamp(1, width.max(1));
+    let wick = candle_wick(geometry.hpr, width);
+    // Drop a body pixel when needed so the wick sits exactly on the body's center line.
+    let width = if (width - wick) % 2 != 0 && width > wick {
+        width - 1
+    } else {
+        width
+    };
     let (high, low) = (geometry.y(ohlc.high), geometry.y(ohlc.low));
     out.push(Prim::Rect {
         rect: IRect {
@@ -1198,7 +1277,7 @@ fn push_candle(out: &mut Vec<Prim>, ohlc: Ohlc, left: i32, width: i32, geometry:
 }
 
 /// One presented cluster: the candle, every row in the active cell mode, and the POC. The volume
-/// modes fill the POC row; every other mode outlines it across its columns.
+/// modes fill the POC row; every other mode marks it with edge badges that avoid the candle.
 fn push_bar_frame(
     out: &mut Vec<Prim>,
     bar: &FootprintBar,
@@ -1217,7 +1296,9 @@ fn push_bar_frame(
         visual.cell_mode,
         FootprintCellMode::VolumeProfile | FootprintCellMode::VolumeBox
     );
-    let border = (visual.poc_width * geometry.hpr).round().max(1.0) as f32;
+    let badge = ((POC_BADGE_WIDTH + visual.poc_width - 1.0) * geometry.hpr)
+        .round()
+        .max(2.0) as i32;
     for level in &bar.levels {
         let (lower_price, upper_price) =
             footprint_row_price_bounds(geometry.aggregation, level.price, level.price);
@@ -1236,17 +1317,25 @@ fn push_bar_frame(
         {
             cell.fill = poc_color;
             cell.extent = Extent::Full;
+            // The opaque yellow POC fill is the one fill `--text-primary` cannot read on in dark.
+            if visual.text_color.is_none() {
+                cell.text_color = Some(poc_color.contrast_srgb());
+            }
         }
         let dual = column.second.is_some();
-        for (cell, bounds) in cells.iter().zip(column.columns()) {
+        let mut reaches = [None; 2];
+        for ((cell, bounds), reach) in cells.iter().zip(column.columns()).zip(&mut reaches) {
             if let Some(cell) = cell {
                 let anchored_right = dual && bounds == column.first;
-                push_side_cell(out, cell, bounds, anchored_right, row, style, text);
+                *reach = Some((
+                    bounds,
+                    anchored_right,
+                    push_side_cell(out, cell, bounds, anchored_right, row, style, text),
+                ));
             }
         }
         if poc && !fill_poc {
-            let (left, right) = column.row_span();
-            push_poc_outline(out, left, right, row, border, poc_color);
+            push_poc_badges(out, &reaches, column, row, badge, poc_color);
         }
     }
 }
@@ -1342,50 +1431,42 @@ fn imbalance_cell(color: Color, stacked: bool, visual: &crate::FootprintVisualOp
     }
 }
 
-/// Outlines the point-of-control row across the printed cells without covering its numbers.
-fn push_poc_outline(
+/// A drawn value cell: its column bounds, whether it anchors at the right edge, and how far its
+/// fill or label reaches from that edge in device px.
+type CellReach = ((i32, i32), bool, i32);
+
+/// Marks the point-of-control row with solid badges attached to the outer end of each column's
+/// bar (or its number, when the number reaches farther), so a badge always touches the bar it
+/// marks: on both sides in dual-column modes and at the bar's end in single-column modes. Badges
+/// never cross the candle or the printed numbers.
+fn push_poc_badges(
     out: &mut Vec<Prim>,
-    left: i32,
-    right: i32,
+    reaches: &[Option<CellReach>; 2],
+    column: ClusterColumn,
     cell: CellRect,
-    border: f32,
+    badge: i32,
     poc: Color,
 ) {
-    out.push(Prim::RoundRect {
-        x: left as f32,
-        y: cell.top as f32,
-        w: (right - left).max(1) as f32,
-        h: cell.height.max(1) as f32,
-        radii: [0.0; 4],
-        fill: Color::rgba(0, 0, 0, 0),
-        border_width: border,
-        border_color: poc,
-    });
-}
-
-/// Glyph color for a cell. An explicit host text color stays authoritative and bare cells use
-/// the layout foreground. Opaque fills pick the higher-contrast glyph; translucent fills do the
-/// same on dark surfaces, while light surfaces keep the foreground so a tint never flips
-/// numbers to white.
-fn contrast_on(cell: Color, style: &FootprintTextStyle<'_>) -> Color {
-    if style.explicit_text
-        || cell.a() == 0
-        || (cell.a() < u8::MAX && style.surface.luminance() > 160.0)
-    {
-        return style.fallback_color;
+    let badge = badge.min(column.narrowest() / 4).max(1);
+    for &((left, right), anchored_right, reach) in reaches.iter().flatten() {
+        let x = if anchored_right {
+            (right - reach - badge).max(left)
+        } else {
+            (left + reach).min(right - badge)
+        };
+        // Same primitive layer as the volume bars, so a badge inside a full-width bar's end stays
+        // on top of it.
+        out.push(Prim::RoundRect {
+            x: x as f32,
+            y: cell.top as f32,
+            w: badge as f32,
+            h: cell.height.max(1) as f32,
+            radii: [0.0; 4],
+            fill: poc,
+            border_width: 0.0,
+            border_color: poc,
+        });
     }
-    composite_over(cell, style.surface).contrast_srgb()
-}
-
-fn composite_over(foreground: Color, background: Color) -> Color {
-    let alpha = u32::from(foreground.a());
-    let inverse = 255 - alpha;
-    let blend = |f: u8, b: u8| ((u32::from(f) * alpha + u32::from(b) * inverse + 127) / 255) as u8;
-    Color::rgb(
-        blend(foreground.r(), background.r()),
-        blend(foreground.g(), background.g()),
-        blend(foreground.b(), background.b()),
-    )
 }
 
 fn text_width(text: &str, style: &FootprintTextStyle<'_>) -> f32 {
@@ -1444,13 +1525,13 @@ fn push_bar_summary(
     let delta_color = if bar.delta >= 0.0 {
         visual.positive_delta_color
     } else {
-        visual.negative_delta_color
+        style.negative_text
     }
     .solid();
     let cvd_color = if cvd >= 0.0 {
         visual.positive_delta_color
     } else {
-        visual.negative_delta_color
+        style.negative_text
     }
     .solid();
     let volume_color = visual.summary_text_color.unwrap_or(style.fallback_color);
@@ -1541,6 +1622,39 @@ pub(super) fn compact_volume(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cluster_candles_stay_symmetric_at_fractional_device_pixel_ratios() {
+        // At 1.25 the rounded 6 px body and 1 px wick left the body a pixel wider on one side,
+        // and an odd remainder made one value column a pixel wider than the other.
+        for hpr in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0] {
+            for spacing in [40.0, 57.3, 61.0, 88.8, 120.0, 151.7] {
+                for x in [100.0, 100.4, 233.7] {
+                    for mode in [
+                        FootprintCellMode::BidAskProfile,
+                        FootprintCellMode::DeltaProfile,
+                    ] {
+                        let column = ClusterColumn::new(x, spacing, hpr, mode);
+                        let wick = candle_wick(hpr, column.candle_width);
+                        assert_eq!(
+                            (column.candle_width - wick) % 2,
+                            0,
+                            "{hpr} {spacing} {x} {mode:?}"
+                        );
+                        if let Some(second) = column.second {
+                            let first = column.first;
+                            assert_eq!(first.1 - first.0, second.1 - second.0, "{hpr} {spacing}");
+                            assert_eq!(
+                                column.candle_left - first.1,
+                                second.0 - (column.candle_left + column.candle_width),
+                                "{hpr} {spacing}: equal gaps around the candle"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn fitted_cell_fonts_hold_steady_while_row_height_drifts() {

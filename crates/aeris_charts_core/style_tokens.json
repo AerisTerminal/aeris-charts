@@ -23,7 +23,7 @@
     "border_secondary": "#e4e7e9",
     "border_divider": "#dddddd",
     "border_divider_strong": "#cfd3d6",
-    "text_primary": "#1a1d1c",
+    "text_primary": "#262521",
     "text_secondary": "#707776",
     "text_tertiary": "#999999",
     "text_default": "#262521",
@@ -82,8 +82,5 @@
     "volume": 128,
     "area_fill_strong": 102,
     "area_fill_faint": 0
-  },
-  "order_book": {
-    "edge_fade": 0.28
   }
 }

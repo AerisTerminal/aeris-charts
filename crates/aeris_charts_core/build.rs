@@ -145,7 +145,8 @@ fn main() {
     }
 
     // Theme-independent alphas: `accent_hover` is `--accent` at 80% (`color-mix` with
-    // `transparent`), order-book bars fill at 0.8, volume columns and area gradients use theirs.
+    // `transparent`), order-book and footprint bars fill at 0.8, volume columns and area gradients
+    // use theirs.
     for (field, name) in [
         ("accent_hover", "ACCENT_HOVER_ALPHA"),
         ("order_book_fill", "ORDER_BOOK_FILL_ALPHA"),
@@ -156,11 +157,6 @@ fn main() {
         let alpha = required_u8(&tokens, &["alpha", field]);
         output.push_str(&format!("pub const {name}: u8 = 0x{alpha:02x};\n"));
     }
-    let edge_fade = required_f64(&tokens, &["order_book", "edge_fade"]);
-    assert!(edge_fade <= 1.0, "order_book.edge_fade must be a fraction");
-    output.push_str(&format!(
-        "pub const ORDER_BOOK_EDGE_FADE: f64 = {edge_fade:?};\n"
-    ));
 
     // Chart roles that the design system names by use rather than by token. Each is an alias so
     // every backend and host stays attached to the design-system tokens:

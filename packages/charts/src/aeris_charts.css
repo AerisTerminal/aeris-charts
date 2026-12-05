@@ -35,7 +35,7 @@
   --border-divider-strong: #cfd3d6;
 
   /* Text */
-  --text-primary: #1a1d1c;
+  --text-primary: #262521;
   --text-secondary: #707776;
   --text-tertiary: #999999;
   --text-dim: #8d9092;
@@ -84,7 +84,8 @@
   --positive-subtle: #e5f8ef;
   --negative: #b95d6f;
   --negative-subtle: #f6e3e7;
-  /* The order-book ask colour: its own value in light, `--negative` in dark. */
+  /* The order-book and footprint ask / sell bar colour: its own value in light, `--negative` in
+     dark (platform-CSS.md "Shared bars"). */
   --order-book-negative: #ffacbf;
 
   /* Color choices */

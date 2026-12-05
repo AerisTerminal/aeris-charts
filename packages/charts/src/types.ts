@@ -2594,17 +2594,17 @@ export interface footprint_series_options {
   cell_mode: "volume_profile" | "bid_ask_profile" | "delta_profile" | "delta_volume_split" | "bid_ask_box" | "volume_box";
   /** Cell number size in CSS px, 6-48. Defaults to 10. */
   font_size: number;
-  /** Sell-aggressor (bid) hue. Defaults to the order-flow sell token `#d9306a`. */
+  /** Sell-aggressor (bid) bars. Defaults to `--negative`, which cell bars paint as the order-book sell colour `#ffacbf` in light. */
   bid_color: string;
-  /** Buy-aggressor (ask) hue. Defaults to the order-flow buy token `#006edd`. */
+  /** Buy-aggressor (ask) bars. Defaults to `--positive`. */
   ask_color: string;
   positive_delta_color: string;
   negative_delta_color: string;
-  /** `null` follows the live chart layout foreground. */
+  /** `null` prints every number in the theme's `--text-primary`. */
   text_color: string | null;
   /** Tile behind the printed numbers. `null` follows the theme: `--surface-secondary`. */
   cell_color: string | null;
-  /** Point of control: filled in the volume modes, outlined in the others. Defaults to yellow `#e8c51a`. */
+  /** Point of control: filled in the volume modes, edge badges in the others. Defaults to yellow `#e8c51a`. */
   poc_color: string;
   stacked_bid_color: string;
   stacked_ask_color: string;
@@ -2620,7 +2620,7 @@ export interface footprint_series_options {
   summary_text_color: string | null;
   /** Volume-mode rows whose volume carries no net delta. `null` follows the cell text color. */
   unclassified_color: string | null;
-  /** Row histogram opacity and peak box shade, 0-1. Defaults to 170/255 (about 0.67). */
+  /** Volume-bar fill opacity and peak box shade, 0-1. Defaults to 0.8 (204/255), the platform order-book bar fill. */
   histogram_opacity: number;
   /** Single-imbalance cell tint opacity, 0-1; stacked runs stay opaque. Defaults to 150/255 (about 0.59). */
   imbalance_opacity: number;
@@ -2630,9 +2630,9 @@ export interface footprint_series_options {
   strong_text_weight: number;
   /** `null` follows the chart layout font family. */
   font_family: string | null;
-  /** Point-of-control outline thickness in CSS px, 1-4. Defaults to 1. */
+  /** Point-of-control edge-badge thickness, 1-4; badges are 2 CSS px wider than this value. Defaults to 1. */
   poc_width: number;
-  /** Outline the point-of-control row. Defaults to true. */
+  /** Mark the point-of-control row. Defaults to true. */
   show_poc: boolean;
   /** Tint imbalanced cells and print them in the strong weight; imbalance data is unaffected. Defaults to true. */
   show_imbalances: boolean;

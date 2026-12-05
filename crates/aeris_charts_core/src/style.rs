@@ -50,7 +50,7 @@ mod tests {
             (LIGHT_BORDER_SECONDARY_CSS, "#e4e7e9"),
             (LIGHT_BORDER_DIVIDER_CSS, "#dddddd"),
             (LIGHT_BORDER_DIVIDER_STRONG_CSS, "#cfd3d6"),
-            (LIGHT_TEXT_PRIMARY_CSS, "#1a1d1c"),
+            (LIGHT_TEXT_PRIMARY_CSS, "#262521"),
             (LIGHT_TEXT_SECONDARY_CSS, "#707776"),
             (LIGHT_TEXT_TERTIARY_CSS, "#999999"),
             (LIGHT_TEXT_DEFAULT_CSS, "#262521"),
@@ -128,7 +128,6 @@ mod tests {
         // their last 28%.
         assert_eq!(ACCENT_HOVER_ALPHA, 204);
         assert_eq!(ORDER_BOOK_FILL_ALPHA, 204);
-        assert_eq!(ORDER_BOOK_EDGE_FADE, 0.28);
 
         // Chart roles are aliases of design-system tokens.
         assert_eq!(LIGHT_AXIS_TEXT_CSS, LIGHT_TEXT_DEFAULT_CSS);

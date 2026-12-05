@@ -98,14 +98,14 @@ from the same data without rebuilding the tape. Every mode is painted by the sha
 | Mode | Candle | Row presentation | POC |
 | --- | --- | --- | --- |
 | `volume_profile` | left | Total volume printed over a histogram proportional to the bar's peak row, tinted by the row's net delta sign. | filled |
-| `bid_ask_profile` (default) | centered | Bid number and histogram on the left growing away from the candle, ask on the right, one scale for both sides. | outlined |
-| `delta_profile` | left | Signed delta over a histogram proportional to the bar's largest absolute delta, tinted by sign. | outlined |
-| `delta_volume_split` | centered | Delta histogram and signed value on the left, total-volume histogram and value on the right. | outlined |
-| `bid_ask_box` | centered | The bid/ask layout as uniform full-width boxes whose shade climbs with volume; an empty side is the neutral tile. | outlined |
+| `bid_ask_profile` (default) | centered | Bid number and histogram on the left growing away from the candle, ask on the right, one scale for both sides. | edge badges |
+| `delta_profile` | left | Signed delta over a histogram proportional to the bar's largest absolute delta, tinted by sign. | right-edge badge |
+| `delta_volume_split` | centered | Delta histogram and signed value on the left, total-volume histogram and value on the right. | edge badges |
+| `bid_ask_box` | centered | The bid/ask layout as uniform full-width boxes whose shade climbs with volume; an empty side is the neutral tile. | edge badges |
 | `volume_box` | left | The volume layout as uniform full-width boxes tinted by net delta, shaded by volume. | filled |
 
-Outlined POCs span the whole row, including the candle between dual columns. Imbalanced bid/ask
-sides use the imbalance tint (a stacked run fills its column opaquely) and print in the strong
+Edge badges are solid `poc_color` stripes, 3 CSS px wide, attached to the outer end of the POC row's bar on each side (or just past its number when the number reaches farther), so a badge always touches what it marks: both sides in dual-column modes and the bar's end in `delta_profile`. A bar that fills its column takes the badge inside its end. Badges never cross the candle or the numbers. Imbalanced bid/ask
+sides use the imbalance tint (a stacked run takes the opaque stacked color on its proportional bar) and print in the strong
 weight; the single- and split-column modes print imbalanced rows in the strong weight. Every mode
 keeps the same LOD rules and bar summary.
 
@@ -139,20 +139,24 @@ alignment, and pixel coordinates; no executor recalculates POC, delta, or imbala
 
 Each cluster takes 90% of its bar slot at every zoom. A 5 CSS px candle body (1 device px wick) in
 the bar-direction color sits on the cluster's left edge in single-column modes and at its center in
-dual-column modes, with a 2 px gap to the value columns. At readable density each row then paints
+dual-column modes, with a 2 px gap to the value columns. The body width keeps the parity of the wick, so the wick sits exactly on its center line at every device-pixel ratio, and dual-column modes give both value columns the same width. At readable density each row then paints
 its mode's fills, labels anchored at the candle side (left-aligned in single columns, right-aligned
-in the left column of dual modes), and the POC in `poc_color`. A label over its fill takes the
-higher-contrast glyph color; otherwise it uses the layout foreground. Numbers print on every cluster
+in the left column of dual modes), and the POC in `poc_color`. Every number prints in the theme's
+`--text-primary` (only the filled yellow POC row takes the contrast glyph). Numbers print on every cluster
 or none: if the widest visible value does not fit the narrowest column, every cluster drops to cells.
 
-Each footprint series emits its fills first, then outlines, then text. Clusters never
+Each footprint series emits its fills first, then other shapes, then text. Clusters never
 overlap, so the pixels are unchanged, and batching executors draw a series in a few calls instead
 of one per alternating fill and number (the WebGPU demo frame dropped from 402 to 19 draw calls).
-The sell (bid) side defaults to `--negative` (`#b95d6f`) and the buy (ask) side to `--positive`
+Volume bars follow the platform order-book bar style ("Order book and footprint" in the platform
+design system): a flat fill at 0.8 opacity inside a full-opacity 1 CSS px border in the same
+colour, square corners, and a 2 CSS px gap between rows. Buy (ask) bars are `--positive`; sell (bid)
+bars are the order-book sell colour, `#ffacbf` in light and `--negative` in dark. The cluster candle
+keeps `--negative` for bearish bars in both themes. The sell (bid) side defaults to `--negative` (`#b95d6f`) and the buy (ask) side to `--positive`
 (`#55b891`), the market data pair in `style_tokens.json`. The POC defaults to yellow `#e8c51a`
 (`DEFAULT_POC_RGB`) in both themes; the platform palette has no yellow token, and the POC needs a hue
-distinct from both sides and the warning orange. Unhighlighted numbers follow the layout
-foreground and retokenize on theme changes. Whole volumes below 100K print
+distinct from both sides and the warning orange. Numbers follow the theme's `--text-primary`
+and retokenize on theme changes. Whole volumes below 100K print
 exactly; larger and fractional volumes use compact forms (`1.5K`, `2.5M`).
 
 `show_bar_summary` (default true) prints a two-line summary under every cluster, centered below
@@ -169,17 +173,17 @@ default matches the description above:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `cell_color` | `null` (theme tile) | Empty boxes and placeholder cells. |
-| `text_color` | `null` (layout foreground) | Unhighlighted cell numbers. |
+| `text_color` | `null` (`--text-primary`) | Every cell number. |
 | `summary_text_color` | `null` (cell text color) | Summary `V` line. |
 | `unclassified_color` | `null` (cell text color) | Volume rows whose net delta is zero. |
 | `range_up_color`, `range_down_color` | `null` (`ask_color`, `bid_color`) | Candle of up and down bars. |
-| `histogram_opacity` | 170/255 | Row histograms and the peak box shade, 0-1. |
+| `histogram_opacity` | 0.8 (204/255) | Volume-bar fill and the peak box shade, 0-1. |
 | `imbalance_opacity` | 150/255 | Single-imbalance tint, 0-1; stacked runs stay opaque. |
 | `text_weight` | 500 | Plain numbers and the summary `V` line, 100-900. |
 | `strong_text_weight` | 700 | Imbalanced numbers and the summary `Δ` line, 100-900. |
 | `font_family` | `null` (layout font) | Every footprint glyph. |
-| `poc_width` | 1 | POC outline thickness in CSS px, 1-4 (outlined modes). |
-| `show_poc` | true | POC fill or outline, and the POC marker in Summary LOD. |
+| `poc_width` | 1 | POC edge-badge thickness, 1-4: badges are 2 CSS px wider than this value (badged modes). |
+| `show_poc` | true | POC fill or edge badges, and the POC marker in Summary LOD. |
 | `show_imbalances` | true | Imbalance tints and strong weight; imbalance data is unaffected. |
 | `show_range_strip` | true | Cluster candle; its space stays reserved. |
 

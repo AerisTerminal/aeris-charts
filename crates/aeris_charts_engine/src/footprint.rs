@@ -209,14 +209,14 @@ impl FootprintAggregationOptions {
 pub enum FootprintCellMode {
     /// Left candle; one total-volume histogram per row tinted by row delta, POC filled.
     VolumeProfile,
-    /// Centered candle; bid histogram and number on the left, ask on the right, POC outlined.
+    /// Centered candle; bid histogram and number on the left, ask on the right, POC edge badges.
     #[default]
     BidAskProfile,
-    /// Left candle; one signed-delta histogram per row tinted by sign, POC outlined.
+    /// Left candle; one signed-delta histogram per row tinted by sign, POC badge on the right edge.
     DeltaProfile,
     /// Centered candle; delta histogram on the left, total-volume histogram on the right.
     DeltaVolumeSplit,
-    /// Centered candle; full-width bid and ask boxes shaded by volume, POC outlined.
+    /// Centered candle; full-width bid and ask boxes shaded by volume, POC edge badges.
     BidAskBox,
     /// Left candle; one full-width box per row tinted by net delta, POC filled.
     VolumeBox,
@@ -243,16 +243,18 @@ impl FootprintCellMode {
 pub struct FootprintVisualOptions {
     pub cell_mode: FootprintCellMode,
     pub font_size: f64,
+    /// Sell (bid) bars. The `--negative` default paints cell bars in the theme's order-book sell
+    /// colour (`#ffacbf` in light); the cluster candle keeps `--negative`.
     pub bid_color: Color,
     pub ask_color: Color,
     pub positive_delta_color: Color,
     pub negative_delta_color: Color,
-    /// `None` follows the chart layout foreground and retokenizes on theme changes.
+    /// `None` prints every number in the theme's `--text-primary` and retokenizes on theme changes.
     pub text_color: Option<Color>,
     /// Tile behind the printed numbers. `None` follows the theme (the raised tile tone in light,
     /// `--surface-secondary` in dark) and retokenizes on theme changes.
     pub cell_color: Option<Color>,
-    /// Point of control: the filled row of the volume modes and the row outline of the others.
+    /// Point of control: the filled row of the volume modes and the edge badges of the others.
     /// Defaults to [`DEFAULT_POC_RGB`] yellow in both themes.
     pub poc_color: Color,
     pub stacked_bid_color: Color,
@@ -280,9 +282,9 @@ pub struct FootprintVisualOptions {
     pub strong_text_weight: u16,
     /// `None` follows the chart layout font family.
     pub font_family: Option<String>,
-    /// Point-of-control outline thickness in CSS px, 1-4.
+    /// Point-of-control badge thickness: badges are 2 CSS px wider than this value (1-4).
     pub poc_width: f64,
-    /// Outline the point-of-control row.
+    /// Mark the point-of-control row.
     pub show_poc: bool,
     /// Tint imbalanced cells and print them in the strong weight. Imbalance data is unaffected.
     pub show_imbalances: bool,
@@ -3830,6 +3832,41 @@ mod tests {
     use crate::{DrawingKind, DrawingPoint};
     use aeris_charts_render::draw_list::{LineStyle, Prim, TextAlign};
 
+    /// The frame's footprint primitives with each square volume bar and POC badge (a zero-radius
+    /// `RoundRect`) read as a plain filled rect, so geometry assertions stay primitive-agnostic.
+    /// A bordered bar must carry its own color at full opacity as the border.
+    fn flatten_bars(prims: &[Prim]) -> Vec<Prim> {
+        prims
+            .iter()
+            .map(|primitive| match primitive {
+                Prim::RoundRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    radii: [0.0, 0.0, 0.0, 0.0],
+                    fill,
+                    border_width,
+                    border_color,
+                } if fill.a() > 0 => {
+                    if *border_width > 0.0 {
+                        assert_eq!(*border_color, fill.solid(), "bar border is its solid color");
+                    }
+                    Prim::Rect {
+                        rect: aeris_charts_render::draw_list::IRect {
+                            x: *x as i32,
+                            y: *y as i32,
+                            w: *w as i32,
+                            h: *h as i32,
+                        },
+                        color: *fill,
+                    }
+                }
+                other => other.clone(),
+            })
+            .collect()
+    }
+
     fn trade(
         timestamp_micros: i64,
         price: f64,
@@ -5182,7 +5219,7 @@ mod tests {
                 .find(|segment| segment.series_id == Some(0))
                 .map(|segment| segment.start..segment.end)
                 .unwrap();
-            frame.panes[0].main[segment].to_vec()
+            flatten_bars(&frame.panes[0].main[segment])
         };
         // Cell numbers are aligned against the bid × ask divider; the stats table prints
         // centered, so the alignment separates the cluster from the table.
@@ -5221,7 +5258,7 @@ mod tests {
         ] {
             assert!(printed.contains(&expected), "{printed:?}");
         }
-        // A stacked imbalance fills its half cell opaquely and prints bold, legible glyphs.
+        // A stacked imbalance takes the opaque stacked color and prints bold, legible glyphs.
         let (x, y, _, color, _, weight) = texts
             .iter()
             .find(|(_, _, text, ..)| text == "50")
@@ -5240,16 +5277,44 @@ mod tests {
             _ => None,
         });
         assert_eq!(under, Some(stacked_ask.solid()));
-        assert_eq!(color, stacked_ask.solid().contrast_srgb());
-        // POC outlines its row in yellow without covering the numbers.
-        let poc = Color::rgb(DEFAULT_POC_RGB.0, DEFAULT_POC_RGB.1, DEFAULT_POC_RGB.2);
-        let poc_outline = |prims: &[Prim]| {
-            prims.iter().any(|primitive| {
-                matches!(primitive, Prim::RoundRect { fill, border_color, border_width, .. }
-                    if fill.a() == 0 && *border_color == poc && *border_width >= 1.0)
+        // Every number prints in the theme's `--text-primary`, on a stacked fill too.
+        let (r, g, b) = aeris_charts_core::style::DARK_TEXT_PRIMARY_RGB;
+        assert_eq!(color, Color::rgb(r, g, b));
+        // Stacked rows keep their volume-proportional bar length, so a run never reads as one
+        // tall block wider than the rows around it.
+        let stacked_widths = prims
+            .iter()
+            .filter_map(|primitive| match primitive {
+                // Wider than the candle body, which shares the ask color.
+                Prim::Rect { rect, color } if *color == stacked_ask.solid() && rect.w > 5 => {
+                    Some(rect.w)
+                }
+                _ => None,
             })
+            .collect::<Vec<_>>();
+        assert!(
+            stacked_widths.windows(2).any(|pair| pair[0] != pair[1]),
+            "{stacked_widths:?}"
+        );
+        // POC marks its row with yellow badges on both outer edges, never a full-row border.
+        let poc = Color::rgb(DEFAULT_POC_RGB.0, DEFAULT_POC_RGB.1, DEFAULT_POC_RGB.2);
+        let poc_badges = |prims: &[Prim]| {
+            prims
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Prim::Rect { rect, color } if *color == poc => Some(*rect),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
         };
-        assert!(poc_outline(&prims));
+        let poc_outline = |prims: &[Prim]| {
+            let badges = poc_badges(prims);
+            let bordered = prims.iter().any(|primitive| {
+                matches!(primitive, Prim::RoundRect { border_color, .. } if *border_color == poc)
+            });
+            badges.len() == 2 && badges.iter().all(|rect| rect.w <= 3) && !bordered
+        };
+        assert!(poc_outline(&prims), "{:?}", poc_badges(&prims));
         // A thin OHLC candle sits between the bid and ask columns: a 1px wick from high to low
         // centered on a 5px body from open to close, in the bar-direction color.
         let candle = prims
@@ -5292,9 +5357,58 @@ mod tests {
         let bid_edge = bid_bars[0].x + bid_bars[0].w;
         assert!(bid_bars.iter().all(|rect| rect.x + rect.w == bid_edge));
         assert!(bid_edge < body.x, "{bid_bars:?} {body:?}");
+        // The badges sit at the cluster's outer edges, clear of the candle and its wick.
+        let badges = poc_badges(&prims);
+        assert!(
+            badges
+                .iter()
+                .all(|rect| rect.x + rect.w <= body.x || rect.x >= body.x + body.w),
+            "{badges:?} {body:?}"
+        );
+        assert!(
+            badges[0].x < body.x && badges[1].x > body.x + body.w,
+            "{badges:?}"
+        );
+        // Each badge touches the outer end of its side's bar (inside it when the bar fills the
+        // column), or sits just past the number when the number reaches farther than the bar; it
+        // never floats in the empty part of the column.
+        let poc_y = badges[0].y;
+        let row_fills = prims
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Prim::Rect { rect, color }
+                    if rect.y == poc_y && *color != poc && rect.x != body.x && rect.w > 1 =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let ask_bar = row_fills
+            .iter()
+            .find(|rect| rect.x >= body.x + body.w)
+            .copied()
+            .expect("the stacked ask POC row has a bar");
+        let ask_end = ask_bar.x + ask_bar.w;
+        assert!(
+            badges[1].x <= ask_end && ask_end <= badges[1].x + badges[1].w,
+            "{badges:?} {ask_bar:?}"
+        );
+        match row_fills.iter().find(|rect| rect.x + rect.w <= body.x) {
+            Some(bid_bar) => assert!(
+                badges[0].x + badges[0].w == bid_bar.x || badges[0].x == bid_bar.x,
+                "{badges:?} {bid_bar:?}"
+            ),
+            // No bid bar: the badge sits just past the bid number, inside the column.
+            None => assert!(
+                body.x - (badges[0].x + badges[0].w) <= 16,
+                "{badges:?} {body:?}"
+            ),
+        }
 
         chart.set_theme(crate::ChartTheme::Light);
-        let light_foreground = Color::parse_css(&chart.options.get().layout.text_color).unwrap();
+        let (r, g, b) = aeris_charts_core::style::LIGHT_TEXT_PRIMARY_RGB;
+        let light_foreground = Color::rgb(r, g, b);
         let prims = footprint_prims(&mut chart);
         let plain = cell_texts(&prims)
             .into_iter()
@@ -5304,6 +5418,66 @@ mod tests {
         assert!(!plain.is_empty());
         assert!(plain.iter().all(|color| *color == light_foreground));
         assert!(poc_outline(&prims), "both themes share the warning POC");
+        // Light sell bars take the order-book negative `#ffacbf` at 0.8; buy bars stay
+        // `--positive`. Dark sell bars were `--negative` (checked above through `visual_bid`).
+        let (r, g, b) = aeris_charts_core::style::LIGHT_ORDER_BOOK_NEGATIVE_RGB;
+        let light_sell = Color::rgba(r, g, b, crate::frame::HISTOGRAM_ALPHA);
+        assert_eq!((r, g, b), (0xff, 0xac, 0xbf));
+        assert!(
+            prims.iter().any(
+                |primitive| matches!(primitive, Prim::Rect { color, .. } if *color == light_sell)
+            ),
+            "light sell bars"
+        );
+        assert!(
+            !prims.iter().any(|primitive| matches!(primitive,
+                Prim::Rect { color, .. } if color.a() == crate::frame::HISTOGRAM_ALPHA
+                    && (color.r(), color.g(), color.b())
+                        == (visual_bid.r(), visual_bid.g(), visual_bid.b()))),
+            "no light sell bar keeps the dark `--negative`"
+        );
+        // Every volume bar is a square, flat 0.8 fill inside a full-opacity 1 CSS px border, and
+        // rows leave a 2 CSS px gap.
+        let frame = chart.build_frame();
+        let segment = chart
+            .frame_series_segments(0)
+            .iter()
+            .find(|segment| segment.series_id == Some(0))
+            .map(|segment| segment.start..segment.end)
+            .unwrap();
+        let bars = frame.panes[0].main[segment]
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Prim::RoundRect {
+                    y,
+                    h,
+                    radii,
+                    fill,
+                    border_width,
+                    border_color,
+                    ..
+                } if fill.a() == crate::frame::HISTOGRAM_ALPHA => {
+                    assert_eq!(*radii, [0.0; 4]);
+                    assert_eq!(*border_width, 1.0);
+                    assert_eq!(*border_color, fill.solid());
+                    Some((*y as i32, *h as i32))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(!bars.is_empty());
+        let mut tops = bars.iter().map(|(top, _)| *top).collect::<Vec<_>>();
+        tops.sort_unstable();
+        tops.dedup();
+        assert!(tops.len() >= 2, "{bars:?}");
+        for pair in tops.windows(2) {
+            assert!(
+                bars.iter()
+                    .filter(|(top, _)| *top == pair[0])
+                    .all(|(top, height)| top + height + 2 == pair[1]),
+                "a 2 px gap to the next row: {bars:?}"
+            );
+        }
 
         chart.set_bar_spacing(20.0);
         let prims = footprint_prims(&mut chart);
@@ -5397,7 +5571,7 @@ mod tests {
                 .find(|segment| segment.series_id == Some(0))
                 .map(|segment| segment.start..segment.end)
                 .unwrap();
-            frame.panes[0].main[segment].to_vec()
+            flatten_bars(&frame.panes[0].main[segment])
         };
         let modes = [
             FootprintCellMode::VolumeProfile,
@@ -5445,13 +5619,19 @@ mod tests {
         let same_rgb = |color: Color, base: Color| {
             (color.r(), color.g(), color.b()) == (base.r(), base.g(), base.b())
         };
-        let outlined = |prims: &[Prim]| {
-            prims.iter().any(|primitive| {
-                matches!(primitive, Prim::RoundRect { fill, border_color, .. }
-                    if fill.a() == 0 && *border_color == poc)
-            })
+        // Badged: the POC appears only as narrow edge badges. Filled: a POC-colored cell fill.
+        let badge_count = |prims: &[Prim]| {
+            rects(prims)
+                .iter()
+                .filter(|(rect, color)| *color == poc && rect.w <= 3)
+                .count()
         };
-        let filled = |prims: &[Prim]| rects(prims).iter().any(|(_, color)| *color == poc);
+        let outlined = |prims: &[Prim]| badge_count(prims) > 0;
+        let filled = |prims: &[Prim]| {
+            rects(prims)
+                .iter()
+                .any(|(rect, color)| *color == poc && rect.w > 3)
+        };
         // Value fills of one hue, ignoring the candle (which is opaque).
         let hue_rects = |prims: &[Prim], hue: Color| {
             rects(prims)
@@ -5493,7 +5673,7 @@ mod tests {
         ] {
             assert!(has_text(bid_ask, text, align), "{:?}", texts(bid_ask));
         }
-        assert!(outlined(bid_ask) && !filled(bid_ask));
+        assert!(badge_count(bid_ask) == 2 && !filled(bid_ask));
 
         // Delta Profile: signed deltas on sign-tinted histograms sized by |delta|.
         for value in ["-30", "10", "50"] {
@@ -5510,12 +5690,16 @@ mod tests {
             positive[0].w * 4 < positive[1].w * 2,
             "10 against 50: {positive:?}"
         );
-        assert!(outlined(delta));
+        assert_eq!(
+            badge_count(delta),
+            1,
+            "single-column modes badge the right edge"
+        );
 
         // Delta / Volume split: delta on the left, total volume on the right.
         assert!(has_text(split, "-30", TextAlign::Right));
         assert!(has_text(split, "70", TextAlign::Left));
-        assert!(outlined(split));
+        assert_eq!(badge_count(split), 2);
 
         // Boxes: every value cell of a column spans the column; size is carried by the shade.
         let column_widths = |prims: &[Prim], hues: &[Color]| {
@@ -5535,7 +5719,7 @@ mod tests {
         );
         assert!(has_text(bid_ask_box, "30", TextAlign::Right));
         assert!(has_text(bid_ask_box, "50", TextAlign::Left));
-        assert!(outlined(bid_ask_box));
+        assert_eq!(badge_count(bid_ask_box), 2);
         assert_eq!(
             column_widths(
                 volume_box,
@@ -5606,7 +5790,7 @@ mod tests {
                 .find(|segment| segment.series_id == Some(footprint))
                 .map(|segment| segment.start..segment.end)
                 .unwrap();
-            frame.panes[0].main[segment].to_vec()
+            flatten_bars(&frame.panes[0].main[segment])
         };
         let count_text = |prims: &[Prim], wanted: &str| {
             prims
@@ -5671,7 +5855,8 @@ mod tests {
                     _ => false,
                 })
                 .count();
-            assert_eq!(poc_marks, 1, "{mode:?}");
+            let badges = if mode.is_dual_column() { 2 } else { 1 };
+            assert_eq!(poc_marks, badges, "{mode:?}");
         }
 
         // Zoomed out, history minutes keep a candle and no POC marker.
@@ -5740,7 +5925,7 @@ mod tests {
             .iter()
             .find(|segment| segment.series_id == Some(0))
             .unwrap();
-        let prims = &frame.panes[0].main[segment.start..segment.end];
+        let prims = &flatten_bars(&frame.panes[0].main[segment.start..segment.end]);
         let histogram = prims
             .iter()
             .filter_map(|primitive| match primitive {
@@ -6283,7 +6468,7 @@ mod tests {
             .iter()
             .find(|segment| segment.series_id == Some(0))
             .unwrap();
-        let prims = &frame.panes[0].main[segment.start..segment.end];
+        let prims = &flatten_bars(&frame.panes[0].main[segment.start..segment.end]);
         assert!(
             prims
                 .iter()
@@ -6351,7 +6536,7 @@ mod tests {
                 .iter()
                 .find(|segment| segment.series_id == Some(0))
                 .unwrap();
-            frame.panes[0].main[segment.start..segment.end].to_vec()
+            flatten_bars(&frame.panes[0].main[segment.start..segment.end])
         };
         let restyle = |chart: &mut ChartEngine, edit: &dyn Fn(&mut FootprintVisualOptions)| {
             let mut options = chart.footprint_series_options(0).unwrap();
@@ -6396,8 +6581,11 @@ mod tests {
                 == Color::rgba(stacked_ask.r(), stacked_ask.g(), stacked_ask.b(), 204)),
             "a single imbalance tint takes imbalance_opacity"
         );
-        assert!(prims.iter().any(|primitive| matches!(primitive,
-            Prim::RoundRect { border_width, .. } if *border_width == 3.0)));
+        assert!(
+            prims.iter().any(|primitive| matches!(primitive,
+            Prim::Rect { rect, color } if *color == defaults.poc_color.solid() && rect.w == 5)),
+            "poc_width 3 widens the 3 px badges by 2 px"
+        );
         let texts = prims
             .iter()
             .filter_map(|primitive| match primitive {
