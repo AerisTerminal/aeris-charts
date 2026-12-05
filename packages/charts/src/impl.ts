@@ -2493,7 +2493,6 @@ class series_impl implements series_api {
       kind: raw.kind,
       parameters: raw.parameters,
       period: raw.period,
-      deviation: raw.deviation,
       source: this.chart.series_handle(raw.source),
       source_input: raw.source_input,
       volume_source: raw.volume_source === null ? null : this.chart.series_handle(raw.volume_source),

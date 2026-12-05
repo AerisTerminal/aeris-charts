@@ -8,7 +8,7 @@ use aeris_charts_core::style::{
     DARK_ACCENT_RGB, DARK_ACTIVE_BG_RGB, DARK_BORDER_PRIMARY_RGB, DARK_DANGER_RGB,
     DARK_HOVER_BG_RGB, DARK_TEXT_DEFAULT_RGB, DEFAULT_TEXT_SECONDARY_RGB, DEFAULT_WARNING_RGB,
     LIGHT_ACCENT_RGB, LIGHT_ACTIVE_BG_RGB, LIGHT_BORDER_PRIMARY_RGB, LIGHT_DANGER_RGB,
-    LIGHT_HOVER_BG_RGB, LIGHT_TEXT_DEFAULT_RGB, RADIUS_MD,
+    LIGHT_HOVER_BG_RGB, LIGHT_TEXT_DEFAULT_RGB, RADIUS_DF,
 };
 
 const ALERT_TRIGGERED: Color = Color::rgb(
@@ -238,6 +238,7 @@ impl ChartEngine {
             measure_extra: 0.0,
             attach_group: None,
             border: None,
+            open_border_side: None,
         });
         let side = chip.size * 0.9;
         let size = ((side * self.dpr).round() as u32)
@@ -646,7 +647,7 @@ impl ChartEngine {
         let ([marker_left, top, marker_right, bottom], text_y) =
             self.trading_control_rect(layout.pill_x, layout.pill_w, layout.y, hpr, vpr);
         let height_px = (bottom - top).max(1.0);
-        let radius = (RADIUS_MD * hpr.min(vpr)).min(height_px / 2.0) as f32;
+        let radius = (RADIUS_DF * hpr.min(vpr)).min(height_px / 2.0) as f32;
         let border = Self::trading_border_width(vpr);
         let center_y = (top + bottom) / 2.0;
         let close_left = (layout.remove_x * hpr).round();

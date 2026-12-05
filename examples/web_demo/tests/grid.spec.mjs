@@ -204,9 +204,8 @@ test("portable design tokens and disabled controls match the brand contract", as
     "ring-primary", "danger", "danger-hover", "danger-disabled", "danger-disabled-foreground", "danger-ring",
     "danger-foreground", "warning", "warning-hover", "warning-foreground", "warning-subtle",
     "button-inverse-bg", "button-inverse-text",
-    "positive", "positive-subtle", "negative", "negative-subtle", "order-book-negative",
-    "radius-xs", "radius-sm", "radius-md", "radius-lg", "radius-xl", "radius-2xl", "radius-full", "radius-circle",
-    "font-sans", "font-mono",
+    "positive", "positive-subtle", "negative", "negative-subtle",
+    "radius-xs", "radius-sm", "radius-df", "radius-lg", "radius-xl", "radius-2xl", "radius-full", "radius-circle",
   ];
   // Tokens the platform design system no longer defines.
   const retired = [
@@ -214,7 +213,9 @@ test("portable design tokens and disabled controls match the brand contract", as
     "primary-foreground", "primary-subtle", "buy", "sell", "buy-subtle", "sell-subtle", "book-bid-fill",
     "book-ask-fill", "book-fill-text", "bullish", "bearish", "buy-bubble", "sell-bubble",
     "radius-small", "radius-compact", "radius-default", "radius-medium", "radius-large",
-    "ring", "shadow-1", "shadow-dialog", "surface-popover",
+    "ring", "shadow-1", "shadow-dialog", "surface-popover", "order-book-negative", "radius-md",
+    "font-sans", "font-mono", "font-weight-normal", "font-weight-emphasis", "font-weight-strong",
+    "font-feature-tabular-numerals",
   ];
   const tokens = () => page.evaluate((names) => {
     const style = getComputedStyle(document.documentElement);
@@ -230,8 +231,8 @@ test("portable design tokens and disabled controls match the brand contract", as
     "text-primary": "#eeeeee", "text-default": "#c1c1c1", "text-secondary": "#aaaaaa", "text-tertiary": "#777777",
     "text-positive": "#3cc981", "text-negative": "#f23645", accent: "#0066ff", "accent-active": "#0050b2",
     positive: "#55b891", negative: "#b95d6f", "positive-subtle": "#142a21", "negative-subtle": "#2e171c",
-    "order-book-negative": "#b95d6f", "danger-hover": "#f96a75", "warning-hover": "#ff7b1f",
-    "button-inverse-bg": "#ffffff", "radius-md": "3px", "radius-xl": "6px",
+    "danger-hover": "#f96a75", "warning-hover": "#ff7b1f",
+    "button-inverse-bg": "#ffffff", "radius-df": "3px", "radius-xl": "6px",
   });
 
   await page.click('#tool_rail [data-panel-target="appearance"]');
@@ -245,8 +246,8 @@ test("portable design tokens and disabled controls match the brand contract", as
     "text-primary": "#262521", "text-default": "#262521", "text-secondary": "#707776", "text-tertiary": "#999999",
     "text-positive": "#1f8a5e", "text-negative": "#f23645", accent: "#0066ff", "accent-active": "#0050b2",
     positive: "#55b891", negative: "#b95d6f", "positive-subtle": "#e5f8ef", "negative-subtle": "#f6e3e7",
-    "order-book-negative": "#ffacbf", "danger-hover": "#e5404d", "warning-hover": "#e05c00",
-    "button-inverse-bg": "#0b110d", "radius-md": "3px", "radius-xl": "6px",
+    "danger-hover": "#e5404d", "warning-hover": "#e05c00",
+    "button-inverse-bg": "#0b110d", "radius-df": "3px", "radius-xl": "6px",
   });
   const stale = await page.evaluate((names) => {
     const style = getComputedStyle(document.documentElement);

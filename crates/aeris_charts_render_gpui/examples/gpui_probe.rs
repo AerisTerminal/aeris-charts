@@ -2285,7 +2285,7 @@ impl InteractiveDemo {
                 let family = if current.contains("mono") {
                     "Georgia, serif"
                 } else if current.contains("Georgia") {
-                    "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif"
+                    "system-ui, sans-serif"
                 } else {
                     "monospace"
                 };

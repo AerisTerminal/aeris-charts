@@ -97,6 +97,11 @@ pub struct TimeScaleCore {
     /// presentation. Mutators advance this intrinsically so hosts cannot change scale state while
     /// leaving retained geometry on an older transform.
     revision: u64,
+    /// A visible range requested before the scale had a width, applied by the first
+    /// [`Self::set_width`]. Spacing is width / bar count, so applying it at width 0 would clamp
+    /// the spacing to `min_bar_spacing` and open the chart showing every loaded bar (reference
+    /// charts likewise defer range requests until the first sized render).
+    pending_range: Option<(StrictRange, bool)>,
 }
 
 impl TimeScaleCore {
@@ -118,6 +123,7 @@ impl TimeScaleCore {
             snap_origin: right_offset,
             snap_spacing: bar_spacing,
             revision: 1,
+            pending_range: None,
         }
     }
 
@@ -315,9 +321,18 @@ impl TimeScaleCore {
         self.correct_bar_spacing();
         self.correct_offset();
         self.changed();
+        if let Some((range, apply_default_offset)) = self.pending_range.take() {
+            self.set_visible_range(range, apply_default_offset);
+        }
     }
 
     // --- bar spacing / offset mutation ---
+
+    /// Drop a range still waiting for the first width. Hosts' explicit spacing and scroll
+    /// requests supersede it; option updates and internal corrections do not.
+    pub fn discard_pending_range(&mut self) {
+        self.pending_range = None;
+    }
 
     pub fn set_bar_spacing(&mut self, new_bar_spacing: f64) {
         let before = (self.bar_spacing, self.right_offset);
@@ -741,6 +756,10 @@ impl TimeScaleCore {
 
     /// Port of `setVisibleRange` (without the invalidation side effects).
     pub fn set_visible_range(&mut self, range: StrictRange, apply_default_offset: bool) {
+        if self.width <= 0.0 {
+            self.pending_range = Some((range, apply_default_offset));
+            return;
+        }
         let before = (self.bar_spacing, self.right_offset);
         let length = range.count() as f64;
         let pixel_offset = if apply_default_offset {
@@ -996,6 +1015,37 @@ mod tests {
         s.start_scroll(400.0);
         s.scroll_to(0.0); // drag 400px left -> +50 bars, but max = width/spacing - 2 = 48
         assert!((s.right_offset() - 48.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_range_requested_before_the_first_width_applies_at_that_width() {
+        // A restored viewport arrives before the first layout. Applying it at width 0 clamped
+        // the spacing to the 0.5 px floor, which then showed hundreds of bars.
+        let mut s = TimeScaleCore::new(TimeScaleOptions {
+            right_offset: 5.0,
+            ..Default::default()
+        });
+        s.points_len = 1_600;
+        s.base_index = Some(1_599);
+        s.set_visible_range(StrictRange::new(1_590, 1_599), false);
+        assert_eq!(s.bar_spacing(), TimeScaleOptions::default().bar_spacing);
+        s.set_width(600.0);
+        assert!((s.bar_spacing() - 60.0).abs() < 1e-9, "{}", s.bar_spacing());
+        assert!(s.right_offset().abs() < 1e-9);
+        // Later widths resize normally; the request is consumed once.
+        s.set_width(300.0);
+        assert!((s.bar_spacing() - 60.0).abs() < 1e-9);
+
+        let mut superseded = TimeScaleCore::new(TimeScaleOptions::default());
+        superseded.points_len = 1_600;
+        superseded.base_index = Some(1_599);
+        superseded.set_visible_range(StrictRange::new(0, 1_599), false);
+        superseded.discard_pending_range();
+        superseded.set_width(600.0);
+        assert_eq!(
+            superseded.bar_spacing(),
+            TimeScaleOptions::default().bar_spacing
+        );
     }
 
     #[test]

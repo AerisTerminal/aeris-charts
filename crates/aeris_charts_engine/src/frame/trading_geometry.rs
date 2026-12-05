@@ -3,7 +3,7 @@ use crate::Pane;
 use crate::trading::{OrderRole, OrderSide, OrderStatus, PositionSide, TradingGroupVisualState};
 use aeris_charts_core::style::{
     DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB, LIGHT_ACCENT_SUBTLE_RGB,
-    LIGHT_NEGATIVE_SUBTLE_RGB, RADIUS_MD,
+    LIGHT_NEGATIVE_SUBTLE_RGB, RADIUS_DF,
 };
 
 #[derive(Clone, Copy)]
@@ -1464,7 +1464,7 @@ impl ChartEngine {
     ) {
         let font_size = self.options.get().layout.font_size;
         let height = Self::trading_tooltip_height(font_size);
-        let radius = (RADIUS_MD * hpr.min(vpr)) as f32;
+        let radius = (RADIUS_DF * hpr.min(vpr)) as f32;
         let width = self.measure_text_run(
             text,
             font_size,

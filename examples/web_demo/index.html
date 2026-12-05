@@ -24,7 +24,7 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; overflow: hidden; background: var(--surface-primary); }
   html { -webkit-font-smoothing: antialiased; }
-  body { color: var(--text-default); font-family: var(--font-sans); font-size: 13px; }
+  body { color: var(--text-default); font-family: system-ui, sans-serif; font-size: 13px; }
   button, input, select { font: inherit; }
   button { cursor: pointer; }
   button:disabled { color: var(--text-tertiary); cursor: default; }
@@ -41,7 +41,7 @@
   .brand { font-size: 13px; font-weight: 650; }
   .mobile-heading { display: none; }
   .lab-title { margin-top: 2px; color: var(--text-secondary); font-size: 11px; }
-  #demo_mode_switch { display: flex; gap: 2px; padding: 3px; background: var(--surface-secondary); border: 1px solid var(--border-primary); border-radius: var(--radius-md); }
+  #demo_mode_switch { display: flex; gap: 2px; padding: 3px; background: var(--surface-secondary); border: 1px solid var(--border-primary); border-radius: var(--radius-df); }
   #demo_mode_switch button { height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-xl); background: transparent; color: var(--text-default); font-size: 11px; font-weight: 600; }
   #demo_mode_switch button:hover { background: var(--hover-bg); color: var(--text-default); }
   #demo_mode_switch button[aria-pressed="true"] { background: var(--surface-primary); color: var(--demo-accent-text); outline: var(--border-width) solid var(--border-primary); outline-offset: calc(var(--border-width) * -1); }
@@ -51,7 +51,7 @@
   .market-price { min-width: 48px; color: var(--demo-positive-text); font-weight: 600; font-variant-numeric: tabular-nums; }
   .market-price[data-direction="down"] { color: var(--demo-negative-text); }
   #comparison_controls { display: flex; gap: 6px; align-items: center; margin-left: auto; }
-  #comparison_controls select, #comparison_controls button { height: 40px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-md); }
+  #comparison_controls select, #comparison_controls button { height: 40px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-df); }
   #comparison_controls select { max-width: 148px; padding: 0 8px; font-size: 12px; }
   #comparison_controls button { padding: 0 10px; font-size: 12px; font-weight: 600; }
   #comparison_controls button:hover:not(:disabled) { background: var(--hover-bg); }
@@ -63,7 +63,7 @@
 #comparison_list select { flex: 1; }
   #live_controls { display: flex; gap: 6px; align-items: center; }
   #live_controls[hidden] { display: none; }
-  #live_controls button, #live_controls select { height: 40px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-md); font-size: 12px; }
+  #live_controls button, #live_controls select { height: 40px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-df); font-size: 12px; }
   #live_controls button:hover, #live_controls select:hover { background: var(--hover-bg); }
   #live_toggle { display: inline-flex; gap: 6px; align-items: center; padding: 0 10px; font-weight: 600; }
   #live_toggle .live-dot { width: 8px; height: 8px; border-radius: var(--radius-circle); background: var(--text-tertiary); }
@@ -71,17 +71,17 @@
   #live_toggle[aria-pressed="true"] .live-dot { background: var(--positive); animation: live-pulse 1.6s ease-in-out infinite; }
   @keyframes live-pulse { 50% { opacity: .3; } }
   #live_speed { padding: 0 6px; font-variant-numeric: tabular-nums; }
-  #replay_toggle { display: inline-flex; gap: 6px; align-items: center; height: 40px; padding: 0 10px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-md); font-size: 12px; font-weight: 600; }
+  #replay_toggle { display: inline-flex; gap: 6px; align-items: center; height: 40px; padding: 0 10px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-df); font-size: 12px; font-weight: 600; }
   #replay_toggle:hover { background: var(--hover-bg); }
   #replay_toggle[aria-pressed="true"] { color: var(--demo-accent-text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
   #replay_toggle svg { width: 18px; height: 18px; }
   #replay_bar { position: absolute; left: 50%; bottom: 44px; z-index: 5; display: flex; gap: 4px; align-items: center; padding: 4px; transform: translateX(-50%); color: var(--text-default); background: var(--surface-primary); border: 1px solid var(--border-secondary); border-radius: var(--radius-xl); font-size: 12px; white-space: nowrap; }
   #replay_bar[hidden] { display: none; }
-  #replay_bar button { display: inline-grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--text-secondary); }
+  #replay_bar button { display: inline-grid; place-items: center; min-width: 36px; height: 36px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-df); background: transparent; color: var(--text-secondary); }
   #replay_bar button:hover:not(:disabled) { color: var(--text-default); background: var(--hover-bg); }
   #replay_bar button:disabled { opacity: .4; }
   #replay_bar svg { width: 20px; height: 20px; }
-  #replay_bar select { height: 36px; padding: 0 6px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-md); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #replay_bar select { height: 36px; padding: 0 6px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-df); font-size: 12px; font-variant-numeric: tabular-nums; }
   #replay_bar .replay-sep { width: 1px; height: 24px; margin: 0 2px; background: var(--border-primary); }
   #replay_hint { padding: 0 8px; color: var(--text-secondary); }
   #replay_clock { min-width: 128px; padding: 0 6px; color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: center; }
@@ -149,7 +149,7 @@
   #inspector .tool-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
   #inspector .tool-buttons button[aria-pressed="true"] { color: var(--text-inverse); background: var(--accent); border-color: var(--accent); }
   .icon_picker { display: grid; grid-template-columns: repeat(auto-fill, 32px); gap: 4px; flex: 1; min-width: 0; }
-  .icon_picker button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--text-secondary); }
+  .icon_picker button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-df); background: transparent; color: var(--text-secondary); }
   .icon_picker button:hover { color: var(--text-default); background: var(--hover-bg); }
   .icon_picker button[aria-pressed="true"] { color: var(--text-inverse); background: var(--accent); }
   .icon_picker svg { width: 20px; height: 20px; }
@@ -159,7 +159,7 @@
   #inspector label:has(input[type="checkbox"]), #inspector label:has(input[type="radio"]) { flex: 1 1 44%; cursor: pointer; color: var(--text-default); }
   #inspector label > select, #inspector label > input:not([type="checkbox"]):not([type="radio"]), #inspector label > span:last-child { margin-left: auto; }
   #inspector label > input[type="range"] + span { margin-left: 0; min-width: 20px; text-align: right; }
-  #inspector button, #inspector select, #inspector input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { min-height: 40px; max-width: 100%; background: var(--surface-secondary); color: var(--text-default); border: 1px solid var(--border-secondary); border-radius: var(--radius-md); }
+  #inspector button, #inspector select, #inspector input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { min-height: 40px; max-width: 100%; background: var(--surface-secondary); color: var(--text-default); border: 1px solid var(--border-secondary); border-radius: var(--radius-df); }
   #inspector select, #inspector input[type="text"], #inspector input[type="number"] { width: 160px; padding: 6px 8px; }
   #inspector button { min-width: 40px; padding: 8px 12px; font-size: 12px; }
   #inspector button:hover { background: var(--hover-bg); }
@@ -194,7 +194,7 @@
 
   #chart_wrap { grid-column: 2; grid-row: 1; position: relative; min-width: 0; min-height: 0; background: var(--surface-primary); }
   #chart_container { position: absolute; inset: 0; touch-action: none; overscroll-behavior: none; }
-  #legend { position: absolute; top: 12px; left: 12px; z-index: 3; font-size: 12px; color: var(--text-default); background: color-mix(in srgb, var(--surface-primary) 88%, transparent); padding: 5px 8px; border-radius: var(--radius-md); pointer-events: none; font-variant-numeric: tabular-nums; }
+  #legend { position: absolute; top: 12px; left: 12px; z-index: 3; font-size: 12px; color: var(--text-default); background: color-mix(in srgb, var(--surface-primary) 88%, transparent); padding: 5px 8px; border-radius: var(--radius-df); pointer-events: none; font-variant-numeric: tabular-nums; }
   #mobile_backdrop { display: none; }
   #drawing_settings { position: absolute; top: 12px; right: 96px; z-index: 6; width: 260px; max-height: calc(100% - 24px); overflow: auto; padding: 12px; color: var(--text-default); background: var(--surface-primary); border: 1px solid var(--border-secondary); border-radius: var(--radius-xl); font-size: 12px; }
   #drawing_settings header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 600; font-size: 13px; }
@@ -470,7 +470,7 @@
       <label>font
         <select id="footprint_font_family">
           <option value="" selected>Chart font</option>
-          <option value='"Geist Mono", monospace'>Monospace</option>
+          <option value="monospace">Monospace</option>
           <option value="Georgia, serif">Serif</option>
         </select>
       </label>
@@ -769,8 +769,8 @@
       </label>
       <label>font
         <select id="font_family">
-          <option value='"TWK Lausanne", sans-serif' selected>sans</option>
-          <option value='"Geist Mono", monospace'>mono</option>
+          <option value="system-ui, sans-serif" selected>system</option>
+          <option value="monospace">mono</option>
           <option value="Georgia, serif">serif</option>
         </select>
       </label>

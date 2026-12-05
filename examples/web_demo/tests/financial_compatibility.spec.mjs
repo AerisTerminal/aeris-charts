@@ -167,7 +167,8 @@ test("financial product composes through one public chart and ordered frame", as
   });
   expect(result.named_scale.series_ids).toHaveLength(1);
   expect(result.comparison).toEqual({ pane: 1, scale: "phase-zero-comparison" });
-  expect(result.snapshot_count).toBeGreaterThanOrEqual(30);
+  // Every live series: the composed series plus seven moving-average outputs.
+  expect(result.snapshot_count).toBeGreaterThanOrEqual(22);
   expect(result.screenshot_length).toBeGreaterThan(10_000);
 });
 

@@ -94,7 +94,7 @@ fn main() {
     for (field, suffix) in [
         ("xs", "XS"),
         ("sm", "SM"),
-        ("md", "MD"),
+        ("df", "DF"),
         ("lg", "LG"),
         ("xl", "XL"),
         ("2xl", "2XL"),
@@ -102,10 +102,6 @@ fn main() {
     ] {
         let radius = required_f64(&tokens, &["radius", field]);
         output.push_str(&format!("pub const RADIUS_{suffix}: f64 = {radius:?};\n"));
-    }
-    for (field, name) in [("sans", "FONT_SANS"), ("mono", "FONT_MONO")] {
-        let family = required_string(&tokens, &["font", field]);
-        output.push_str(&format!("pub const {name}: &str = {family:?};\n"));
     }
 
     // Theme colors: every `light` token has a `dark` counterpart, emitted as

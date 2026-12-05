@@ -30,12 +30,12 @@ test("indicator lifecycle events, lineage, pane geometry, and hover values feed 
       events,
       sma_id: sma.id,
       main_id: window.__main.id,
-      info: { kind: info.kind, period: info.period, deviation: info.deviation, source: info.source.id, output_index: info.output_index },
+      info: { kind: info.kind, period: info.period, source: info.source.id, output_index: info.output_index },
       main_info: window.__main.indicator_info(), // a plain series reports null
     };
   });
   expect(setup.events).toEqual([{ id: setup.sma_id, pane: 0 }]);
-  expect(setup.info).toEqual({ kind: "sma", period: 3, deviation: null, source: setup.main_id, output_index: 0 });
+  expect(setup.info).toEqual({ kind: "sma", period: 3, source: setup.main_id, output_index: 0 });
   expect(setup.main_info).toBeNull();
 
   // Hover values: the crosshair-move params carry the main series' OHLC and the indicator's

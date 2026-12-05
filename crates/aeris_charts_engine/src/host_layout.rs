@@ -536,6 +536,60 @@ mod tests {
     }
 
     #[test]
+    fn a_viewport_restored_before_the_first_layout_opens_at_its_range() {
+        // Platform launch order: data, then a saved viewport, then the first sized frame.
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        chart.time_scale.apply_right_offset_option(5.0);
+        let times: Vec<f64> = (0..1_600).map(|index| 60.0 * f64::from(index)).collect();
+        let close: Vec<f64> = (0..1_600)
+            .map(|index| 100.0 + f64::from(index % 7))
+            .collect();
+        let high: Vec<f64> = close.iter().map(|value| value + 1.0).collect();
+        let low: Vec<f64> = close.iter().map(|value| value - 1.0).collect();
+        chart
+            .set_series_data(0, &times, &close, &high, &low, &close)
+            .unwrap();
+        chart.set_visible_time_range(times[1_590], times[1_599]);
+        let mut frame = crate::ChartFrame::default();
+        let mut axis = Vec::new();
+        let preparation = chart.prepare_financial_frame_with_measure(
+            FinancialFrameRequest {
+                width: 800.0,
+                height: 500.0,
+                dpr: 1.0,
+                force_layout: false,
+                allow_axis_shrink: false,
+                force_frame: false,
+                force_axis: false,
+                layout_only: false,
+                fit_content: false,
+                frame: &mut frame,
+                axis_frame: None,
+                axis_primitives: Some(&mut axis),
+            },
+            |text, _| text.len() as f64 * 7.0,
+            |text, _| text.len() as f64 * 6.0,
+        );
+        assert!(preparation.layout_recomputed);
+        let (left, right) = chart.visible_logical_range().unwrap();
+        assert!(
+            (left - 1_590.0).abs() <= 1.0 && (right - 1_599.0).abs() <= 1.0,
+            "{left}..{right} at spacing {}",
+            chart.time_scale.bar_spacing()
+        );
+        // The restored range ends at the newest bar, so the chart is at the live edge and a host
+        // does not persist it as a custom viewport.
+        assert!(chart.is_at_latest());
+        chart.scroll_to_position(-20.0);
+        assert!(!chart.is_at_latest());
+        chart.scroll_to_real_time();
+        assert!(
+            chart.is_at_latest(),
+            "the real-time edge at offset 0 is the latest"
+        );
+    }
+
+    #[test]
     fn export_capture_restores_the_live_view_and_forces_its_rebuild() {
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
         chart

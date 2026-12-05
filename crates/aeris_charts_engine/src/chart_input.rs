@@ -1011,9 +1011,15 @@ impl ChartEngine {
         self.scroll_to_position(offset);
     }
 
-    /// Whether the newest bar sits at the configured real-time edge.
+    /// Whether the newest bar is anchored at the real-time edge: on the right edge or left of
+    /// it with empty future space, never scrolled into history. Every way back to the live
+    /// edge counts, whether it lands on the configured offset (`End`, `scroll_to_latest`), on
+    /// zero (`scroll_to_real_time`, the footprint viewport), or on a restored range that ends at
+    /// the newest bar.
     pub fn is_at_latest(&self) -> bool {
-        (self.scroll_position() - self.time_scale.options().right_offset).abs() < f64::EPSILON
+        /// Logical-bar tolerance for float drift in the stored offset.
+        const EDGE_TOLERANCE: f64 = 1e-6;
+        self.scroll_position() >= -EDGE_TOLERANCE
     }
 
     // --- pointer ---

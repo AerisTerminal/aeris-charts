@@ -95,6 +95,7 @@ fn selected_chip_accent(
         measure_extra: 0.0,
         attach_group: None,
         border: None,
+        open_border_side: None,
     }
 }
 
@@ -343,6 +344,28 @@ impl ChartEngine {
             .iter()
             .filter_map(|id| self.series_entry(*id))
             .find(|series| series.pane_index == pane_index && series_scale_target(series) == target)
+    }
+
+    /// The main series of this scale, whose live-price chip always shows the live value in one
+    /// solid cluster: the first VISIBLE ordinary series on the scale, so a hidden source series
+    /// (such as the OHLC candles under a footprint) never demotes the series the user sees.
+    /// Indicator outputs are never the main series, so an indicator-only scale (an indicator's
+    /// own pane) has none and every chip there outlines once its live bar leaves the view.
+    pub(crate) fn live_chip_primary(
+        &self,
+        pane_index: usize,
+        target: PriceScaleTarget,
+    ) -> Option<SeriesId> {
+        self.series_order
+            .iter()
+            .filter_map(|id| self.series_entry(*id))
+            .find(|series| {
+                series.visible
+                    && series.pane_index == pane_index
+                    && series_scale_target(series) == target
+                    && self.indicator_binding_id(series.id).is_none()
+            })
+            .map(|series| series.id)
     }
 
     pub(crate) fn scale_tick_base(&self, pane_index: usize, target: PriceScaleTarget) -> i64 {
@@ -709,6 +732,7 @@ impl ChartEngine {
                             measure_extra: 0.0,
                             attach_group: None,
                             border: None,
+                            open_border_side: None,
                         });
                     }
                 }
@@ -791,6 +815,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
             self.append_native_vertical_line_labels(&mut out.labels, &measure);
@@ -1234,6 +1259,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -1276,6 +1302,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -1396,6 +1423,7 @@ impl ChartEngine {
             measure_extra: 0.0,
             attach_group: None,
             border: None,
+            open_border_side: None,
         });
     }
 
@@ -1505,6 +1533,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -1540,6 +1569,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -1658,6 +1688,7 @@ impl ChartEngine {
                 measure_extra: 0.0,
                 attach_group: None,
                 border: None,
+                open_border_side: None,
             });
         }
     }
@@ -1720,6 +1751,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -2067,6 +2099,7 @@ impl ChartEngine {
                         measure_extra: 0.0,
                         attach_group: None,
                         border: None,
+                        open_border_side: None,
                     });
                 }
             }
@@ -2148,6 +2181,7 @@ impl ChartEngine {
                 measure_extra: 0.0,
                 attach_group: None,
                 border: (!solid).then_some((1.0, color)),
+                open_border_side: None,
             });
         };
         for position in &self.trading_state.positions {
@@ -2322,6 +2356,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -2385,77 +2420,6 @@ impl ChartEngine {
                 if plot.is_empty() || scale.is_empty() {
                     continue;
                 }
-                // The cluster anchors at the last VISIBLE bar's value in the series' bar color,
-                // exactly like the plain label (reference series.ts lastValueData(false));
-                // a custom series reads its host-recorded frame values instead (Phase C-c).
-                let (y, color, text, stale) = if series.kind == SeriesKind::Custom {
-                    let Some(last) = series.custom_frame.last_visible else {
-                        continue;
-                    };
-                    let Some(base_value) = self.series_base_value(series.id, from) else {
-                        continue;
-                    };
-                    let y = scale.price_to_coordinate(last.value, base_value);
-                    if y < 0.0 || y > self.pane_h {
-                        continue;
-                    }
-                    let text = self.format_series_value(
-                        series,
-                        scale,
-                        scale.price_to_logical_value(last.value, base_value),
-                    );
-                    (
-                        y,
-                        self.effective_series_live_color(series, last.color),
-                        text,
-                        // A custom series reports only its last VISIBLE frame value, so there is
-                        // no final row to compare against — treat it as live.
-                        false,
-                    )
-                } else {
-                    // whitespace rows are skipped (the reference's plot list omits them).
-                    let Some(row) = plot.last_non_whitespace_row(to) else {
-                        continue;
-                    };
-                    let close = self
-                        .heikin_ashi_row(series.id, row)
-                        .map(|values| values[3])
-                        .unwrap_or_else(|| plot.value_at(row, PlotValueIndex::Close));
-                    if !close.is_finite() {
-                        continue;
-                    }
-                    let Some(base_value) = self.series_base_value(series.id, from) else {
-                        continue;
-                    };
-                    let y = scale.price_to_coordinate(close, base_value);
-                    if y < 0.0 || y > self.pane_h {
-                        continue;
-                    }
-                    let baseline = if series.kind == SeriesKind::Baseline {
-                        self.resolved_baseline_price(series.id, from, to)
-                    } else {
-                        None
-                    };
-                    let color = self.effective_series_live_color(
-                        series,
-                        self.series_bar_color(series, row, baseline),
-                    );
-                    // The series' OWN priceFormat drives its last-value label (reference
-                    // series-price-axis-view.ts text, via the scale's series formatter).
-                    let text = self.format_series_value(
-                        series,
-                        scale,
-                        scale.price_to_logical_value(close, base_value),
-                    );
-                    // reference `lastValueData(false)` anchors on the last VISIBLE bar. When the
-                    // series' real final bar is scrolled out of view — what a negative right
-                    // offset produces — the chip is showing a stale value, and the public reference marks
-                    // that by outlining the chip instead of filling it.
-                    let stale = plot
-                        .last_non_whitespace_row_before(plot.size())
-                        .is_some_and(|last| last != row);
-                    (y, color, text, stale)
-                };
                 // reference appends overlay (no-scale) series' labels to the pane's default axis
                 // (price-axis-widget.ts:601-607); the engine's default axis is the right one.
                 // The label's `alignLabels` comes from the axis it lands on.
@@ -2468,9 +2432,78 @@ impl ChartEngine {
                     continue;
                 }
                 let align = pane_scale(pane, display_target).options().align_labels;
-                let primary = self
-                    .scale_formatter_source(pi, display_target)
-                    .is_some_and(|source| source.id == series.id);
+                let primary = self.live_chip_primary(pi, display_target) == Some(series.id);
+                let Some(base_value) = self.series_base_value(series.id, from) else {
+                    continue;
+                };
+                // A plot row's chip value: its coordinate, its bar color, and its text in the
+                // series' OWN priceFormat (reference series-price-axis-view.ts). `None` when the
+                // row has no finite close or its value lies outside the pane.
+                let row_value = |row: usize| -> Option<(f64, Color, String)> {
+                    let close = self
+                        .heikin_ashi_row(series.id, row)
+                        .map(|values| values[3])
+                        .unwrap_or_else(|| plot.value_at(row, PlotValueIndex::Close));
+                    if !close.is_finite() {
+                        return None;
+                    }
+                    let y = scale.price_to_coordinate(close, base_value);
+                    if y < 0.0 || y > self.pane_h {
+                        return None;
+                    }
+                    let baseline = if series.kind == SeriesKind::Baseline {
+                        self.resolved_baseline_price(series.id, from, to)
+                    } else {
+                        None
+                    };
+                    let color = self.effective_series_live_color(
+                        series,
+                        self.series_bar_color(series, row, baseline),
+                    );
+                    let text = self.format_series_value(
+                        series,
+                        scale,
+                        scale.price_to_logical_value(close, base_value),
+                    );
+                    Some((y, color, text))
+                };
+                // `visible` is the rightmost visible bar's value (reference `lastValueData(false)`),
+                // `latest` the series' final bar. They differ once the final bar is scrolled off the
+                // right edge (edge-tracking): the value at the edge is then historical, not live.
+                let (visible, latest, edge_tracking) = if series.kind == SeriesKind::Custom {
+                    // A custom series reports only its last VISIBLE frame value, so there is no
+                    // final row to compare against — treat it as live.
+                    let Some(last) = series.custom_frame.last_visible else {
+                        continue;
+                    };
+                    let y = scale.price_to_coordinate(last.value, base_value);
+                    let value = (y >= 0.0 && y <= self.pane_h).then(|| {
+                        (
+                            y,
+                            self.effective_series_live_color(series, last.color),
+                            self.format_series_value(
+                                series,
+                                scale,
+                                scale.price_to_logical_value(last.value, base_value),
+                            ),
+                        )
+                    });
+                    (value.clone(), value, false)
+                } else {
+                    // whitespace rows are skipped (the reference's plot list omits them).
+                    let Some(row) = plot.last_non_whitespace_row(to) else {
+                        continue;
+                    };
+                    let last = plot
+                        .last_non_whitespace_row_before(plot.size())
+                        .unwrap_or(row);
+                    let visible = row_value(row);
+                    if last == row {
+                        (visible.clone(), visible, false)
+                    } else {
+                        (visible, row_value(last), true)
+                    }
+                };
                 let group_index = groups
                     .iter()
                     .position(|(pane, candidate, _)| *pane == pi && *candidate == display_target)
@@ -2478,49 +2511,91 @@ impl ChartEngine {
                         groups.push((pi, display_target, Vec::new()));
                         groups.len() - 1
                     });
-                // The top row exists only for the price TEXT: when the price chip is off, the
-                // title chip attaches to the countdown row instead of leaving a phantom blank
-                // row in the strip (and the cluster centers on the value, no shift).
-                let top_height = if show_price { row_height } else { 0.0 };
-                let countdown_height = if countdown.is_some() {
-                    countdown_row_height
+                let selected = self.series_is_selected(series.id);
+                // The main series' chip always shows the LIVE value in one solid cluster (title,
+                // price and countdown), however far the view is scrolled back. Every other chip
+                // (indicator outputs, secondary series) tracks the rightmost visible bar and
+                // outlines while edge-tracking; a hollow chip has no countdown, which only
+                // describes the live bar.
+                let (main, hollow) = if primary {
+                    (latest, false)
                 } else {
-                    0.0
+                    (visible.clone(), edge_tracking)
                 };
-                // A title-only cluster (price off, countdown off) still gets one row so the
-                // outside chip has somewhere to live, centered on the value.
-                let height = if top_height + countdown_height > 0.0 {
-                    top_height + countdown_height
-                } else {
-                    row_height
-                };
-                groups[group_index].2.push(LastValueLabel {
-                    price_text: show_price.then_some(text),
-                    title,
-                    countdown,
-                    group_id: series.id,
-                    // The price row stays centered on the value coordinate; the countdown row
-                    // hangs below, so a FULL cluster's center shifts down by half the countdown
-                    // row. Without a price row the cluster centers on the value directly.
-                    y: y + if top_height > 0.0 {
-                        countdown_height / 2.0
+                let countdown = if hollow { None } else { countdown };
+                if let Some((y, color, text)) = main {
+                    // The top row exists only for the price TEXT: when the price chip is off, the
+                    // title chip attaches to the countdown row instead of leaving a phantom blank
+                    // row in the strip (and the cluster centers on the value, no shift).
+                    let top_height = if show_price { row_height } else { 0.0 };
+                    let countdown_height = if countdown.is_some() {
+                        countdown_row_height
                     } else {
                         0.0
-                    },
-                    height,
-                    top_height,
-                    // Chip backgrounds follow the series color but always paint solid: a
-                    // translucent bar/line color must not bleed through the chips.
-                    color: color.solid(),
-                    align,
-                    primary,
-                    // The scale's primary source is the symbol that scale belongs to, and its
-                    // chip is always filled — a comparison series on its own scale or pane is
-                    // primary there too, so it stays filled as well. Only a secondary source
-                    // sharing someone else's scale outlines, and only once its value goes stale.
-                    hollow: stale && !primary,
-                    selected: self.series_is_selected(series.id),
-                });
+                    };
+                    // A title-only cluster (price off, countdown off) still gets one row so the
+                    // outside chip has somewhere to live, centered on the value.
+                    let height = if top_height + countdown_height > 0.0 {
+                        top_height + countdown_height
+                    } else {
+                        row_height
+                    };
+                    let label = LastValueLabel {
+                        price_text: show_price.then_some(text),
+                        title: title.clone(),
+                        countdown,
+                        group_id: series.id,
+                        // The price row stays centered on the value coordinate; the countdown row
+                        // hangs below, so a FULL cluster's center shifts down by half the countdown
+                        // row. Without a price row the cluster centers on the value directly.
+                        y: y + if top_height > 0.0 {
+                            countdown_height / 2.0
+                        } else {
+                            0.0
+                        },
+                        height,
+                        top_height,
+                        // Chip backgrounds follow the series color but always paint solid: a
+                        // translucent bar/line color must not bleed through the chips.
+                        color: color.solid(),
+                        align,
+                        primary,
+                        hollow,
+                        selected,
+                    };
+                    // The main cluster leads its axis group: overlap resolution anchors on the
+                    // group's first label, so it keeps its live-price coordinate and every other
+                    // chip is nudged around it.
+                    if primary {
+                        groups[group_index].2.insert(0, label);
+                    } else {
+                        groups[group_index].2.push(label);
+                    }
+                }
+                // Edge-tracking main series: a separate hollow chip at the rightmost visible
+                // bar's close, price only, in that bar's direction color. It follows every pan
+                // and zoom and disappears once the live bar is back in view.
+                if primary
+                    && edge_tracking
+                    && show_price
+                    && let Some((y, color, text)) = visible
+                {
+                    groups[group_index].2.push(LastValueLabel {
+                        price_text: Some(text),
+                        title: None,
+                        countdown: None,
+                        // Its own attach group, so it never chains into the main cluster.
+                        group_id: (1u32 << 29) + series.id,
+                        y,
+                        height: row_height,
+                        top_height: row_height,
+                        color: color.solid(),
+                        align,
+                        primary: false,
+                        hollow: true,
+                        selected: false,
+                    });
+                }
                 // industry-standard bid/ask chips (`bid_ask_visible`, default off): one
                 // title+price cluster per side with a live quote, centered on the quote's
                 // coordinate. Their attach groups are offset far from any series id so the
@@ -2655,6 +2730,7 @@ impl ChartEngine {
                         measure_extra: 0.0,
                         attach_group: None,
                         border: label.hollow.then_some((1.0, label.color)),
+                        open_border_side: None,
                     });
                     if label.selected {
                         labels.push(selected_chip_accent(
@@ -2727,6 +2803,12 @@ impl ChartEngine {
             .as_deref()
             .and_then(|title| fit_axis_text(title, (self.pane_w - 10.0).max(0.0), measure));
         let title_w = fitted_title.as_deref().map(|text| measure(text, false));
+        // A hollow name box and value box read as one outline: the border on their shared seam
+        // stays open, so the seam shows only the axis border line instead of a doubled border.
+        let joined = label.hollow
+            && fitted_title.is_some()
+            && label.top_height > 0.0
+            && label.price_text.is_some();
         let chip_w = title_w.map(|w| w + 10.0).unwrap_or(0.0);
         let price_w = label
             .price_text
@@ -2826,6 +2908,12 @@ impl ChartEngine {
                 measure_extra: 0.0,
                 attach_group: None,
                 border,
+                // A hollow name box joins its value box: the seam toward the axis stays open.
+                open_border_side: joined.then_some(if right_strip {
+                    AxisLabelSide::Right
+                } else {
+                    AxisLabelSide::Left
+                }),
             });
         }
         // The inside price chip renders only when the price text is present (never an empty box).
@@ -2848,6 +2936,12 @@ impl ChartEngine {
                 // cluster on the same strip.
                 attach_group: Some(label.group_id),
                 border,
+                // The value box's chart-facing seam stays open toward its joined name box.
+                open_border_side: joined.then_some(if right_strip {
+                    AxisLabelSide::Left
+                } else {
+                    AxisLabelSide::Right
+                }),
             });
         }
         if let Some(countdown) = &label.countdown {
@@ -2886,6 +2980,7 @@ impl ChartEngine {
                 // cluster on the same strip.
                 attach_group: Some(label.group_id),
                 border,
+                open_border_side: None,
             });
         }
         // Selected-series accent (the public reference's active-chip indication): a bar in a lighter shade
@@ -3050,6 +3145,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }
@@ -3090,6 +3186,7 @@ impl ChartEngine {
                     measure_extra: 0.0,
                     attach_group: None,
                     border: None,
+                    open_border_side: None,
                 });
             }
         }

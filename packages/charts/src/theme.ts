@@ -11,7 +11,7 @@ import type { chart_options, deep_partial } from "./types.js";
 import style_tokens from "../../../crates/aeris_charts_core/style_tokens.json";
 
 /**
- * One theme's chart palette, named after the platform design-system tokens (`platform-CSS.md`).
+ * One theme's chart palette, named after the platform design-system tokens.
  * The chart roles at the end are aliases of those tokens.
  */
 export interface chart_theme {
@@ -110,10 +110,6 @@ const dark_popover = popover_tokens(style_tokens.dark);
 export function popover_palette(name: theme_name): popover_palette {
   return name === "dark" ? dark_popover : light_popover;
 }
-
-/** The design system's typefaces (`--font-sans`, `--font-mono`). */
-export const font_sans: string = style_tokens.font.sans;
-export const font_mono: string = style_tokens.font.mono;
 
 /**
  * Map a theme (name or explicit palette) onto the chart-options tree. Named themes retain their

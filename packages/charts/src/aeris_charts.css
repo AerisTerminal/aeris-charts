@@ -1,10 +1,10 @@
 /*
- * aeris_charts portable design system: the Aeris platform tokens (platform-CSS.md) that a chart
+ * aeris_charts portable design system: the Aeris platform design-system tokens that a chart
  * host uses, plus the package's own chrome rules.
  *
  * Framework-neutral: no React, Next.js, Tailwind, shadcn, or build-plugin syntax.
- * Text uses `--font-sans` ("TWK Lausanne") and numbers `--font-mono` ("Geist Mono"). The host
- * ships the font files; this stylesheet does not bundle a webfont.
+ * No typography: the stylesheet sets no font family or weight. Text inherits the host's font,
+ * so the app (or any embedding page) chooses it.
  *
  * Theme selection:
  *   Light: default, or data-theme="light" on a root element.
@@ -84,9 +84,6 @@
   --positive-subtle: #e5f8ef;
   --negative: #b95d6f;
   --negative-subtle: #f6e3e7;
-  /* The order-book and footprint ask / sell bar colour: its own value in light, `--negative` in
-     dark (platform-CSS.md "Shared bars"). */
-  --order-book-negative: #ffacbf;
 
   /* Color choices */
   --swatch-gray: #6b7280;
@@ -102,20 +99,13 @@
   /* Radius */
   --radius-xs: 1px;
   --radius-sm: 2px;
-  --radius-md: 3px;
+  --radius-df: 3px;
   --radius-lg: 4px;
   --radius-xl: 6px;
   --radius-2xl: 10px;
   --radius-full: 9999px;
   --radius-circle: 50%;
 
-  /* Typography */
-  --font-sans: "TWK Lausanne", sans-serif;
-  --font-mono: "Geist Mono", monospace;
-  --font-weight-normal: 400;
-  --font-weight-emphasis: 700;
-  --font-weight-strong: 700;
-  --font-feature-tabular-numerals: "tnum";
 }
 
 .dark,
@@ -174,7 +164,6 @@
   /* Positive and negative */
   --positive-subtle: #142a21;
   --negative-subtle: #2e171c;
-  --order-book-negative: var(--negative);
 }
 
 *,
@@ -186,9 +175,6 @@
 html {
   background: var(--surface-primary);
   color: var(--text-default);
-  font-family: var(--font-sans);
-  font-weight: var(--font-weight-normal);
-  font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -199,8 +185,6 @@ body {
   margin: 0;
   background: var(--surface-primary);
   color: var(--text-default);
-  font-family: var(--font-sans);
-  font-feature-settings: "rlig" 1, "calt" 1;
 }
 
 button,
@@ -278,11 +262,10 @@ input[type="number"] {
 .nc-text-loss { color: var(--text-negative); }
 .nc-text-warning { color: var(--text-warning); }
 .nc-numeric {
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-feature-tabular-numerals);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Buttons follow the platform variants: border-width border, radius-md corners, a 150ms color
+/* Buttons follow the platform variants: border-width border, radius-df corners, a 150ms color
    transition, no shadow, `--ring-primary` border on keyboard focus. */
 .nc-button {
   display: inline-flex;
@@ -293,9 +276,8 @@ input[type="number"] {
   gap: 6px;
   padding: 0 10px;
   border: var(--border-width) solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-df);
   font-size: 14px;
-  font-weight: var(--font-weight-normal);
   line-height: 16px;
   text-decoration: none;
   white-space: nowrap;
@@ -332,7 +314,7 @@ input[type="number"] {
   padding: 0 10px;
   background: var(--surface-secondary);
   border: var(--border-width) solid var(--border-secondary);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-df);
   color: var(--text-primary);
   outline: none;
   transition: border-color 150ms;
@@ -364,9 +346,8 @@ input[type="number"] {
   border: var(--border-width) solid var(--nc-tooltip-border, var(--border-secondary));
   border-radius: var(--radius-xl);
   color: var(--nc-tooltip-foreground, var(--text-default));
-  font-family: var(--nc-tooltip-font-family, var(--font-sans));
+  font-family: var(--nc-tooltip-font-family);
   font-size: 12px;
-  font-feature-settings: var(--font-feature-tabular-numerals);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
 }
@@ -380,7 +361,7 @@ input[type="number"] {
 
 .aeris_charts-tooltip__timestamp {
   color: var(--nc-tooltip-foreground, var(--text-default));
-  font-weight: var(--font-weight-emphasis);
+  font-weight: 700;
   white-space: nowrap;
 }
 

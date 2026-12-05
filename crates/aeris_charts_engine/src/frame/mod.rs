@@ -730,6 +730,13 @@ pub enum AxisTextMidpoint {
     StableTime,
 }
 
+/// One horizontal side of an axis label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisLabelSide {
+    Left,
+    Right,
+}
+
 /// Per-corner rounding selection for a boxed axis label's background (painted with a 2 CSS px
 /// radius by the host). A boxed label rounds only its axis-facing side — the corners pointing
 /// away from the pane — and keeps the chart-facing side sharp: right-strip labels round their
@@ -822,6 +829,10 @@ pub struct AxisLabel {
     pub attach_group: Option<u32>,
     /// Optional inside border for an axis-label background, in media px.
     pub border: Option<(f64, Color)>,
+    /// A bordered label's side whose border is left open: the internal seam of a joined hollow
+    /// cluster (name box and value box), so the pair reads as one outline. `None` borders
+    /// every side.
+    pub open_border_side: Option<AxisLabelSide>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

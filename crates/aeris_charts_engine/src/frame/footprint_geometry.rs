@@ -2,8 +2,9 @@ use std::borrow::Cow;
 
 use super::*;
 use crate::footprint::{
-    FootprintAggregationOptions, FootprintBar, FootprintCellMode, FootprintLevel,
-    footprint_row_merge, footprint_row_price_bounds, merged_footprint_bar, merged_poc_price,
+    FootprintAggregationOptions, FootprintBar, FootprintCellMode, FootprintLevel, RowMergeMemory,
+    footprint_row_price_bounds, merged_footprint_bar, merged_poc_price,
+    settled_footprint_row_merge,
 };
 
 /// Bars at least this wide (CSS px) print cell numbers.
@@ -16,14 +17,17 @@ pub(crate) const DETAIL_ROW_PADDING: f64 = 2.0;
 const TEXT_HEIGHT: f64 = 1.05;
 /// Dense rows shrink cell numbers down to this size (CSS px) before numbers give way to cells.
 const MIN_CELL_FONT: f64 = 8.0;
-/// Fitted cell fonts step in this many CSS px. Row height follows autoscale continuously while
-/// panning; a continuous font size would make every printed number a new text run each frame,
-/// so rasterizing executors (WebGPU, GPUI) would re-rasterize the whole footprint per frame.
-const CELL_FONT_STEP: f64 = 0.5;
+/// Rows below the full-text minimum but at least this tall (CSS px) still print the POC row.
+const POC_TEXT_MIN_ROW: f64 = 7.0;
 
-/// Largest stepped font size whose printed number fits a `row_px`-tall row.
-fn fitted_cell_font(row_px: f64) -> f64 {
-    ((row_px - DETAIL_ROW_PADDING) / TEXT_HEIGHT / CELL_FONT_STEP).floor() * CELL_FONT_STEP
+/// Largest whole-device-px cell font, at most `font` CSS px, whose printed number fits a
+/// `row_px`-tall row. Row height follows autoscale continuously while panning; whole device
+/// pixels keep one size, and so one cached text raster per number, across that drift, and every
+/// row of a frame prints at the same size.
+fn fitted_cell_size(row_px: f64, font: f64, vpr: f64) -> f64 {
+    (((row_px - DETAIL_ROW_PADDING) / TEXT_HEIGHT).min(font) * vpr)
+        .floor()
+        .max(0.0)
 }
 /// Display rows shorter than this (CSS px) merge when only cells draw.
 const CELLS_MIN_ROW: f64 = 3.0;
@@ -42,7 +46,7 @@ const CANDLE_GAP: f64 = 2.0;
 /// one CSS px.
 const POC_BADGE_WIDTH: f64 = 3.0;
 /// Default bar fill opacity: the platform order-book and footprint bars fill at 0.8 inside a
-/// full-opacity border (platform-CSS.md "Shared bars").
+/// full-opacity border (platform design system, "Shared bars").
 pub(crate) const HISTOGRAM_ALPHA: u8 = aeris_charts_core::style::ORDER_BOOK_FILL_ALPHA;
 /// Default tint of a single imbalance's bid or ask; stacked runs are opaque.
 pub(crate) const SINGLE_IMBALANCE_ALPHA: u8 = 150;
@@ -51,7 +55,7 @@ const BOX_MIN_SHADE: f64 = 0.22;
 /// A placeholder cluster spanning more display rows than this draws one block per column, so an
 /// OHLC bar whose range is vast relative to the row size stays bounded work.
 const MAX_PLACEHOLDER_ROWS: i64 = 512;
-/// Alpha of the `-` printed in placeholder cells and their summary.
+/// Alpha of the `—` printed in placeholder cells and their summary.
 pub(crate) const PLACEHOLDER_TEXT_ALPHA: u8 = 120;
 /// Gap (CSS px) between a printed number and its column edge.
 const NUMBER_PAD: f64 = 2.0;
@@ -93,6 +97,21 @@ struct FootprintTextStyle<'a> {
     family: &'a str,
     weight: u16,
     strong_weight: u16,
+    /// Cell numbers use the tight format ([`tight_volume`]) because the regular one does not fit.
+    compact: bool,
+    /// Only the POC row prints, at the minimum font, in rows too short for every row's numbers.
+    poc_only: bool,
+}
+
+impl FootprintTextStyle<'_> {
+    /// A cell number in this frame's format.
+    fn volume_label(&self, value: f64) -> String {
+        if self.compact {
+            tight_volume(value)
+        } else {
+            compact_volume(value)
+        }
+    }
 }
 
 /// Imbalance flags as drawn: all off when the host hides imbalance highlights, so every cell
@@ -307,12 +326,12 @@ fn extended_summary_lines(bar: &FootprintBar, cvd: f64) -> [String; 4] {
     ]
 }
 
-/// The summary of a placeholder cluster: the same lines with `-` for every unknown value.
+/// The summary of a placeholder cluster: the same lines with `—` for every unknown value.
 fn placeholder_summary_lines(extended: bool) -> Vec<&'static str> {
     if extended {
-        vec!["Δ -", "-", "V -", "Σ -"]
+        vec!["Δ —", "—", "V —", "Σ —"]
     } else {
-        vec!["Δ -", "V -"]
+        vec!["Δ —", "V —"]
     }
 }
 
@@ -426,14 +445,29 @@ impl ChartEngine {
             (lower - upper).abs()
         });
         let wide = spacing >= DETAIL_MIN_SPACING;
-        // Merged rows keep the configured font; unmerged dense rows shrink it instead.
+        // Merged rows keep the configured font; unmerged dense rows shrink it instead. The merge
+        // only moves with the scale and has hysteresis against the last frame's, so autoscale
+        // drift near a 1-2-5 boundary never flips the row size tick to tick.
         let merge = if visual.adaptive_rows {
             let minimum = if wide {
                 legible_row_px(font_size)
             } else {
                 CELLS_MIN_ROW
             };
-            footprint_row_merge(stored_row_px, minimum)
+            let current = state
+                .row_merge
+                .get()
+                .filter(|memory| {
+                    memory.minimum_px == minimum && memory.stored_row_size == stored.row_size()
+                })
+                .map_or(0, |memory| memory.merge);
+            let merge = settled_footprint_row_merge(stored_row_px, minimum, current);
+            state.row_merge.set(Some(RowMergeMemory {
+                merge,
+                minimum_px: minimum,
+                stored_row_size: stored.row_size(),
+            }));
+            merge
         } else {
             1
         };
@@ -442,8 +476,12 @@ impl ChartEngine {
             ..stored
         };
         let row_px = stored_row_px * f64::from(merge);
-        let cell_font = font_size.min(fitted_cell_font(row_px));
-        let mut lod = if wide && cell_font >= MIN_CELL_FONT.min(font_size) {
+        // One whole-device-px size prints every number of the frame. Rows too short for it keep
+        // the POC row's numbers at the minimum size before numbers give way to bars.
+        let min_cell_size = (MIN_CELL_FONT.min(font_size) * vpr).floor();
+        let row_cell_size = fitted_cell_size(row_px, font_size, vpr);
+        let poc_only = wide && row_cell_size < min_cell_size && row_px >= POC_TEXT_MIN_ROW;
+        let lod = if wide && (row_cell_size >= min_cell_size || poc_only) {
             FootprintLod::Detailed
         } else if spacing >= CELLS_MIN_SPACING && row_px * vpr >= 2.0 {
             FootprintLod::Cells
@@ -456,7 +494,7 @@ impl ChartEngine {
             .font_family
             .clone()
             .unwrap_or_else(|| layout.font_family.clone());
-        // Every footprint number prints in the theme's `--text-primary` (platform-CSS.md
+        // Every footprint number prints in the theme's `--text-primary` (platform design system
         // "Order book and footprint"); a host text color stays authoritative.
         let (r, g, b) = match self.surface_theme() {
             crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_TEXT_PRIMARY_RGB,
@@ -489,9 +527,17 @@ impl ChartEngine {
             family: &family,
             weight: visual.text_weight,
             strong_weight: visual.strong_text_weight,
+            compact: false,
+            poc_only: false,
         };
-        let cell_style = FootprintTextStyle {
-            size: (cell_font.max(1.0) * vpr) as f32,
+        let mut cell_style = FootprintTextStyle {
+            size: (if poc_only {
+                min_cell_size
+            } else {
+                row_cell_size
+            })
+            .max(1.0) as f32,
+            poc_only,
             ..text_style
         };
         let poc_color = visual.poc_color.solid();
@@ -563,21 +609,36 @@ impl ChartEngine {
                     (*row, *x, bar)
                 })
                 .collect::<Vec<_>>();
-            // Numbers print on every cluster or none: if the widest value does not fit the
-            // narrowest column, every cluster drops to cells, so a value is never truncated.
+            // One size and one number format print every cluster. The size shrinks until the
+            // widest value fits the narrowest column; below the minimum size the tight format
+            // takes over. A value that still does not fit is skipped by itself, never truncated,
+            // so one tiny fractional size can no longer blank every cluster.
             if lod == FootprintLod::Detailed {
-                let widest = presented
-                    .iter()
-                    .flat_map(|(_, _, bar)| &bar.levels)
-                    .flat_map(|level| cell_values(mode, level))
-                    .flatten()
-                    .map(|value| compact_volume(value).chars().count())
-                    .max()
-                    .unwrap_or(1);
-                let needed =
-                    widest as f32 * GLYPH_ADVANCE * cell_style.size + 2.0 * cell_style.pad + 2.0;
-                if (ClusterColumn::new(0.0, spacing, hpr, mode).narrowest() as f32) < needed {
-                    lod = FootprintLod::Cells;
+                let room = ClusterColumn::new(0.0, spacing, hpr, mode).narrowest() as f32
+                    - 2.0 * cell_style.pad
+                    - 2.0;
+                let fitted_size = |format: fn(f64) -> String| {
+                    let widest = presented
+                        .iter()
+                        .flat_map(|(_, _, bar)| {
+                            bar.levels
+                                .iter()
+                                .filter(move |level| !poc_only || level.level == bar.poc_level)
+                        })
+                        .flat_map(|level| cell_values(mode, level))
+                        .flatten()
+                        .map(|value| format(value).chars().count())
+                        .max()
+                        .unwrap_or(1);
+                    (room / (widest as f32 * GLYPH_ADVANCE)).floor()
+                };
+                let minimum = min_cell_size as f32;
+                let regular = fitted_size(compact_volume);
+                if regular >= minimum {
+                    cell_style.size = cell_style.size.min(regular);
+                } else {
+                    cell_style.compact = true;
+                    cell_style.size = cell_style.size.min(fitted_size(tight_volume).max(minimum));
                 }
             }
             // Running cumulative delta up to each visible bar when extended summary is active.
@@ -598,31 +659,31 @@ impl ChartEngine {
                     }
                 })
                 .collect();
-            // The summary prints with the numbers, and on every cluster or none of them.
+            // The summary depends only on the cluster width, never on the row height, so it stays
+            // under every cluster when vertical compression drops the cell numbers. It prints on
+            // every cluster or none of them.
             let summary_style = FootprintTextStyle {
                 size: (font_size * SUMMARY_FONT * vpr) as f32,
                 ..text_style
             };
-            let summary = lod == FootprintLod::Detailed
-                && footprint_summary_height(visual, scale.height()) > 0.0
-                && {
-                    let column = ClusterColumn::new(0.0, spacing, hpr, mode);
-                    let widest = presented
-                        .iter()
-                        .zip(&cvds)
-                        .flat_map(|((_, _, bar), cvd)| {
-                            if visual.show_extended_summary {
-                                extended_summary_lines(bar, *cvd)
-                                    .into_iter()
-                                    .collect::<Vec<_>>()
-                            } else {
-                                summary_lines(bar).into_iter().collect::<Vec<_>>()
-                            }
-                        })
-                        .map(|line| text_width(&line, &summary_style))
-                        .fold(0.0_f32, f32::max);
-                    widest + 2.0 * summary_style.pad <= (column.right - column.left) as f32
-                };
+            let summary = footprint_summary_height(visual, scale.height()) > 0.0 && {
+                let column = ClusterColumn::new(0.0, spacing, hpr, mode);
+                let widest = presented
+                    .iter()
+                    .zip(&cvds)
+                    .flat_map(|((_, _, bar), cvd)| {
+                        if visual.show_extended_summary {
+                            extended_summary_lines(bar, *cvd)
+                                .into_iter()
+                                .collect::<Vec<_>>()
+                        } else {
+                            summary_lines(bar).into_iter().collect::<Vec<_>>()
+                        }
+                    })
+                    .map(|line| text_width(&line, &summary_style))
+                    .fold(0.0_f32, f32::max);
+                widest + 2.0 * summary_style.pad <= (column.right - column.left) as f32
+            };
             let text = (lod == FootprintLod::Detailed).then_some(&cell_style);
             for ((_, x, bar), cvd) in presented.iter().zip(&cvds) {
                 let column = ClusterColumn::new(*x, spacing, hpr, mode);
@@ -1047,7 +1108,7 @@ fn row_cells(
     let total_cell = |boxed: bool| {
         let hue = volume_hue(level, visual, style.fallback_color);
         SideCell {
-            label: compact_volume(level.total_volume),
+            label: style.volume_label(level.total_volume),
             fill: if boxed {
                 box_shade(
                     hue,
@@ -1072,7 +1133,7 @@ fn row_cells(
         }
     };
     let delta_cell = || SideCell {
-        label: compact_volume(level.delta),
+        label: style.volume_label(level.delta),
         fill: histogram(if level.delta >= 0.0 {
             visual.positive_delta_color
         } else {
@@ -1105,7 +1166,7 @@ fn row_cells(
             histogram(hue)
         };
         SideCell {
-            label: compact_volume(volume),
+            label: style.volume_label(volume),
             fill,
             extent: if boxed {
                 Extent::Full
@@ -1305,6 +1366,7 @@ fn push_bar_frame(
             upper_price,
         );
         let poc = visual.show_poc && level.level == bar.poc_level;
+        let text = text.filter(|text| !text.poc_only || level.level == bar.poc_level);
         let mut cells = row_cells(level, maxima, visual, style);
         if poc
             && fill_poc
@@ -1336,7 +1398,7 @@ fn push_bar_frame(
 }
 
 /// A history bar with OHLC but no order flow: its candle and an empty row grid over its range
-/// in the active mode's columns, every cell a neutral tile printing `-`. There is no POC.
+/// in the active mode's columns, every cell a neutral tile printing `—`. There is no POC.
 fn push_placeholder_frame(
     out: &mut Vec<Prim>,
     ohlc: Ohlc,
@@ -1348,6 +1410,8 @@ fn push_placeholder_frame(
     if geometry.visual.show_range_strip {
         push_cluster_candle(out, ohlc, column, geometry);
     }
+    // A placeholder has no POC, so POC-only frames print no placeholder text.
+    let text = text.filter(|text| !text.poc_only);
     let Some((first, last)) = geometry.visible_rows(ohlc.low, ohlc.high) else {
         return;
     };
@@ -1368,7 +1432,7 @@ fn push_placeholder_frame(
         return;
     }
     let dash = SideCell {
-        label: "-".to_string(),
+        label: "—".to_string(),
         fill: style.cell_fill,
         extent: Extent::Full,
         strong: false,
@@ -1483,8 +1547,10 @@ fn push_cell_text(
     color: Color,
     bold: bool,
 ) {
+    // POC-only numbers are the one row printing in rows shorter than their glyphs; the rows
+    // around them carry no text, so the glyphs may cross the row edges.
     if text_width(&text, style) + 2.0 > available_width as f32
-        || f64::from(available_height) < f64::from(style.size) * TEXT_HEIGHT
+        || (!style.poc_only && f64::from(available_height) < f64::from(style.size) * TEXT_HEIGHT)
     {
         return;
     }
@@ -1548,7 +1614,7 @@ fn push_bar_summary(
     push_summary_rows(out, bar.low, bar.high, column, geometry, style, rows);
 }
 
-/// The summary of a placeholder cluster: the same lines, every value `-` in the muted color.
+/// The summary of a placeholder cluster: the same lines, every value `—` in the muted color.
 fn push_placeholder_summary(
     out: &mut Vec<Prim>,
     ohlc: Ohlc,
@@ -1590,6 +1656,39 @@ fn push_summary_rows(
             weight,
             italic: false,
         });
+    }
+}
+
+/// The tight cell format for columns too narrow for [`compact_volume`] at the minimum font:
+/// thousands abbreviate (`1.5K`, `25K`), values from 10 drop their decimals, values from 1 keep
+/// one, smaller values keep two without the leading zero (`.29`), and sizes below 0.01 read
+/// `<.01` so a traded level never reads as nothing.
+pub(super) fn tight_volume(value: f64) -> String {
+    let absolute = value.abs();
+    let sign = if value < 0.0 { "-" } else { "" };
+    let scaled = |unit: f64, suffix: &str| {
+        let units = absolute / unit;
+        if units < 9.95 {
+            format!("{sign}{units:.1}{suffix}")
+        } else {
+            format!("{sign}{units:.0}{suffix}")
+        }
+    };
+    if absolute >= 999_500.0 {
+        scaled(1_000_000.0, "M")
+    } else if absolute >= 999.5 {
+        scaled(1_000.0, "K")
+    } else if absolute >= 9.95 {
+        format!("{value:.0}")
+    } else if absolute >= 0.995 {
+        format!("{value:.1}")
+    } else if absolute >= 0.01 {
+        let text = format!("{absolute:.2}");
+        format!("{sign}{}", text.trim_start_matches('0'))
+    } else if absolute > 0.0 {
+        format!("{sign}<.01")
+    } else {
+        "0".to_string()
     }
 }
 
@@ -1656,16 +1755,43 @@ mod tests {
         // Autoscale moves the row height a fraction of a pixel per pan frame; the printed size,
         // and with it every cached text raster, must not change with it.
         let sizes: Vec<f64> = (0..20)
-            .map(|step| fitted_cell_font(11.0 + f64::from(step) * 0.02))
+            .map(|step| fitted_cell_size(11.2 + f64::from(step) * 0.02, 12.0, 1.5))
             .collect();
-        assert!(sizes.iter().all(|size| *size == 8.5), "{sizes:?}");
-        assert_eq!(fitted_cell_font(10.0), 7.5);
-        for row in [9.0, 10.0, 11.7, 14.3, 20.0] {
-            let size = fitted_cell_font(row);
-            assert_eq!(size % CELL_FONT_STEP, 0.0);
+        assert!(sizes.iter().all(|size| *size == 13.0), "{sizes:?}");
+        assert_eq!(
+            fitted_cell_size(40.0, 10.0, 1.5),
+            15.0,
+            "capped at the font"
+        );
+        for vpr in [1.0, 1.25, 1.5, 2.0] {
+            for row in [9.0, 10.0, 11.7, 14.3, 20.0] {
+                let size = fitted_cell_size(row, 12.0, vpr);
+                assert_eq!(size.fract(), 0.0, "whole device px");
+                assert!(
+                    size / vpr * TEXT_HEIGHT + DETAIL_ROW_PADDING <= row,
+                    "{row} @ {vpr} -> {size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tight_volume_drops_decimals_and_abbreviates_before_text_is_hidden() {
+        assert_eq!(tight_volume(55.9), "56");
+        assert_eq!(tight_volume(-14.4), "-14");
+        assert_eq!(tight_volume(4.16), "4.2");
+        assert_eq!(tight_volume(0.29), ".29");
+        assert_eq!(tight_volume(-0.06), "-.06");
+        assert_eq!(tight_volume(0.0035), "<.01");
+        assert_eq!(tight_volume(1_195.0), "1.2K");
+        assert_eq!(tight_volume(25_269.0), "25K");
+        assert_eq!(tight_volume(1_500_000.0), "1.5M");
+        for value in [
+            0.0035, 0.29, 9.96, 55.9, 999.7, 1_195.0, 25_269.0, 250_000.0,
+        ] {
             assert!(
-                size * TEXT_HEIGHT + DETAIL_ROW_PADDING <= row,
-                "{row} -> {size}"
+                tight_volume(value).chars().count() <= compact_volume(value).chars().count(),
+                "{value}"
             );
         }
     }

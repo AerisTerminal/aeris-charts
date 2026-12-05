@@ -232,6 +232,7 @@ fn axis_text_uses_the_run_font_for_the_shared_cap_center_metric() {
             measure_extra: 0.0,
             attach_group: None,
             border: None,
+            open_border_side: None,
         });
     }
     let mut primitives = Vec::new();
@@ -14637,7 +14638,8 @@ fn named_scale_crosshair_labels_use_exact_strips_ranges_and_formatters() {
         .labels
         .iter()
         .filter(|label| {
-            label.text != "+"
+            // The add-alert chip is an icon label beside the crosshair price.
+            !label.text.is_empty()
                 && label.midpoint == AxisTextMidpoint::Label
                 && matches!(label.background, Some((.., color)) if color == cyan)
         })
@@ -14683,7 +14685,8 @@ fn named_scale_crosshair_labels_use_exact_strips_ranges_and_formatters() {
         axis.labels
             .iter()
             .filter(|label| {
-                label.text != "+" && matches!(label.background, Some((.., color)) if color == cyan)
+                !label.text.is_empty()
+                    && matches!(label.background, Some((.., color)) if color == cyan)
             })
             .count(),
         2
@@ -14701,7 +14704,8 @@ fn named_scale_crosshair_labels_use_exact_strips_ranges_and_formatters() {
         axis.labels
             .iter()
             .filter(|label| {
-                label.text != "+" && matches!(label.background, Some((.., color)) if color == cyan)
+                !label.text.is_empty()
+                    && matches!(label.background, Some((.., color)) if color == cyan)
             })
             .count(),
         1
@@ -15005,11 +15009,13 @@ fn overfull_price_axis_omits_tags_that_have_no_free_slot() {
     }
 }
 
-/// the public reference marks a last-value chip hollow only when its value is no longer live — i.e. the
-/// series' final bar has been scrolled out of view (what a negative right offset produces).
+/// Edge-tracking (the final bar scrolled off the right edge): the main series keeps ONE solid
+/// chip at its live value and spawns a separate hollow price-only chip at the rightmost visible
+/// bar; every other series' chip tracks the visible bar and outlines. Live again, every chip
+/// is solid and the edge chip is gone.
 #[test]
-fn last_value_chips_hollow_only_once_the_final_bar_leaves_the_view() {
-    let mut chart = two_identical_line_series();
+fn edge_tracking_keeps_the_main_chip_live_and_spawns_a_hollow_edge_chip() {
+    let mut chart = two_line_series_with_an_inner_live_value();
     let boxed = |chart: &mut ChartEngine| {
         chart
             .build_axis_frame(
@@ -15023,67 +15029,197 @@ fn last_value_chips_hollow_only_once_the_final_bar_leaves_the_view() {
             .collect::<Vec<_>>()
     };
 
-    // Fitted: the last bar is on screen, so every chip is filled.
+    // Fitted: the last bar is on screen, so every chip is filled and there is no edge chip.
     assert!(chart.right_offset() >= 0.0);
-    assert!(boxed(&mut chart).iter().all(|label| label.border.is_none()));
+    let live = boxed(&mut chart);
+    assert_eq!(live.len(), 2);
+    assert!(live.iter().all(|label| label.border.is_none()));
 
     // Whitespace after the last bar (positive right offset) is still live.
     chart.set_right_offset(6.0);
     chart.build_frame();
     assert!(boxed(&mut chart).iter().all(|label| label.border.is_none()));
 
-    // Scrolled back far enough to push the final bar off the right edge: the SECONDARY chip
-    // outlines, because it is now showing the last visible bar rather than its latest value.
-    // The scale's primary source keeps its filled chip — the symbol the scale belongs to is
-    // never rendered as stale.
+    // Scrolled back far enough to push the final bar off the right edge.
     chart.set_right_offset(-3.0);
     chart.build_frame();
     let labels = boxed(&mut chart);
-    assert_eq!(labels.len(), 2);
+    let scale = pane_scale(&chart.panes[0], PriceScaleTarget::Right);
+    let base = chart.series_base_value(0, 0).unwrap();
+    let latest_y = scale.price_to_coordinate(11.5, base);
+    let (_, to) = chart.visible_range_for_frame().unwrap();
+    assert_eq!(to, 1);
+    let edge_y = scale.price_to_coordinate(13.0, base);
+    let filled = labels
+        .iter()
+        .filter(|label| label.border.is_none())
+        .collect::<Vec<_>>();
     assert_eq!(
-        labels
-            .iter()
-            .filter(|label| label.border == Some((1.0, LINE)))
-            .count(),
+        filled.len(),
         1,
-        "only the non-primary chip outlines when the value goes stale"
+        "only the main series' live chip stays solid"
     );
+    assert!(
+        (filled[0].y - latest_y).abs() < 1e-9,
+        "the main chip keeps the live value"
+    );
+    assert_eq!(filled[0].text, "11.50");
+    let hollow = labels
+        .iter()
+        .filter(|label| label.border == Some((1.0, LINE)))
+        .collect::<Vec<_>>();
     assert_eq!(
-        labels.iter().filter(|label| label.border.is_none()).count(),
-        1,
-        "the scale's primary chip stays filled"
+        hollow.len(),
+        2,
+        "the main series' edge chip and the secondary series both outline"
+    );
+    assert!(
+        hollow.iter().all(
+            |label| (label.y - edge_y).abs() < 1.0 + label_height(&chart) && label.text == "13.00"
+        ),
+        "both hollow chips track the rightmost visible bar: {hollow:?}"
     );
 
-    // Scrolling back to the end fills them again.
+    // Scrolling back to the end fills them again and drops the edge chip.
     chart.set_right_offset(0.0);
     chart.build_frame();
-    assert!(boxed(&mut chart).iter().all(|label| label.border.is_none()));
+    let live = boxed(&mut chart);
+    assert_eq!(live.len(), 2);
+    assert!(live.iter().all(|label| label.border.is_none()));
 }
 
+/// The main series' chip never outlines, even when it is the only series and sits under a
+/// hidden source series; indicator outputs are never the main series.
 #[test]
-fn last_value_label_tracks_the_last_visible_bar() {
-    let mut chart = two_identical_line_series();
-    chart.series[1].last_value_visible = false;
-    // Scroll one bar past the right edge: the label follows the last *visible* bar (reference
-    // series.ts lastValueData(false)), not the series' final bar.
-    chart.set_right_offset(-1.0);
+fn hidden_source_series_never_demotes_the_visible_main_chip() {
+    let mut chart = two_line_series_with_an_inner_live_value();
+    // The first series becomes a hidden source (like the OHLC candles under a footprint).
+    chart.series[0].visible = false;
+    chart.set_right_offset(-3.0);
+    chart.build_frame();
     let labels = chart
         .build_axis_frame(
             80.0,
             |t, _bold| t.len() as f64 * 7.0,
             |t, _bold| t.len() as f64 * 6.0,
         )
-        .labels;
-    let label = labels
+        .labels
+        .into_iter()
+        .filter(|l| l.background.is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.border.is_none() && label.text == "11.50")
+            .count(),
+        1,
+        "the visible series is the main one: its live chip stays solid: {labels:?}"
+    );
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.border.is_some() && label.text == "13.00")
+            .count(),
+        1,
+        "plus one hollow edge chip: {labels:?}"
+    );
+}
+
+/// Indicator outputs are never the main series: edge-tracking outlines their chips in the main
+/// pane and in their own pane alike (where every output outlines), while the main series keeps
+/// its solid live chip. A titled hollow chip joins its name box and value box into one outline.
+#[test]
+fn indicator_chips_outline_while_edge_tracking_in_every_pane() {
+    let mut chart = two_line_series_with_an_inner_live_value();
+    chart.series[1].visible = false;
+    let overlay = chart.add_sma(0, 2).expect("sma in the main pane");
+    let first = chart.add_sma(0, 2).expect("first sma in its own pane");
+    let second = chart
+        .add_ema(0, 2)
+        .expect("second indicator in the same pane");
+    chart.set_series_pane(first, 1, None);
+    chart.set_series_pane(second, 1, None);
+    for id in [overlay, first, second] {
+        chart.series_entry_mut(id).unwrap().title = format!("IND {id}");
+    }
+    let labels = |chart: &mut ChartEngine| {
+        chart.build_frame();
+        chart
+            .build_axis_frame(
+                80.0,
+                |t, _bold| t.len() as f64 * 7.0,
+                |t, _bold| t.len() as f64 * 6.0,
+            )
+            .labels
+            .into_iter()
+            .filter(|l| l.background.is_some())
+            .collect::<Vec<_>>()
+    };
+
+    // Live: every chip is solid.
+    assert!(
+        labels(&mut chart)
+            .iter()
+            .all(|label| label.border.is_none())
+    );
+
+    chart.set_right_offset(-3.0);
+    let edge = labels(&mut chart);
+    let titled = |prefix: &str| {
+        edge.iter()
+            .filter(|label| label.text.starts_with(prefix))
+            .collect::<Vec<_>>()
+    };
+    for id in [overlay, first, second] {
+        let name = titled(&format!("IND {id}"));
+        assert_eq!(name.len(), 1, "{edge:?}");
+        assert!(
+            name[0].border.is_some(),
+            "indicator {id} outlines: {edge:?}"
+        );
+        assert_eq!(
+            name[0].open_border_side,
+            Some(AxisLabelSide::Right),
+            "its name box opens toward the axis"
+        );
+    }
+    let filled = edge
         .iter()
-        .find(|l| l.background.is_some())
-        .expect("last-value label");
-    let (_, to) = chart.visible_range_for_frame().unwrap();
-    let scale = pane_scale(&chart.panes[0], PriceScaleTarget::Right);
-    let base = chart.series_base_value(0, 0).unwrap();
-    let expected_y = scale.price_to_coordinate(11.5, base); // close of bar index `to` = 3
-    assert_eq!(to, 3);
-    assert!((label.y - expected_y).abs() < 1e-9);
+        .filter(|label| label.border.is_none())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        filled.len(),
+        1,
+        "only the main live chip stays solid: {edge:?}"
+    );
+    assert_eq!(filled[0].text, "11.50");
+    assert!(
+        edge.iter()
+            .filter(|label| label.border.is_some()
+                && label.open_border_side == Some(AxisLabelSide::Left))
+            .count()
+            >= 3,
+        "each indicator's value box opens toward its name box: {edge:?}"
+    );
+}
+
+fn label_height(chart: &ChartEngine) -> f64 {
+    chart.axis_metrics().price_tag_height()
+}
+
+/// Two line series whose live (final) value stays inside the autoscaled range of the first two
+/// bars, so the live chip remains on screen while the view is scrolled back.
+fn two_line_series_with_an_inner_live_value() -> ChartEngine {
+    let mut chart = two_identical_line_series();
+    let times = [0.0, 60.0, 120.0, 180.0, 240.0];
+    let values = [10.0, 13.0, 12.0, 12.5, 11.5];
+    for id in [0, 1] {
+        chart
+            .set_series_data(id, &times, &values, &values, &values, &values)
+            .unwrap();
+    }
+    chart.fit_content();
+    chart
 }
 
 #[test]

@@ -893,6 +893,7 @@ impl ChartInner {
                 measure_extra: 0.0,
                 attach_group: None,
                 border: None,
+                open_border_side: None,
             });
         }
     }
@@ -961,6 +962,7 @@ impl ChartInner {
                 measure_extra: 0.0,
                 attach_group: None,
                 border: None,
+                open_border_side: None,
             });
         }
     }

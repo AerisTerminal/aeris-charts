@@ -4173,6 +4173,7 @@ fn plain_axis_label(text: String, x: f64, y: f64, color: Color, align: AxisTextA
         measure_extra: 0.0,
         attach_group: None,
         border: None,
+        open_border_side: None,
     }
 }
 

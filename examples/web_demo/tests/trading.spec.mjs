@@ -257,15 +257,15 @@ test("trading lines use dedicated hits and render semantic colors through the sh
   expect(count_near(image, [0, 102, 255]), "take-profit pixels").toBeGreaterThan(100);
   // The resting limit uses the subtle token in the marker, not the axis label.
   expect(count_near(image, [0x00, 0x16, 0x38], 4), "--accent-subtle buy limit").toBeGreaterThan(100);
-  // Read the stop-loss red from the stop line's own row: the rule spans the pane, which red
-  // candles crossing that row cannot fake.
+  // Read the stop-loss `--negative` from the stop line's own row: the rule spans the pane, which
+  // bearish candles in the same color crossing that row cannot fake.
   const pane_px = Math.round(probe.chart_width * probe.dpr);
   const row_negative = (row) => {
     let count = 0;
     for (let x = 0; x < pane_px; x += 1) {
       const offset = (row * image.width + x) * 4;
-      if (Math.abs(image.data[offset] - 242) <= 12 && Math.abs(image.data[offset + 1] - 54) <= 12
-        && Math.abs(image.data[offset + 2] - 69) <= 12) count += 1;
+      if (Math.abs(image.data[offset] - 185) <= 12 && Math.abs(image.data[offset + 1] - 93) <= 12
+        && Math.abs(image.data[offset + 2] - 111) <= 12) count += 1;
     }
     return count;
   };
@@ -301,8 +301,8 @@ for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
     const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
     const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
     const colors = theme === "light"
-      ? [[224, 237, 255], [0, 102, 255], [242, 54, 69], [246, 227, 231]]
-      : [[0, 22, 56], [0, 102, 255], [242, 54, 69], [46, 23, 28]];
+      ? [[224, 237, 255], [0, 102, 255], [185, 93, 111], [246, 227, 231]]
+      : [[0, 22, 56], [0, 102, 255], [185, 93, 111], [46, 23, 28]];
     for (const [index, { id, y }] of probe.rows.entries()) {
       expect(y, `${id} must be visible`).toBeGreaterThan(5);
       expect(y).toBeLessThan(image.height / probe.dpr - 5);

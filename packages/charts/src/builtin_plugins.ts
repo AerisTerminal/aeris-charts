@@ -8,7 +8,6 @@
  */
 
 import { attach_native_text_watermark } from "./impl.js";
-import { font_sans } from "./theme.js";
 import type { pane_api, series_api, series_marker } from "./types.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -121,8 +120,8 @@ export interface text_watermark_api {
   detach(): void;
 }
 
-// The design system's `--font-sans`, the chart's default text family.
-const watermark_default_font_family = font_sans;
+// The chart's default text family, the operating system's UI font (`layout.fontFamily`'s default).
+const watermark_default_font_family = "system-ui, sans-serif";
 
 interface normalized_text_watermark_line {
   text: string;

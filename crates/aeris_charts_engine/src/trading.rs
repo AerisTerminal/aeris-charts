@@ -13,8 +13,7 @@ use crate::{
     PANELESS, PriceScaleTarget,
 };
 use aeris_charts_core::style::{
-    DEFAULT_ACCENT_RGB, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_TEXT_NEGATIVE_RGB,
-    DEFAULT_WARNING_RGB,
+    DEFAULT_ACCENT_RGB, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_WARNING_RGB,
 };
 use aeris_charts_render::color::Color;
 
@@ -418,11 +417,7 @@ impl Default for TradingStyle {
             DEFAULT_ACCENT_RGB.1,
             DEFAULT_ACCENT_RGB.2,
         );
-        let negative = Color::rgb(
-            DEFAULT_TEXT_NEGATIVE_RGB.0,
-            DEFAULT_TEXT_NEGATIVE_RGB.1,
-            DEFAULT_TEXT_NEGATIVE_RGB.2,
-        );
+        let negative = rgb(DEFAULT_NEGATIVE_RGB);
         let warning = Color::rgb(
             DEFAULT_WARNING_RGB.0,
             DEFAULT_WARNING_RGB.1,
@@ -433,7 +428,7 @@ impl Default for TradingStyle {
             working_order: accent,
             // Lines and their markers read by direction in the trade tokens, never the chart's
             // positive/negative data pair: buy/long and take-profit in `--accent`, sell/short
-            // and stop-loss in `--text-negative`. Profit and risk are gain/loss data, so they use
+            // and stop-loss in `--negative`. Profit and risk are gain/loss data, so they use
             // the `--positive` / `--negative` fills.
             buy: accent,
             sell: negative,

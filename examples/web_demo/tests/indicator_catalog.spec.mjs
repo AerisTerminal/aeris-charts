@@ -24,8 +24,8 @@ test("catalog exposes every categorized built-in indicator with working creation
   await page.locator("#indicator_search").fill("volume profile");
   await expect(page.locator("#indicator_catalog label:visible")).toHaveCount(1);
   await expect(page.locator("#indicator_catalog .indicator-category:visible")).toHaveCount(1);
-  await page.locator("#indicator_search").fill("momentum");
-  expect(await page.locator("#indicator_catalog label:visible").count()).toBeGreaterThanOrEqual(6);
+  await page.locator("#indicator_search").fill("moving averages");
+  await expect(page.locator("#indicator_catalog label:visible")).toHaveCount(3);
   await page.locator("#indicator_search").fill("no matching formula");
   await expect(page.locator("#indicator_empty")).toBeVisible();
 });

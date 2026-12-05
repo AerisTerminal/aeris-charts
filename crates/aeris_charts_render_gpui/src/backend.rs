@@ -125,11 +125,14 @@ impl Transform {
 /// separate `fallbacks`, so the list is split on commas — the first entry becomes the family and
 /// the rest become fallbacks, which is what the CSS list means.
 pub fn to_font(run: &TextRun) -> Font {
+    // CSS `system-ui` (the chart's default family) is GPUI's `.SystemUIFont` alias for the
+    // platform UI font.
     let mut parts = run
         .family
         .split(',')
         .map(|p| p.trim().trim_matches(['"', '\''].as_ref()))
-        .filter(|p| !p.is_empty());
+        .filter(|p| !p.is_empty())
+        .map(|p| if p == "system-ui" { ".SystemUIFont" } else { p });
     let family = parts.next().unwrap_or(".SystemUIFont").to_string();
     let fallbacks: Vec<String> = parts.map(|p| p.to_string()).collect();
     Font {
@@ -1490,6 +1493,12 @@ mod tests {
         let f = to_font(&run("sans-serif"));
         assert_eq!(f.family.as_ref(), "sans-serif");
         assert!(f.fallbacks.is_none());
+    }
+
+    #[test]
+    fn css_system_ui_resolves_to_the_gpui_system_font() {
+        let f = to_font(&run("system-ui, sans-serif"));
+        assert_eq!(f.family.as_ref(), ".SystemUIFont");
     }
 
     #[test]

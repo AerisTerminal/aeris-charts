@@ -115,8 +115,8 @@ A tape usually covers less history than the host's candles. `set_footprint_histo
 (TypeScript `footprint_series_api.set_history_series`) links a candlestick or bar series, normally
 the hidden primary, to the footprint. Each visible row of that series whose logical slot has no
 footprint bar is presented as a placeholder cluster in the active mode: the candle, plus one row per
-display row from the bar's low to its high, every column a neutral tile printing a muted `-`, and a
-`Δ -` / `V -` summary. Placeholders never mark a POC, never infer order flow, and never enter
+display row from the bar's low to its high, every column a neutral tile printing a muted `—`, and a
+`Δ —` / `V —` summary. Placeholders never mark a POC, never infer order flow, and never enter
 footprint queries. Rows outside the pane are skipped, and a placeholder spanning more than 512
 display rows draws one tile per column. Autoscale includes the linked series' visible range, and
 an OHLC change to it repaints the footprint layer.
@@ -157,12 +157,12 @@ keeps `--negative` for bearish bars in both themes. The sell (bid) side defaults
 (`DEFAULT_POC_RGB`) in both themes; the platform palette has no yellow token, and the POC needs a hue
 distinct from both sides and the warning orange. Numbers follow the theme's `--text-primary`
 and retokenize on theme changes. Whole volumes below 100K print
-exactly; larger and fractional volumes use compact forms (`1.5K`, `2.5M`).
+exactly; larger and fractional volumes use compact forms (`1.5K`, `2.5M`). When the widest value does not fit the narrowest column at the 8 px floor, every number of the frame switches to the tight form: thousands abbreviate (`1.2K`, `25K`), values from 10 drop their decimals, values from 1 keep one, smaller values drop the leading zero (`.29`), and sizes below 0.01 read `<.01`. A value that still does not fit is skipped by itself; it never blanks the other numbers.
 
 `show_bar_summary` (default true) prints a two-line summary under every cluster, centered below
 its low row: `Δ` delta in the strong weight in the delta sign color, then `V` total volume in the
-foreground color, at 90% of `font_size`. The summary draws with the cell numbers (Detailed LOD) and only when
-every visible bar's summary fits its cluster, so zooming out drops it together with the numbers.
+foreground color, at 90% of `font_size`. The summary depends only on the cluster width, never on the row height: it draws whenever
+every visible bar's summary fits its cluster, so vertical compression that drops the cell numbers keeps it.
 Autoscale reserves the summary height below the lowest cluster so its summary stays on screen; a
 pane shorter than four summary heights omits it. Max/Min Delta stay queryable through
 `footprint_bar`.
@@ -191,14 +191,14 @@ Out-of-range values reject the whole options update.
 
 Autoscale keeps a stored row at most 1.6 font sizes tall, so a narrow-range bar stays a compact
 column of numbers; a manually scaled axis is left alone. Numbers print at `font_size` (default 10
-CSS px) while a row is at least `1.05 × font_size + 2` px tall. Denser rows shrink the cell text
-down to 8 px before numbers give way to cells. Automatic rows (`ticks_per_row == 0`) instead merge
-stored rows in 1-2-5 steps until the configured size fits.
+CSS px) while a row is at least `1.05 × font_size + 2` px tall. Every number of a frame prints at one whole-device-pixel size. Denser rows shrink the cell text
+down to 8 px; rows from 7 px up to that floor print only the POC row at 8 px, and shorter rows draw cells. Automatic rows (`ticks_per_row == 0`) instead merge
+stored rows in 1-2-5 steps until the configured size fits, with hysteresis: a row that falls below that minimum steps coarser at once, and a finer row is taken only once it is at least 2 CSS px over the minimum. An unchanged scale never re-buckets rows, and autoscale drift across a 1-2-5 boundary cannot flip the row size tick to tick.
 
 LOD is selected once per frame from bar spacing and row height, so every cluster shares a layout:
 
-- **Detailed:** bar spacing of at least 48 CSS px, legible rows, and columns wide enough for the
-  widest visible value, so a printed value is never truncated.
+- **Detailed:** bar spacing of at least 48 CSS px and legible rows (or POC-only rows of at least 7 px). The size and format shrink until the
+  widest visible value fits, so a printed value is never truncated.
 - **Cells:** bar spacing of at least 8 CSS px and rows of at least 2 device px: the candle and the
   mode's row fills
   and POC, without glyphs.

@@ -10,7 +10,8 @@ use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{IRect, ImageSampling, Prim, TextAlign};
 
 use crate::{
-    AxisFrame, AxisLabel, AxisTextAlign, AxisTextMidpoint, ChartEngine, axis_metrics::AxisMetrics,
+    AxisFrame, AxisLabel, AxisLabelSide, AxisTextAlign, AxisTextMidpoint, ChartEngine,
+    axis_metrics::AxisMetrics,
 };
 
 impl ChartEngine {
@@ -356,6 +357,25 @@ impl ChartEngine {
                             fill: color,
                             border_width: 0.0,
                             border_color,
+                        });
+                    }
+                    // An open side is a joined cluster's internal seam: its border is painted
+                    // over with the fill, so two joined hollow boxes read as one outline.
+                    if let Some(side) = label.open_border_side
+                        && bw > border_width * 2.0
+                        && bh > border_width * 2.0
+                    {
+                        output.push(Prim::Rect {
+                            rect: IRect {
+                                x: match side {
+                                    AxisLabelSide::Left => bx as i32,
+                                    AxisLabelSide::Right => (bx + bw - border_width) as i32,
+                                },
+                                y: (by + border_width) as i32,
+                                w: border_width as i32,
+                                h: (bh - border_width * 2.0) as i32,
+                            },
+                            color,
                         });
                     }
                 } else if label.background_corners.is_empty() {

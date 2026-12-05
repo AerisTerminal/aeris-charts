@@ -1907,9 +1907,6 @@ export interface indicator_info {
     custom: Record<string, unknown> | null;
   };
   period: number;
-  /** Second parameter when the kind has one: Bollinger deviation, MACD signal period,
-   *  Stochastic %D period; otherwise `null`. */
-  deviation: number | null;
   source: series_api;
   /** Scalar OHLC/aggregate input selected for the binding. */
   source_input: indicator_input_source;

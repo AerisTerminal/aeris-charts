@@ -4,15 +4,11 @@
   "radius": {
     "xs": 1,
     "sm": 2,
-    "md": 3,
+    "df": 3,
     "lg": 4,
     "xl": 6,
     "2xl": 10,
     "full": 9999
-  },
-  "font": {
-    "sans": "\"TWK Lausanne\", sans-serif",
-    "mono": "\"Geist Mono\", monospace"
   },
   "light": {
     "surface_primary": "#ffffff",

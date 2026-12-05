@@ -175,8 +175,8 @@ pub use footprint::{
     TimeAndSalesRow, TradeStreamStats, footprint_row_merge,
 };
 pub use frame::{
-    AxisBand, AxisFrame, AxisIcon, AxisLabel, AxisLabelCorners, AxisRotatedLabel, AxisTextAlign,
-    AxisTextMidpoint, ChartFrame, FrameBuildStats, FrameDrawingSegment, FramePane,
+    AxisBand, AxisFrame, AxisIcon, AxisLabel, AxisLabelCorners, AxisLabelSide, AxisRotatedLabel,
+    AxisTextAlign, AxisTextMidpoint, ChartFrame, FrameBuildStats, FrameDrawingSegment, FramePane,
     FramePaneSegments, FrameSeriesSegment,
 };
 /// Default up/down volume column tints: the market colors at the volume fill strength. An up/down
@@ -3565,6 +3565,7 @@ impl ChartEngine {
                 trade_stream_id: stream_id,
                 visual: Default::default(),
                 history_series: None,
+                row_merge: Default::default(),
             });
         }
         self.adopt_scale_price_format(id);
@@ -5415,6 +5416,7 @@ impl ChartEngine {
     /// Apply the public horizontal-scale spacing while keeping ownership in the headless model.
     pub fn set_bar_spacing(&mut self, spacing: f64) {
         if spacing.is_finite() && spacing > 0.0 {
+            self.time_scale.discard_pending_range();
             self.time_scale.set_bar_spacing(spacing);
             self.invalidate_frame_scene();
         }
@@ -5423,6 +5425,7 @@ impl ChartEngine {
     /// Apply the public horizontal-scale right offset in logical bars.
     pub fn set_right_offset(&mut self, offset: f64) {
         if offset.is_finite() {
+            self.time_scale.discard_pending_range();
             self.time_scale.set_right_offset(offset);
             self.invalidate_frame_scene();
         }
@@ -5905,12 +5908,14 @@ impl ChartEngine {
     /// Restore the real-time edge. This intentionally targets zero rather than the configured
     /// default offset, matching the reference charting library's `scrollToRealTime` contract.
     pub fn scroll_to_real_time(&mut self) {
+        self.time_scale.discard_pending_range();
         self.time_scale.set_right_offset(0.0);
         self.invalidate_frame_scene();
     }
 
     /// Restore the configured default bar spacing and right offset.
     pub fn reset_time_scale(&mut self) {
+        self.time_scale.discard_pending_range();
         self.time_scale.restore_default();
         self.invalidate_frame_scene();
     }

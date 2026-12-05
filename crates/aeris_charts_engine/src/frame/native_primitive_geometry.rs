@@ -918,7 +918,7 @@ impl ChartEngine {
                     const HALF_TICK: f64 = 10.0;
                     const SIDE_MARGIN: f64 = 10.0;
                     const FONT_SIZE: f64 = 12.0;
-                    const FAMILY: &str = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
+                    const FAMILY: &str = "system-ui, sans-serif";
                     let pane = &self.panes[series.pane_index];
                     let mut labels = Vec::new();
                     let mut position = HALF_TICK;

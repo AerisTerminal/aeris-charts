@@ -20,8 +20,8 @@ mod tests {
         }
     }
 
-    /// The generated constants carry the platform design system's values exactly
-    /// (`platform-CSS.md`, the user-supplied source of truth).
+    /// The generated constants carry the Aeris platform design system's values exactly,
+    /// the user-supplied source of truth.
     #[test]
     fn design_system_tokens_are_exact() {
         assert_eq!(DEFAULT_THEME_NAME, "dark");
@@ -30,7 +30,7 @@ mod tests {
             [
                 RADIUS_XS,
                 RADIUS_SM,
-                RADIUS_MD,
+                RADIUS_DF,
                 RADIUS_LG,
                 RADIUS_XL,
                 RADIUS_2XL,
@@ -38,8 +38,6 @@ mod tests {
             ],
             [1.0, 2.0, 3.0, 4.0, 6.0, 10.0, 9999.0]
         );
-        assert_eq!(FONT_SANS, "\"TWK Lausanne\", sans-serif");
-        assert_eq!(FONT_MONO, "\"Geist Mono\", monospace");
 
         let light = [
             (LIGHT_SURFACE_PRIMARY_CSS, "#ffffff"),

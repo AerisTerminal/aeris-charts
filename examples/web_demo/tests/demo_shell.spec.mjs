@@ -305,7 +305,7 @@ test("demo shell is responsive, icon-led, and has no horizontal control ribbon",
 test("canonical series stay in Series while feature lab contains only composable scenarios", async ({ page }) => {
   await open_demo(page);
   await expect(page.locator("#series_grid .feature-card")).toHaveCount(15);
-  await expect(page.locator("#feature_grid .feature-card")).toHaveCount(16);
+  await expect(page.locator("#feature_grid .feature-card")).toHaveCount(11);
   expect(await page.locator('input[name="series"]').evaluateAll((radios) => radios.map((radio) => radio.value))).toEqual([
     "candlestick", "hollow_candlestick", "bar", "line", "line_markers", "area", "histogram", "baseline",
   ]);
@@ -454,7 +454,7 @@ test("Series launches a readable tick-driven footprint preview", async ({ page }
     histogram_opacity: 0.4,
     text_weight: 400,
     strong_text_weight: 800,
-    font_family: "\"Geist Mono\", monospace",
+    font_family: "monospace",
     poc_width: 3,
     range_up_color: "#00aa00",
     summary_text_color: "#123456",

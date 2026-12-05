@@ -847,6 +847,9 @@ pub(crate) struct FootprintSeriesState {
     /// Candlestick or OHLC bar series whose rows the footprint presents as placeholder clusters
     /// wherever it has no order-flow bar, so OHLC-only history keeps the footprint structure.
     pub history_series: Option<SeriesId>,
+    /// Automatic-row merge shown by the last frame, the hysteresis anchor for the next one.
+    /// Frame construction only reads the engine, so the anchor is a frame-written cell.
+    pub row_merge: core::cell::Cell<Option<RowMergeMemory>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2784,6 +2787,7 @@ impl ChartEngine {
             trade_stream_id: stream_id,
             visual: options.visual,
             history_series,
+            row_merge: Default::default(),
         });
         series.price_format = footprint_price_format(options.aggregation.tick_size);
         series.custom_frame = Default::default();
@@ -3305,6 +3309,37 @@ pub fn footprint_row_merge(row_px: f64, minimum_px: f64) -> u32 {
         decade *= 10;
     }
     MAXIMUM_ROW_MERGE
+}
+
+/// Extra CSS px a finer display row must clear above the legibility minimum before automatic
+/// rows step down to it. Coarser steps happen as soon as the current row falls below the
+/// minimum, so the band between the two thresholds keeps a scale hovering near a 1-2-5 boundary
+/// from flipping the row size on every tick.
+pub(crate) const ROW_MERGE_DEADBAND_PX: f64 = 2.0;
+
+/// The display-row merge remembered between frames, valid only for the legibility minimum and
+/// stored row size it was chosen for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RowMergeMemory {
+    pub merge: u32,
+    pub minimum_px: f64,
+    pub stored_row_size: f64,
+}
+
+/// [`footprint_row_merge`] with hysteresis against `current`, the merge shown last frame:
+/// - A row shorter than `minimum_px` steps coarser immediately.
+/// - A finer row is taken only once it is at least `minimum_px + ROW_MERGE_DEADBAND_PX` tall.
+/// - Otherwise the current merge stays, so an unchanged scale never re-buckets rows.
+#[must_use]
+pub(crate) fn settled_footprint_row_merge(row_px: f64, minimum_px: f64, current: u32) -> u32 {
+    let fresh = footprint_row_merge(row_px, minimum_px);
+    if current == 0 || !row_px.is_finite() || row_px <= 0.0 {
+        return fresh;
+    }
+    if row_px * f64::from(current) < minimum_px {
+        return fresh;
+    }
+    footprint_row_merge(row_px, minimum_px + ROW_MERGE_DEADBAND_PX).min(current)
 }
 
 /// One bar's levels regrouped into rows of `merge` stored rows, with imbalances, stacks, and POC
@@ -5808,7 +5843,7 @@ mod tests {
 
         // Without a history source the OHLC-only minutes draw nothing.
         let prims = footprint_prims(&mut chart);
-        assert_eq!(count_text(&prims, "-"), 0);
+        assert_eq!(count_text(&prims, "—"), 0);
         assert_eq!(candle_rects(&prims), 2, "only the live cluster's candle");
 
         chart
@@ -5832,15 +5867,15 @@ mod tests {
             let prims = footprint_prims(&mut chart);
             // Rows 99..=103 of each of the three history minutes print `-` in every column.
             let columns = if mode.is_dual_column() { 2 } else { 1 };
-            assert_eq!(count_text(&prims, "-"), 3 * 5 * columns, "{mode:?}");
-            assert_eq!(count_text(&prims, "Δ -"), 3, "{mode:?} summary");
+            assert_eq!(count_text(&prims, "—"), 3 * 5 * columns, "{mode:?}");
+            assert_eq!(count_text(&prims, "Δ —"), 3, "{mode:?} summary");
             assert_eq!(
                 candle_rects(&prims),
                 4 * 2,
                 "{mode:?}: every minute keeps its candle"
             );
             let dashes_muted = prims.iter().all(|primitive| match primitive {
-                Prim::Text { text, color, .. } if text == "-" => {
+                Prim::Text { text, color, .. } if text == "—" => {
                     color.a() == crate::frame::PLACEHOLDER_TEXT_ALPHA
                 }
                 _ => true,
@@ -5862,7 +5897,7 @@ mod tests {
         // Zoomed out, history minutes keep a candle and no POC marker.
         chart.set_bar_spacing(4.0);
         let prims = footprint_prims(&mut chart);
-        assert_eq!(count_text(&prims, "-"), 0);
+        assert_eq!(count_text(&prims, "—"), 0);
         assert_eq!(candle_rects(&prims), 8);
 
         // Removing the source ends the link.
@@ -6173,8 +6208,8 @@ mod tests {
         );
 
         let (row, dense) = text_at_row(11.0);
-        // Fitted sizes step by half a CSS px, so panning through autoscale reuses text rasters.
-        let expected = ((row - crate::frame::DETAIL_ROW_PADDING) / 1.05 / 0.5).floor() * 0.5;
+        // Fitted sizes are whole device px, so panning through autoscale reuses text rasters.
+        let expected = ((row - crate::frame::DETAIL_ROW_PADDING) / 1.05).floor();
         assert!(expected < font && expected >= 8.0, "{expected}");
         assert_eq!(dense.len(), 80, "dense rows still print every number");
         assert!(
@@ -6183,9 +6218,164 @@ mod tests {
         );
 
         let (_, crowded) = text_at_row(9.0);
-        assert!(crowded.is_empty(), "rows under the floor draw cells only");
+        assert_eq!(
+            crowded,
+            vec![8.0, 8.0],
+            "rows under the floor keep only the POC row's bid and ask, at the floor size"
+        );
+
+        let (_, flat) = text_at_row(6.0);
+        assert!(flat.is_empty(), "rows under the POC floor draw cells only");
     }
 
+    /// One bar of 40 one-tick rows alternating sells and buys, every level `volume` per side
+    /// except `odd_level`, which trades `odd_volume`, on a fixed price range of `span`.
+    fn footprint_text_fixture(
+        visual: FootprintVisualOptions,
+        ticks_per_row: u32,
+        odd: Option<(usize, f64)>,
+    ) -> ChartEngine {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        chart
+            .configure_footprint_series(
+                0,
+                FootprintSeriesOptions {
+                    aggregation: FootprintAggregationOptions {
+                        tick_size: 1.0,
+                        ticks_per_row,
+                        bars: FootprintBarAggregation::Time {
+                            interval_micros: 60_000_000,
+                            anchor_micros: 0,
+                        },
+                        ..FootprintAggregationOptions::default()
+                    },
+                    visual,
+                },
+            )
+            .unwrap();
+        let tape = (0..80)
+            .map(|index| {
+                let side = if index % 2 == 0 {
+                    AggressorSide::Sell
+                } else {
+                    AggressorSide::Buy
+                };
+                let level = (index / 2) as usize;
+                let volume = match odd {
+                    Some((odd_level, odd_volume)) if odd_level == level => odd_volume,
+                    _ => 40.0,
+                };
+                trade(index + 1, 100.0 + level as f64, volume, side)
+            })
+            .collect();
+        chart.set_footprint_trades(0, tape).unwrap();
+        chart.time_scale.set_width(800.0);
+        chart.fit_content();
+        chart.set_bar_spacing(100.0);
+        chart.build_frame();
+        chart.panes[0].price_scale.set_auto_scale(false);
+        chart
+    }
+
+    fn footprint_texts(chart: &mut ChartEngine, span: f64) -> Vec<String> {
+        chart.panes[0].price_scale.set_price_range(Some(
+            aeris_charts_core::model::price_range::PriceRange::new(99.0, 99.0 + span),
+        ));
+        let frame = chart.build_frame();
+        let segment = chart
+            .frame_series_segments(0)
+            .iter()
+            .find(|segment| segment.series_id == Some(0))
+            .unwrap();
+        frame.panes[0].main[segment.start..segment.end]
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Prim::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bar_summaries_follow_the_cluster_width_not_the_row_height() {
+        let mut chart = footprint_text_fixture(FootprintVisualOptions::default(), 1, None);
+        // 40 rows over a ~460 px pane: about 4 px rows, far below any cell text.
+        let texts = footprint_texts(&mut chart, 120.0);
+        assert!(
+            texts.iter().any(|text| text.starts_with("Δ "))
+                && texts.iter().any(|text| text.starts_with("V ")),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .all(|text| text.starts_with("Δ ") || text.starts_with("V ")),
+            "only the summary prints: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn one_tiny_fractional_size_no_longer_blanks_every_cell_number() {
+        // "0.0035" is the widest regular label; at this spacing it does not fit a column at the
+        // minimum font, which used to drop every number of the frame.
+        let visual = FootprintVisualOptions {
+            show_bar_summary: false,
+            ..FootprintVisualOptions::default()
+        };
+        let mut chart = footprint_text_fixture(visual, 1, Some((3, 0.0035)));
+        chart.set_bar_spacing(76.0);
+        let texts = footprint_texts(&mut chart, 28.0);
+        assert_eq!(texts.len(), 80, "every bid and ask prints: {texts:?}");
+        assert!(texts.iter().any(|text| text == "<.01"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "40"), "{texts:?}");
+    }
+
+    #[test]
+    fn automatic_rows_hold_their_size_while_autoscale_drifts_across_a_boundary() {
+        let visual = FootprintVisualOptions {
+            show_bar_summary: false,
+            ..FootprintVisualOptions::default()
+        };
+        let mut chart = footprint_text_fixture(visual, 1, None);
+        chart
+            .series_entry_mut(0)
+            .and_then(|series| series.footprint.as_mut())
+            .unwrap()
+            .visual
+            .adaptive_rows = true;
+        let merge = |chart: &ChartEngine| {
+            chart
+                .series_entry(0)
+                .and_then(|series| series.footprint.as_ref())
+                .and_then(|state| state.row_merge.get())
+                .unwrap()
+                .merge
+        };
+        // Pick a span whose rows sit just under the boundary between 2 and 1 ticks per row.
+        let minimum = FootprintVisualOptions::default().font_size * 1.05 + 2.0;
+        let row_px = |chart: &ChartEngine| {
+            let scale = &chart.panes[0].price_scale;
+            (scale.price_to_coordinate(110.0, 100.0) - scale.price_to_coordinate(111.0, 100.0))
+                .abs()
+        };
+        footprint_texts(&mut chart, 40.0);
+        let per_price = row_px(&chart) * 40.0;
+        let below = per_price / (minimum * 0.98);
+        let above = per_price / (minimum * 1.04);
+        footprint_texts(&mut chart, below);
+        assert_eq!(merge(&chart), 2, "rows just under the minimum merge");
+        for step in 0..12 {
+            footprint_texts(&mut chart, if step % 2 == 0 { above } else { below });
+            assert_eq!(
+                merge(&chart),
+                2,
+                "step {step}: drift inside the deadband keeps the rows"
+            );
+        }
+        let clear = per_price / (minimum + crate::footprint::ROW_MERGE_DEADBAND_PX + 0.5);
+        footprint_texts(&mut chart, clear);
+        assert_eq!(merge(&chart), 1, "a row clear of the deadband steps finer");
+    }
     #[test]
     fn footprint_cells_sit_on_the_theme_tile_and_text_paints_last() {
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
@@ -6880,6 +7070,29 @@ mod tests {
         assert_eq!(footprint_row_merge(0.1, 16.0), 200);
         assert_eq!(footprint_row_merge(f64::NAN, 16.0), 1);
         assert_eq!(footprint_row_merge(1e-12, 16.0), MAXIMUM_ROW_MERGE);
+    }
+
+    #[test]
+    fn automatic_rows_step_finer_only_past_the_deadband_and_coarser_at_once() {
+        // The screenshot case: 0.1 ticks, a 12.5 px minimum. At 0.245 px per tick the fresh
+        // choice is 100 ticks (10.0 rows); 5% more scale makes 50 ticks just legible.
+        let minimum = 12.5;
+        assert_eq!(settled_footprint_row_merge(0.245, minimum, 0), 100);
+        assert_eq!(footprint_row_merge(0.257, minimum), 50);
+        // 50 ticks are 12.85 px, inside the deadband: the 10.0 rows stay.
+        assert_eq!(settled_footprint_row_merge(0.257, minimum, 100), 100);
+        // Only a finer row clear of the deadband (>= 14.5 px) is taken.
+        assert_eq!(settled_footprint_row_merge(0.3, minimum, 100), 50);
+        // Compression steps coarser as soon as the current row is too short.
+        assert_eq!(settled_footprint_row_merge(0.24, minimum, 50), 100);
+        // A scale oscillating across the boundary never flips the rows.
+        let mut merge = 100;
+        for step in 0..40 {
+            let row_px = if step % 2 == 0 { 0.247 } else { 0.262 };
+            merge = settled_footprint_row_merge(row_px, minimum, merge);
+            assert_eq!(merge, 100, "step {step}");
+        }
+        assert_eq!(settled_footprint_row_merge(f64::NAN, minimum, 100), 1);
     }
 
     #[test]

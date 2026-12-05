@@ -30,7 +30,7 @@ use crate::style::{
     DARK_TEXT_DEFAULT_CSS, DARK_TEXT_SECONDARY_CSS, DEFAULT_BORDER_DIVIDER_CSS,
     DEFAULT_BORDER_PRIMARY_CSS, DEFAULT_CROSSHAIR_CSS, DEFAULT_CROSSHAIR_LABEL_CSS,
     DEFAULT_NEGATIVE_CSS, DEFAULT_POSITIVE_CSS, DEFAULT_SEPARATOR_HOVER_CSS,
-    DEFAULT_SURFACE_PRIMARY_CSS, DEFAULT_TEXT_DEFAULT_CSS, DEFAULT_TEXT_SECONDARY_CSS, FONT_SANS,
+    DEFAULT_SURFACE_PRIMARY_CSS, DEFAULT_TEXT_DEFAULT_CSS, DEFAULT_TEXT_SECONDARY_CSS,
     LIGHT_BORDER_DIVIDER_CSS, LIGHT_BORDER_PRIMARY_CSS, LIGHT_CROSSHAIR_CSS,
     LIGHT_CROSSHAIR_LABEL_CSS, LIGHT_NEGATIVE_CSS, LIGHT_POSITIVE_CSS, LIGHT_SEPARATOR_HOVER_CSS,
     LIGHT_SURFACE_PRIMARY_CSS, LIGHT_TEXT_DEFAULT_CSS, LIGHT_TEXT_SECONDARY_CSS,
@@ -165,8 +165,8 @@ fn axis_border_color() -> String {
     DEFAULT_BORDER_PRIMARY_CSS.into()
 }
 fn default_font_family() -> String {
-    // The design system's `--font-sans`; hosts that ship the face get it, others the fallback.
-    FONT_SANS.into()
+    // The chart ships no typeface: this is the operating system's UI font. Hosts set their own.
+    "system-ui, sans-serif".into()
 }
 
 /// `layout.background` — solid only for now (reference also has a vertical gradient variant).

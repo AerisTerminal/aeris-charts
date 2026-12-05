@@ -34,7 +34,7 @@ function count_color(png, target, tol = 10) {
   return n;
 }
 
-test("volume studies align sparse volume, repair history, and place volume in a separate pane", async ({ page }) => {
+test("volume aligns sparse volume, repairs history, and sits in a separate pane", async ({ page }) => {
   await page.goto("/");
   await wait_grid(page);
   const result = await page.evaluate(() => {
@@ -48,12 +48,8 @@ test("volume studies align sparse volume, repair history, and place volume in a 
       { time: start + 120, open: 13, high: 15, low: 11, close: 15 },
     ]);
     volume.set_data([{ time: start, value: 10 }, { time: start + 120, value: 30 }]);
-    const obv = chart.add_obv(source, volume);
-    const relative = chart.add_relative_volume(source, 2, volume);
-    const cmf = chart.add_cmf(source, 2, volume);
-    const mfi = chart.add_mfi(source, 2, volume);
     const [vol_hist, vol_ma] = chart.add_volume(source, 2, volume);
-    const studies = [obv, relative, cmf, mfi, vol_hist, vol_ma];
+    const studies = [vol_hist, vol_ma];
     const before = studies.map((output) => output.data().at(-1)?.value);
     volume.update({ time: start + 60, value: 20 });
     return {
@@ -66,21 +62,14 @@ test("volume studies align sparse volume, repair history, and place volume in a 
       volume_id: volume.id,
     };
   });
-  expect(result.kinds).toEqual(["obv", "relative_volume", "cmf", "mfi", "volume", "volume"]);
-  expect(result.volume_ids).toEqual(Array(6).fill(result.volume_id));
+  expect(result.kinds).toEqual(["volume", "volume"]);
+  expect(result.volume_ids).toEqual(Array(2).fill(result.volume_id));
   expect(result.volume_panes[0]).toBeGreaterThan(result.source_pane);
   expect(result.volume_panes[1]).toBe(result.volume_panes[0]);
-  expect(result.after[0] - result.before[0]).toBeCloseTo(20, 8);
-  expect(result.before[1]).toBeCloseTo(6, 8);
-  expect(result.after[1]).toBeCloseTo(2, 8);
-  expect(result.before[2]).toBeCloseTo(1, 8);
-  expect(result.after[2]).toBeCloseTo(0.8, 8);
-  expect(result.before[3]).toBeCloseTo(100, 8);
-  expect(result.after[3]).toBeCloseTo(100, 8);
-  expect(result.before[4]).toBe(30);
-  expect(result.after[4]).toBe(30);
-  expect(result.before[5]).toBeCloseTo(15, 8);
-  expect(result.after[5]).toBeCloseTo(25, 8);
+  expect(result.before[0]).toBe(30);
+  expect(result.after[0]).toBe(30);
+  expect(result.before[1]).toBeCloseTo(15, 8);
+  expect(result.after[1]).toBeCloseTo(25, 8);
 });
 
 test("indicator sources recover from empty, short, and retention-trimmed warm-up", async ({ page }) => {
