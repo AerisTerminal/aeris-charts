@@ -1429,9 +1429,14 @@ price-axis toggles and symbol title apply unchanged to a footprint chart. A part
 column's direction from the candle or bar series a Volume indicator was computed from, then from
 the primary bar and, where that row is whitespace, from the visible footprint bar in the same slot.
 A host that presents a footprint can therefore keep its OHLC bars in a hidden candle series as the
-Volume source, so every column keeps its direction. Footprint bars the tape does not cover stay
-empty rather than falling back to OHLC, and a volume column with no direction source keeps the
-series' solid color. Automatic rows (`ticks_per_row == 0`) keep levels at the
+Volume source, so every column keeps its direction. The same hidden series can be the footprint's
+history series (`set_footprint_history_series`, TypeScript `footprint_series_api.set_history_series`):
+the footprint frame then draws each of its visible OHLC rows that has no order-flow bar as a
+placeholder cluster (candle plus a `-` row grid in the active cell mode, no POC), autoscale merges
+that source's visible range, and the footprint layer's source generation includes the source's, so
+an OHLC update repaints it. Order flow is never inferred from OHLC; a footprint without a history
+series leaves uncovered slots empty. A volume column with no direction source keeps the series'
+solid color. Automatic rows (`ticks_per_row == 0`) keep levels at the
 instrument tick and merge them per frame in 1-2-5 steps into legible display rows, recomputing
 imbalances and POC on the merged rows at the configured text size; unmerged dense rows shrink cell
 text to an 8 px floor before dropping to cells. Footprint autoscale caps a stored row at 1.6 font

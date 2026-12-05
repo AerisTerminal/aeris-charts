@@ -91,23 +91,35 @@ an adjacent run at least `consecutive_levels` long is marked as a stacked bid or
 Horizontal and alternative imbalance modes are visual projections only; they cannot alter the stored
 bid/ask truth.
 
-The visual aggregation mode is independent of bar construction: hosts can request Bid × Ask, Total,
-Delta, profile-in-bar, volume-ladder, horizontal-imbalance, or bid/ask-histogram cells from the same
-data without rebuilding the tape. Every mode is painted by the shared frame (`cell_mode`):
+The visual aggregation mode is independent of bar construction: hosts pick one of six cell modes
+from the same data without rebuilding the tape. Every mode is painted by the shared frame
+(`cell_mode`) beside a thin OHLC candle of the bar:
 
-| Mode | Row presentation |
-| --- | --- |
-| `bid_ask` | Bid × Ask numbers against the center divider, with a per-row volume histogram on the right. |
-| `total` | One full-width total-volume bar from the left, tinted by the dominant side. |
-| `delta` | One full-width row diverging from the center by signed delta. |
-| `profile_in_bar` | A volume profile inside the bar: one total-volume bar per row from the left, split into bid, ask, and unclassified segments, with no wash on empty space. |
-| `volume_ladder` | Staggered Bid × Ask: the bid half is raised half a row, so each bid straddles the boundary with the ask one price above that the diagonal rule compares it with. |
-| `horizontal_imbalance` | Bid × Ask whose highlights compare bid and ask at the same price, using the configured ratio, minimum, and stack length. |
-| `bid_ask_histogram` | Ask (upper half) and bid (lower half) histogram bars on one left baseline and one shared scale, labeled `bid x ask`. |
+| Mode | Candle | Row presentation | POC |
+| --- | --- | --- | --- |
+| `volume_profile` | left | Total volume printed over a histogram proportional to the bar's peak row, tinted by the row's net delta sign. | filled |
+| `bid_ask_profile` (default) | centered | Bid number and histogram on the left growing away from the candle, ask on the right, one scale for both sides. | outlined |
+| `delta_profile` | left | Signed delta over a histogram proportional to the bar's largest absolute delta, tinted by sign. | outlined |
+| `delta_volume_split` | centered | Delta histogram and signed value on the left, total-volume histogram and value on the right. | outlined |
+| `bid_ask_box` | centered | The bid/ask layout as uniform full-width boxes whose shade climbs with volume; an empty side is the neutral tile. | outlined |
+| `volume_box` | left | The volume layout as uniform full-width boxes tinted by net delta, shaded by volume. | filled |
 
-All modes keep the same range strip, POC outline, LOD rules, and bar summary. The horizontal
-imbalance projection is computed per visible bar at frame time; it never rewrites the stored
-diagonal flags, which remain the values returned by `footprint_bar`.
+Outlined POCs span the whole row, including the candle between dual columns. Imbalanced bid/ask
+sides use the imbalance tint (a stacked run fills its column opaquely) and print in the strong
+weight; the single- and split-column modes print imbalanced rows in the strong weight. Every mode
+keeps the same LOD rules and bar summary.
+
+### OHLC-only history
+
+A tape usually covers less history than the host's candles. `set_footprint_history_series`
+(TypeScript `footprint_series_api.set_history_series`) links a candlestick or bar series, normally
+the hidden primary, to the footprint. Each visible row of that series whose logical slot has no
+footprint bar is presented as a placeholder cluster in the active mode: the candle, plus one row per
+display row from the bar's low to its high, every column a neutral tile printing a muted `-`, and a
+`Δ -` / `V -` summary. Placeholders never mark a POC, never infer order flow, and never enter
+footprint queries. Rows outside the pane are skipped, and a placeholder spanning more than 512
+display rows draws one tile per column. Autoscale includes the linked series' visible range, and
+an OHLC change to it repaints the footprint layer.
 
 ### Shared chart tape
 
@@ -125,27 +137,21 @@ Footprint geometry is constructed in `aeris_charts_engine` (`frame/footprint_geo
 ordinary backend-neutral primitives. Backends preserve the resulting order, clipping, alpha, text
 alignment, and pixel coordinates; no executor recalculates POC, delta, or imbalance.
 
-Each cluster takes 90% of its bar slot at every zoom. In the numbers-bar modes (`bid_ask`,
-`volume_ladder`, `horizontal_imbalance`) at readable density it paints, left to right:
+Each cluster takes 90% of its bar slot at every zoom. A 5 CSS px candle body (1 device px wick) in
+the bar-direction color sits on the cluster's left edge in single-column modes and at its center in
+dual-column modes, with a 2 px gap to the value columns. At readable density each row then paints
+its mode's fills, labels anchored at the candle side (left-aligned in single columns, right-aligned
+in the left column of dual modes), and the POC in `poc_color`. A label over its fill takes the
+higher-contrast glyph color; otherwise it uses the layout foreground. Numbers print on every cluster
+or none: if the widest visible value does not fit the narrowest column, every cluster drops to cells.
 
-1. a 3 px range strip: one segment per price row from low to high in the bar-direction color,
-   keeping the cells' row gap so it reads as a dashed staircase rather than a candle. Only rows
-   inside the pane draw;
-2. the `bid × ask` numbers on a per-row tile behind the numbers only, so the histogram stays on
-   the chart surface. The tile is `--surface-secondary` in both themes. Bids are right-aligned and asks left-aligned against the center divider. A single
-   imbalance tints its half cell; a stacked run fills it opaquely. Both print in the strong weight
-   in the higher-contrast glyph color;
-3. a per-row total-volume histogram on the right (26% of the cell area) in the dominant side's
-   hue, on one baseline and one scale per bar; and
-4. the POC outlined in `poc_color`.
-
-The other modes keep the strip and POC and replace the numbers and histogram as
-listed above. Each footprint series emits its fills first, then outlines, then text. Clusters never
+Each footprint series emits its fills first, then outlines, then text. Clusters never
 overlap, so the pixels are unchanged, and batching executors draw a series in a few calls instead
 of one per alternating fill and number (the WebGPU demo frame dropped from 402 to 19 draw calls).
 The sell (bid) side defaults to `--negative` (`#b95d6f`) and the buy (ask) side to `--positive`
-(`#55b891`), the market data pair in `style_tokens.json`. The POC defaults to the
-`warning` token `#ff6900`, which both themes share. Unhighlighted numbers follow the layout
+(`#55b891`), the market data pair in `style_tokens.json`. The POC defaults to yellow `#e8c51a`
+(`DEFAULT_POC_RGB`) in both themes; the platform palette has no yellow token, and the POC needs a hue
+distinct from both sides and the warning orange. Unhighlighted numbers follow the layout
 foreground and retokenize on theme changes. Whole volumes below 100K print
 exactly; larger and fractional volumes use compact forms (`1.5K`, `2.5M`).
 
@@ -162,20 +168,20 @@ default matches the description above:
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `cell_color` | `null` (theme tile) | Tile behind the printed numbers. |
+| `cell_color` | `null` (theme tile) | Empty boxes and placeholder cells. |
 | `text_color` | `null` (layout foreground) | Unhighlighted cell numbers. |
 | `summary_text_color` | `null` (cell text color) | Summary `V` line. |
-| `unclassified_color` | `null` (cell text color) | Unclassified volume in `profile_in_bar`. |
-| `range_up_color`, `range_down_color` | `null` (`ask_color`, `bid_color`) | Range strip of up and down bars. |
-| `histogram_opacity` | 170/255 | Per-row volume histogram, 0-1. |
+| `unclassified_color` | `null` (cell text color) | Volume rows whose net delta is zero. |
+| `range_up_color`, `range_down_color` | `null` (`ask_color`, `bid_color`) | Candle of up and down bars. |
+| `histogram_opacity` | 170/255 | Row histograms and the peak box shade, 0-1. |
 | `imbalance_opacity` | 150/255 | Single-imbalance tint, 0-1; stacked runs stay opaque. |
 | `text_weight` | 500 | Plain numbers and the summary `V` line, 100-900. |
 | `strong_text_weight` | 700 | Imbalanced numbers and the summary `Δ` line, 100-900. |
 | `font_family` | `null` (layout font) | Every footprint glyph. |
-| `poc_width` | 1 | POC outline thickness in CSS px, 1-4. |
-| `show_poc` | true | POC outline, and the POC marker in Summary LOD. |
+| `poc_width` | 1 | POC outline thickness in CSS px, 1-4 (outlined modes). |
+| `show_poc` | true | POC fill or outline, and the POC marker in Summary LOD. |
 | `show_imbalances` | true | Imbalance tints and strong weight; imbalance data is unaffected. |
-| `show_range_strip` | true | Range strip; its space stays reserved. |
+| `show_range_strip` | true | Cluster candle; its space stays reserved. |
 
 Out-of-range values reject the whole options update.
 
@@ -187,15 +193,15 @@ stored rows in 1-2-5 steps until the configured size fits.
 
 LOD is selected once per frame from bar spacing and row height, so every cluster shares a layout:
 
-- **Detailed:** bar spacing of at least 48 CSS px and legible rows. Zooming out drops the histogram
-  first, then the numbers, so a printed value is never truncated.
-- **Cells:** bar spacing of at least 8 CSS px and rows of at least 2 device px: the strip, one
-  histogram row per level spanning the cell area (imbalanced rows opaque in the imbalance color),
-  and the POC, without glyphs.
-- **Summary:** one delta-colored range body plus POC marker per bar.
+- **Detailed:** bar spacing of at least 48 CSS px, legible rows, and columns wide enough for the
+  widest visible value, so a printed value is never truncated.
+- **Cells:** bar spacing of at least 8 CSS px and rows of at least 2 device px: the candle and the
+  mode's row fills
+  and POC, without glyphs.
+- **Summary:** one candle across the cluster width per bar, plus a POC marker on order-flow bars.
 
 Frame work is bounded to the visible logical range. At the densest zoom, Summary mode is already one
-body and one POC marker per visible bar; hidden text does not enter the draw list or text atlas.
+candle and one POC marker per visible bar; hidden text does not enter the draw list or text atlas.
 Every backend therefore receives exactly the same chosen LOD.
 
 ## 5. Storage, invalidation, and recovery

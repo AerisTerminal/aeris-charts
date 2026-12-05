@@ -8,10 +8,15 @@ use std::collections::HashMap;
 
 use aeris_charts_core::model::data_layer::{SeriesId, SeriesIdError};
 use aeris_charts_core::model::data_validation::{MAX_SAFE_VALUE, MIN_SAFE_VALUE};
-use aeris_charts_core::style::{DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_WARNING_RGB};
+use aeris_charts_core::style::{DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB};
 use aeris_charts_render::color::Color;
 
 use crate::{ChartEngine, PriceFormatKind, SeriesEntry, SeriesKind, SeriesPriceFormat};
+
+/// Default point-of-control yellow, shared by both themes. The platform palette has no yellow
+/// token; the POC needs a hue distinct from the bid/ask pair and the warning orange so the
+/// heaviest row reads at a glance in every cell mode.
+pub const DEFAULT_POC_RGB: (u8, u8, u8) = (0xe8, 0xc5, 0x1a);
 
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const REPLAY_CHECKPOINT_INTERVAL: usize = 1_024;
@@ -196,27 +201,42 @@ impl FootprintAggregationOptions {
 }
 
 /// How each footprint row is painted. Every mode reads the same stored bar; none rebuilds the
-/// tape or changes the stored bid/ask, delta, POC, or diagonal imbalance truth.
+/// tape or changes the stored bid/ask, delta, POC, or diagonal imbalance truth. Every mode draws a
+/// thin OHLC candle beside its rows, on the left for single-column modes and centered between
+/// the two columns of dual-column modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FootprintCellMode {
-    /// Bid and ask halves with volume bars growing outward from the center divider.
+    /// Left candle; one total-volume histogram per row tinted by row delta, POC filled.
+    VolumeProfile,
+    /// Centered candle; bid histogram and number on the left, ask on the right, POC outlined.
     #[default]
-    BidAsk,
-    /// One full-width total-volume row tinted by the dominant side.
-    Total,
-    /// One full-width row diverging from the center by signed delta.
-    Delta,
-    /// A volume profile inside the bar: one total-volume bar per row from the cluster's left
-    /// edge, split into bid, ask, and unclassified segments, with no wash on empty space.
-    ProfileInBar,
-    /// Staggered bid × ask ladder: the bid half is raised half a row, so each bid straddles the
-    /// boundary with the ask one price above that the diagonal imbalance rule compares it with.
-    VolumeLadder,
-    /// Bid × ask whose imbalance highlights compare bid and ask at the same price.
-    HorizontalImbalance,
-    /// Ask and bid histogram bars stacked in each row on one left baseline and one shared scale.
-    BidAskHistogram,
+    BidAskProfile,
+    /// Left candle; one signed-delta histogram per row tinted by sign, POC outlined.
+    DeltaProfile,
+    /// Centered candle; delta histogram on the left, total-volume histogram on the right.
+    DeltaVolumeSplit,
+    /// Centered candle; full-width bid and ask boxes shaded by volume, POC outlined.
+    BidAskBox,
+    /// Left candle; one full-width box per row tinted by net delta, POC filled.
+    VolumeBox,
+}
+
+impl FootprintCellMode {
+    /// Modes that print two values per row on either side of a centered candle.
+    #[must_use]
+    pub const fn is_dual_column(self) -> bool {
+        matches!(
+            self,
+            Self::BidAskProfile | Self::DeltaVolumeSplit | Self::BidAskBox
+        )
+    }
+
+    /// Modes whose rows are uniform full-width boxes rather than proportional histograms.
+    #[must_use]
+    pub const fn is_box(self) -> bool {
+        matches!(self, Self::BidAskBox | Self::VolumeBox)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,7 +252,8 @@ pub struct FootprintVisualOptions {
     /// Tile behind the printed numbers. `None` follows the theme (the raised tile tone in light,
     /// `--surface-secondary` in dark) and retokenizes on theme changes.
     pub cell_color: Option<Color>,
-    /// Point-of-control outline. Defaults to the warning token, which both themes share.
+    /// Point of control: the filled row of the volume modes and the row outline of the others.
+    /// Defaults to [`DEFAULT_POC_RGB`] yellow in both themes.
     pub poc_color: Color,
     pub stacked_bid_color: Color,
     pub stacked_ask_color: Color,
@@ -240,17 +261,18 @@ pub struct FootprintVisualOptions {
     pub show_bar_summary: bool,
     /// Merge stored rows into display rows that stay legible at the current zoom.
     pub adaptive_rows: bool,
-    /// Opacity of the per-row volume histogram, 0-1.
+    /// Opacity of the row histograms and the peak box shade, 0-1.
     pub histogram_opacity: f64,
-    /// Opacity of a single imbalance's cell tint, 0-1. Stacked runs stay opaque.
+    /// Opacity of a single imbalance's bid/ask tint, 0-1. Stacked runs stay opaque.
     pub imbalance_opacity: f64,
-    /// Range strip of a bar that closed at or above its open. `None` follows `ask_color`.
+    /// Cluster candle of a bar that closed at or above its open. `None` follows `ask_color`.
     pub range_up_color: Option<Color>,
-    /// Range strip of a bar that closed below its open. `None` follows `bid_color`.
+    /// Cluster candle of a bar that closed below its open. `None` follows `bid_color`.
     pub range_down_color: Option<Color>,
     /// Volume line of the bar summary. `None` follows the cell text color.
     pub summary_text_color: Option<Color>,
-    /// Unclassified volume in the profile mode. `None` follows the cell text color.
+    /// Rows of the volume modes whose volume carries no net delta. `None` follows the cell text
+    /// color.
     pub unclassified_color: Option<Color>,
     /// Weight of plain cell numbers and the summary volume line, 100-900.
     pub text_weight: u16,
@@ -264,7 +286,7 @@ pub struct FootprintVisualOptions {
     pub show_poc: bool,
     /// Tint imbalanced cells and print them in the strong weight. Imbalance data is unaffected.
     pub show_imbalances: bool,
-    /// Draw the traded-range strip on each cluster's left edge.
+    /// Draw each cluster's thin OHLC candle; its space stays reserved when off.
     pub show_range_strip: bool,
     /// Extend untested completed bar POCs rightward as dashed lines until price revisits them.
     pub show_naked_pocs: bool,
@@ -289,7 +311,7 @@ impl Default for FootprintVisualOptions {
             DEFAULT_NEGATIVE_RGB.2,
         );
         Self {
-            cell_mode: FootprintCellMode::BidAsk,
+            cell_mode: FootprintCellMode::BidAskProfile,
             font_size: 10.0,
             bid_color: sell,
             ask_color: buy,
@@ -297,11 +319,7 @@ impl Default for FootprintVisualOptions {
             negative_delta_color: sell,
             text_color: None,
             cell_color: None,
-            poc_color: Color::rgb(
-                DEFAULT_WARNING_RGB.0,
-                DEFAULT_WARNING_RGB.1,
-                DEFAULT_WARNING_RGB.2,
-            ),
+            poc_color: Color::rgb(DEFAULT_POC_RGB.0, DEFAULT_POC_RGB.1, DEFAULT_POC_RGB.2),
             stacked_bid_color: sell,
             stacked_ask_color: buy,
             show_bar_summary: true,
@@ -824,6 +842,9 @@ fn bar_bytes(bar: &FootprintBar) -> usize {
 pub(crate) struct FootprintSeriesState {
     pub trade_stream_id: u64,
     pub visual: FootprintVisualOptions,
+    /// Candlestick or OHLC bar series whose rows the footprint presents as placeholder clusters
+    /// wherever it has no order-flow bar, so OHLC-only history keeps the footprint structure.
+    pub history_series: Option<SeriesId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2347,19 +2368,58 @@ impl ChartEngine {
             .and_then(|series| series.footprint.as_ref())
             .map(|state| state.trade_stream_id)
             .ok_or(FootprintError::UnknownSeries(id))?;
-        self.series_entry_mut(id)
+        let state = self
+            .series_entry_mut(id)
             .and_then(|series| series.footprint.as_mut())
-            .ok_or(FootprintError::UnknownSeries(id))?
-            .clone_from(&FootprintSeriesState {
-                trade_stream_id: stream_id,
-                visual,
-            });
+            .ok_or(FootprintError::UnknownSeries(id))?;
+        state.trade_stream_id = stream_id;
+        state.visual = visual;
         self.install_footprint_bars_projection(id, aggregation, &bars)?;
         self.invalidate_frame_series(id);
         if previous_stream_id != stream_id {
             self.prune_trade_stream_if_unused(previous_stream_id);
         }
         Ok(())
+    }
+
+    /// Present `source`'s OHLC rows as placeholder clusters wherever footprint `id` has no
+    /// order-flow bar: the candle plus an empty row grid over the bar's range in the active cell
+    /// mode, so history older than the trade tape stays structurally continuous. `source` must be
+    /// a candlestick or OHLC bar series; it is usually the hidden primary series the footprint
+    /// replaces. `None` detaches it. The link ends by itself when `source` is removed.
+    pub fn set_footprint_history_series(
+        &mut self,
+        id: SeriesId,
+        source: Option<SeriesId>,
+    ) -> Result<(), FootprintError> {
+        self.validate_series_id(id).map_err(series_error)?;
+        if let Some(source) = source {
+            self.validate_series_id(source).map_err(series_error)?;
+            if source == id
+                || !self.series_entry(source).is_some_and(|series| {
+                    matches!(series.kind, SeriesKind::Candlestick | SeriesKind::Bar)
+                })
+            {
+                return Err(FootprintError::UnsupportedTradeBarSeries(source));
+            }
+        }
+        let state = self
+            .series_entry_mut(id)
+            .and_then(|series| series.footprint.as_mut())
+            .ok_or(FootprintError::UnknownSeries(id))?;
+        if state.history_series != source {
+            state.history_series = source;
+            self.invalidate_frame_series(id);
+        }
+        Ok(())
+    }
+
+    /// The live candlestick or OHLC bar series footprint `id` presents as placeholder history.
+    pub fn footprint_history_series(&self, id: SeriesId) -> Option<SeriesId> {
+        let source = self.series_entry(id)?.footprint.as_ref()?.history_series?;
+        self.series_entry(source)
+            .is_some_and(|series| matches!(series.kind, SeriesKind::Candlestick | SeriesKind::Bar))
+            .then_some(source)
     }
 
     /// Bind an ordinary candlestick or OHLC bar presentation to the canonical bars derived from
@@ -2714,9 +2774,14 @@ impl ChartEngine {
             .ok_or(FootprintError::UnknownSeries(id))?;
         series.kind = SeriesKind::Footprint;
         series.feature = None;
+        let history_series = series
+            .footprint
+            .as_ref()
+            .and_then(|state| state.history_series);
         series.footprint = Some(FootprintSeriesState {
             trade_stream_id: stream_id,
             visual: options.visual,
+            history_series,
         });
         series.price_format = footprint_price_format(options.aggregation.tick_size);
         series.custom_frame = Default::default();
@@ -2813,14 +2878,12 @@ impl ChartEngine {
         let series = self
             .series_entry_mut(id)
             .expect("validated footprint series");
-        series
+        let state = series
             .footprint
             .as_mut()
-            .expect("validated footprint series")
-            .clone_from(&FootprintSeriesState {
-                trade_stream_id: stream_id,
-                visual: options.visual,
-            });
+            .expect("validated footprint series");
+        state.trade_stream_id = stream_id;
+        state.visual = options.visual;
         series.price_format = footprint_price_format(options.aggregation.tick_size);
         self.adopt_scale_price_format(id);
         self.install_footprint_bars_projection(id, aggregation, &bars)?;
@@ -3721,33 +3784,6 @@ fn recompute_bar_derived(bar: &mut FootprintBar, options: FootprintImbalanceOpti
     }
 }
 
-/// Display copy of `bar` whose imbalance flags compare bid and ask at the same price (ask at `p`
-/// against bid at `p`) with the configured ratio, minimum, and stack length. The stored diagonal
-/// flags stay the bar's truth; only the horizontal-imbalance cell mode paints this projection.
-pub(crate) fn horizontal_imbalance_bar(
-    bar: &FootprintBar,
-    options: FootprintImbalanceOptions,
-) -> FootprintBar {
-    let mut projected = bar.clone();
-    for level in &mut projected.levels {
-        level.ask_imbalance = dominant(level.ask_volume, level.bid_volume, options);
-        level.bid_imbalance = dominant(level.bid_volume, level.ask_volume, options);
-        level.stacked_ask_imbalance = false;
-        level.stacked_bid_imbalance = false;
-    }
-    mark_stacks(
-        &mut projected.levels,
-        options.consecutive_levels as usize,
-        true,
-    );
-    mark_stacks(
-        &mut projected.levels,
-        options.consecutive_levels as usize,
-        false,
-    );
-    projected
-}
-
 fn dominant(value: f64, opposite: f64, options: FootprintImbalanceOptions) -> bool {
     value >= options.minimum_volume && (opposite == 0.0 || value / opposite >= options.ratio)
 }
@@ -3847,13 +3883,10 @@ mod tests {
         }
         assert_eq!(
             visual.poc_color,
-            Color::rgb(
-                DEFAULT_WARNING_RGB.0,
-                DEFAULT_WARNING_RGB.1,
-                DEFAULT_WARNING_RGB.2
-            ),
-            "the POC outline uses the warning token"
+            Color::rgb(DEFAULT_POC_RGB.0, DEFAULT_POC_RGB.1, DEFAULT_POC_RGB.2),
+            "the POC is yellow in both themes"
         );
+        assert_eq!(visual.cell_mode, FootprintCellMode::BidAskProfile);
         assert_eq!(visual.text_color, None);
     }
 
@@ -5105,6 +5138,7 @@ mod tests {
         };
         let stacked_ask = visual.stacked_ask_color;
         let up = visual.ask_color.solid();
+        let visual_bid = visual.bid_color;
         chart
             .configure_footprint_series(
                 0,
@@ -5207,12 +5241,8 @@ mod tests {
         });
         assert_eq!(under, Some(stacked_ask.solid()));
         assert_eq!(color, stacked_ask.solid().contrast_srgb());
-        // POC outlines its row in the warning token without covering the numbers.
-        let poc = Color::rgb(
-            DEFAULT_WARNING_RGB.0,
-            DEFAULT_WARNING_RGB.1,
-            DEFAULT_WARNING_RGB.2,
-        );
+        // POC outlines its row in yellow without covering the numbers.
+        let poc = Color::rgb(DEFAULT_POC_RGB.0, DEFAULT_POC_RGB.1, DEFAULT_POC_RGB.2);
         let poc_outline = |prims: &[Prim]| {
             prims.iter().any(|primitive| {
                 matches!(primitive, Prim::RoundRect { fill, border_color, border_width, .. }
@@ -5220,30 +5250,48 @@ mod tests {
             })
         };
         assert!(poc_outline(&prims));
-        // The range strip on the cluster's left edge steps with the rows: one 3px segment per
-        // price row in the direction color, separated by the row gap, so it reads dashed.
-        let mut strip = prims
+        // A thin OHLC candle sits between the bid and ask columns: a 1px wick from high to low
+        // centered on a 5px body from open to close, in the bar-direction color.
+        let candle = prims
             .iter()
             .filter_map(|primitive| match primitive {
-                Prim::Rect { rect, color } if *color == up && rect.w == 3 => Some(*rect),
+                Prim::Rect { rect, color } if *color == up => Some(*rect),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        strip.sort_by_key(|rect| rect.y);
-        assert_eq!(strip.len(), 3, "one segment per row, {strip:?}");
-        assert!(strip.iter().all(|rect| rect.x == strip[0].x));
-        for pair in strip.windows(2) {
-            assert_eq!(pair[0].y + pair[0].h + 1, pair[1].y, "{strip:?}");
-        }
-        // The volume histogram sits right of the numbers in the dominant side's hue.
-        let numbers_right = texts
+        let wick = candle.iter().find(|rect| rect.w == 1).copied().unwrap();
+        let body = candle.iter().find(|rect| rect.w == 5).copied().unwrap();
+        assert_eq!(wick.x, body.x + 2, "{candle:?}");
+        assert!(wick.h >= body.h && wick.y <= body.y, "{candle:?}");
+        let bid_text_x = texts
             .iter()
+            .filter(|(.., align, _)| *align == TextAlign::Right)
             .map(|(x, ..)| *x)
             .fold(f32::NEG_INFINITY, f32::max);
-        assert!(prims.iter().any(|primitive| {
-            matches!(primitive, Prim::Rect { rect, color }
-                if color.a() == crate::frame::HISTOGRAM_ALPHA && rect.x as f32 > numbers_right)
-        }));
+        let ask_text_x = texts
+            .iter()
+            .filter(|(.., align, _)| *align == TextAlign::Left)
+            .map(|(x, ..)| *x)
+            .fold(f32::INFINITY, f32::min);
+        assert!(bid_text_x < body.x as f32 && (body.x + body.w) as f32 <= ask_text_x);
+        // Bid histograms grow leftward from the candle and ask histograms rightward from it.
+        let bid_bars = prims
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Prim::Rect { rect, color }
+                    if color.a() == crate::frame::HISTOGRAM_ALPHA
+                        && (color.r(), color.g(), color.b())
+                            == (visual_bid.r(), visual_bid.g(), visual_bid.b()) =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(!bid_bars.is_empty());
+        let bid_edge = bid_bars[0].x + bid_bars[0].w;
+        assert!(bid_bars.iter().all(|rect| rect.x + rect.w == bid_edge));
+        assert!(bid_edge < body.x, "{bid_bars:?} {body:?}");
 
         chart.set_theme(crate::ChartTheme::Light);
         let light_foreground = Color::parse_css(&chart.options.get().layout.text_color).unwrap();
@@ -5352,13 +5400,12 @@ mod tests {
             frame.panes[0].main[segment].to_vec()
         };
         let modes = [
-            FootprintCellMode::BidAsk,
-            FootprintCellMode::Total,
-            FootprintCellMode::Delta,
-            FootprintCellMode::ProfileInBar,
-            FootprintCellMode::VolumeLadder,
-            FootprintCellMode::HorizontalImbalance,
-            FootprintCellMode::BidAskHistogram,
+            FootprintCellMode::VolumeProfile,
+            FootprintCellMode::BidAskProfile,
+            FootprintCellMode::DeltaProfile,
+            FootprintCellMode::DeltaVolumeSplit,
+            FootprintCellMode::BidAskBox,
+            FootprintCellMode::VolumeBox,
         ];
         let painted = modes.map(&mut paint);
         for (left, left_prims) in painted.iter().enumerate() {
@@ -5373,6 +5420,7 @@ mod tests {
         }
         assert_eq!(chart.footprint_bar(0, 0).unwrap(), stored);
 
+        let poc = base.poc_color.solid();
         let rects = |prims: &[Prim]| {
             prims
                 .iter()
@@ -5386,102 +5434,260 @@ mod tests {
             prims
                 .iter()
                 .filter_map(|primitive| match primitive {
-                    Prim::Text { text, .. } => Some(text.clone()),
+                    Prim::Text { text, align, .. } => Some((text.clone(), *align)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
         };
+        let has_text = |prims: &[Prim], wanted: &str, align: TextAlign| {
+            texts(prims).contains(&(wanted.to_string(), align))
+        };
         let same_rgb = |color: Color, base: Color| {
             (color.r(), color.g(), color.b()) == (base.r(), base.g(), base.b())
         };
-        let single_imbalance = |color: Color| {
-            Color::rgba(
-                color.r(),
-                color.g(),
-                color.b(),
-                crate::frame::SINGLE_IMBALANCE_ALPHA,
-            )
+        let outlined = |prims: &[Prim]| {
+            prims.iter().any(|primitive| {
+                matches!(primitive, Prim::RoundRect { fill, border_color, .. }
+                    if fill.a() == 0 && *border_color == poc)
+            })
         };
-        let [bid_ask, _, _, profile, ladder, horizontal, histogram] = &painted;
+        let filled = |prims: &[Prim]| rects(prims).iter().any(|(_, color)| *color == poc);
+        // Value fills of one hue, ignoring the candle (which is opaque).
+        let hue_rects = |prims: &[Prim], hue: Color| {
+            rects(prims)
+                .into_iter()
+                .filter(|(_, color)| same_rgb(*color, hue) && color.a() < u8::MAX)
+                .map(|(rect, _)| rect)
+                .collect::<Vec<_>>()
+        };
+        let [volume, bid_ask, delta, split, bid_ask_box, volume_box] = &painted;
 
-        // Diagonal truth has no imbalance; the horizontal projection marks bid at 100 and ask at
-        // 102 as single (unstacked) imbalances.
-        let has_color =
-            |prims: &[Prim], wanted: Color| rects(prims).iter().any(|(_, color)| *color == wanted);
-        let ask_single = single_imbalance(base.stacked_ask_color);
-        let bid_single = single_imbalance(base.stacked_bid_color);
-        assert!(!has_color(bid_ask, ask_single) && !has_color(bid_ask, bid_single));
-        assert!(has_color(horizontal, ask_single) && has_color(horizontal, bid_single));
-        assert!(!has_color(horizontal, base.stacked_bid_color.solid()));
+        // Volume Profile: totals left-aligned on delta-tinted histograms; the POC row is filled.
+        for total in ["30", "70", "50"] {
+            assert!(
+                has_text(volume, total, TextAlign::Left),
+                "{:?}",
+                texts(volume)
+            );
+        }
+        assert!(filled(volume) && !outlined(volume));
+        let sell_rows = hue_rects(volume, base.negative_delta_color);
+        let buy_rows = hue_rects(volume, base.positive_delta_color);
+        assert_eq!(
+            (sell_rows.len(), buy_rows.len()),
+            (1, 1),
+            "{:?}",
+            rects(volume)
+        );
+        assert_eq!(sell_rows[0].x, buy_rows[0].x, "one left baseline");
+        assert!(sell_rows[0].w < buy_rows[0].w, "30 is shorter than 50");
 
-        // Profile-in-bar draws no wash, and the 101 row splits into adjacent bid then ask bars.
-        assert!(rects(profile).iter().all(|(_, color)| color.a() != 26));
-        let profile_rects = rects(profile);
-        let split_row = profile_rects.iter().any(|(bid_rect, bid_color)| {
-            same_rgb(*bid_color, base.bid_color)
-                && profile_rects.iter().any(|(ask_rect, ask_color)| {
-                    same_rgb(*ask_color, base.ask_color)
-                        && ask_rect.y == bid_rect.y
-                        && ask_rect.x == bid_rect.x + bid_rect.w
-                        && ask_rect.w > bid_rect.w
-                })
-        });
-        assert!(split_row, "{profile_rects:?}");
-        assert!(texts(profile).contains(&"70".to_string()));
+        // Bid/Ask Profile: bids right of the left column, asks left of the right one; an empty
+        // side prints 0; the POC row is outlined.
+        for (text, align) in [
+            ("30", TextAlign::Right),
+            ("0", TextAlign::Right),
+            ("40", TextAlign::Left),
+            ("50", TextAlign::Left),
+            ("0", TextAlign::Left),
+        ] {
+            assert!(has_text(bid_ask, text, align), "{:?}", texts(bid_ask));
+        }
+        assert!(outlined(bid_ask) && !filled(bid_ask));
 
-        // Bids print right-aligned (101, 100) and asks left-aligned (102, 101); screen y grows
-        // downward, so sorting puts the higher price first.
-        let side_ys = |prims: &[Prim], side: TextAlign| {
-            let mut ys = prims
+        // Delta Profile: signed deltas on sign-tinted histograms sized by |delta|.
+        for value in ["-30", "10", "50"] {
+            assert!(
+                has_text(delta, value, TextAlign::Left),
+                "{:?}",
+                texts(delta)
+            );
+        }
+        let mut positive = hue_rects(delta, base.positive_delta_color);
+        positive.sort_by_key(|rect| rect.w);
+        assert_eq!(positive.len(), 2);
+        assert!(
+            positive[0].w * 4 < positive[1].w * 2,
+            "10 against 50: {positive:?}"
+        );
+        assert!(outlined(delta));
+
+        // Delta / Volume split: delta on the left, total volume on the right.
+        assert!(has_text(split, "-30", TextAlign::Right));
+        assert!(has_text(split, "70", TextAlign::Left));
+        assert!(outlined(split));
+
+        // Boxes: every value cell of a column spans the column; size is carried by the shade.
+        let column_widths = |prims: &[Prim], hues: &[Color]| {
+            let mut widths = hues
                 .iter()
-                .filter_map(|primitive| match primitive {
-                    Prim::Text { y, align, .. } if *align == side => Some(*y),
-                    _ => None,
-                })
+                .flat_map(|hue| hue_rects(prims, *hue))
+                .map(|rect| (rect.x, rect.w))
                 .collect::<Vec<_>>();
-            ys.sort_by(f32::total_cmp);
-            ys
+            widths.sort_unstable();
+            widths.dedup();
+            widths
         };
-        let (bids, asks) = (
-            side_ys(bid_ask, TextAlign::Right),
-            side_ys(bid_ask, TextAlign::Left),
+        assert_eq!(
+            column_widths(bid_ask_box, &[base.bid_color, base.ask_color]).len(),
+            2,
+            "one box width per column"
         );
-        assert_eq!((bids.len(), asks.len()), (2, 2));
-        assert_eq!(bids[0], asks[1], "bid and ask of one row share its center");
-        // The ladder raises every bid half a row above its ask.
-        let (ladder_bids, ladder_asks) = (
-            side_ys(ladder, TextAlign::Right),
-            side_ys(ladder, TextAlign::Left),
+        assert!(has_text(bid_ask_box, "30", TextAlign::Right));
+        assert!(has_text(bid_ask_box, "50", TextAlign::Left));
+        assert!(outlined(bid_ask_box));
+        assert_eq!(
+            column_widths(
+                volume_box,
+                &[base.positive_delta_color, base.negative_delta_color]
+            )
+            .len(),
+            1
         );
-        let row = asks[1] - asks[0];
-        let raise = ladder_asks[1] - ladder_bids[0];
-        assert!(
-            raise > 0.0 && (raise - row / 2.0).abs() <= 1.0,
-            "{raise} vs {row}"
-        );
-        assert_eq!(ladder_asks, asks);
-        // Numbers bars carry a histogram on the right; the bare surface carries no wash.
-        assert!(
-            rects(bid_ask)
-                .iter()
-                .any(|(_, color)| color.a() == crate::frame::HISTOGRAM_ALPHA)
-        );
-        assert!(rects(bid_ask).iter().all(|(_, color)| color.a() != 26));
+        let box_alpha = |prims: &[Prim], hue: Color| {
+            rects(prims)
+                .into_iter()
+                .filter(|(_, color)| same_rgb(*color, hue) && color.a() < u8::MAX)
+                .map(|(_, color)| color.a())
+                .collect::<Vec<_>>()
+        };
+        let buy_alphas = box_alpha(volume_box, base.positive_delta_color);
+        let sell_alphas = box_alpha(volume_box, base.negative_delta_color);
+        assert!(buy_alphas[0] > sell_alphas[0], "50 shades heavier than 30");
+        assert!(filled(volume_box) && !outlined(volume_box));
+    }
 
-        // The histogram stacks ask above bid on one left baseline and one shared scale.
-        let histogram_rects = rects(histogram);
-        assert!(histogram_rects.iter().all(|(_, color)| color.a() != 26));
-        let stacked_pair = histogram_rects.iter().any(|(ask_rect, ask_color)| {
-            same_rgb(*ask_color, base.ask_color)
-                && histogram_rects.iter().any(|(bid_rect, bid_color)| {
-                    same_rgb(*bid_color, base.bid_color)
-                        && bid_rect.x == ask_rect.x
-                        && bid_rect.y == ask_rect.y + ask_rect.h
-                        && bid_rect.w < ask_rect.w
+    #[test]
+    fn ohlc_only_history_draws_placeholder_clusters_in_every_cell_mode() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        // Three OHLC-only minutes, then one minute that also has order flow.
+        let times = [0.0, 60.0, 120.0, 180.0];
+        chart
+            .set_series_data(0, &times, &[100.0; 4], &[103.0; 4], &[99.0; 4], &[102.0; 4])
+            .unwrap();
+        chart.convert_series_kind(0, SeriesKind::Candlestick);
+        let footprint = chart
+            .add_footprint_series(FootprintSeriesOptions {
+                aggregation: FootprintAggregationOptions {
+                    tick_size: 1.0,
+                    ticks_per_row: 1,
+                    bars: FootprintBarAggregation::Time {
+                        interval_micros: 60_000_000,
+                        anchor_micros: 0,
+                    },
+                    ..FootprintAggregationOptions::default()
+                },
+                visual: FootprintVisualOptions {
+                    font_size: 9.0,
+                    ..FootprintVisualOptions::default()
+                },
+            })
+            .unwrap();
+        chart
+            .set_footprint_trades(
+                footprint,
+                vec![
+                    trade(180_000_001, 100.0, 8.0, AggressorSide::Sell),
+                    trade(180_000_002, 100.0, 8.0, AggressorSide::Buy),
+                    trade(180_000_003, 101.0, 9.0, AggressorSide::Buy),
+                    trade(180_000_004, 101.0, 9.0, AggressorSide::Sell),
+                ],
+            )
+            .unwrap();
+        chart.set_series_visible(0, false);
+        chart.time_scale.set_width(800.0);
+        chart.fit_content();
+        chart.set_bar_spacing(120.0);
+        let footprint_prims = |chart: &mut ChartEngine| {
+            let frame = chart.build_frame();
+            let segment = chart
+                .frame_series_segments(0)
+                .iter()
+                .find(|segment| segment.series_id == Some(footprint))
+                .map(|segment| segment.start..segment.end)
+                .unwrap();
+            frame.panes[0].main[segment].to_vec()
+        };
+        let count_text = |prims: &[Prim], wanted: &str| {
+            prims
+                .iter()
+                .filter(|primitive| matches!(primitive, Prim::Text { text, .. } if text == wanted))
+                .count()
+        };
+        let up = FootprintVisualOptions::default().ask_color.solid();
+        let candle_rects = |prims: &[Prim]| {
+            prims
+                .iter()
+                .filter(|primitive| matches!(primitive, Prim::Rect { color, .. } if *color == up))
+                .count()
+        };
+
+        // Without a history source the OHLC-only minutes draw nothing.
+        let prims = footprint_prims(&mut chart);
+        assert_eq!(count_text(&prims, "-"), 0);
+        assert_eq!(candle_rects(&prims), 2, "only the live cluster's candle");
+
+        chart
+            .set_footprint_history_series(footprint, Some(0))
+            .unwrap();
+        assert_eq!(chart.footprint_history_series(footprint), Some(0));
+        let poc = FootprintVisualOptions::default().poc_color.solid();
+        for mode in [
+            FootprintCellMode::VolumeProfile,
+            FootprintCellMode::BidAskProfile,
+            FootprintCellMode::DeltaProfile,
+            FootprintCellMode::DeltaVolumeSplit,
+            FootprintCellMode::BidAskBox,
+            FootprintCellMode::VolumeBox,
+        ] {
+            let mut options = chart.footprint_series_options(footprint).unwrap();
+            options.visual.cell_mode = mode;
+            chart
+                .apply_footprint_series_options(footprint, options)
+                .unwrap();
+            let prims = footprint_prims(&mut chart);
+            // Rows 99..=103 of each of the three history minutes print `-` in every column.
+            let columns = if mode.is_dual_column() { 2 } else { 1 };
+            assert_eq!(count_text(&prims, "-"), 3 * 5 * columns, "{mode:?}");
+            assert_eq!(count_text(&prims, "Δ -"), 3, "{mode:?} summary");
+            assert_eq!(
+                candle_rects(&prims),
+                4 * 2,
+                "{mode:?}: every minute keeps its candle"
+            );
+            let dashes_muted = prims.iter().all(|primitive| match primitive {
+                Prim::Text { text, color, .. } if text == "-" => {
+                    color.a() == crate::frame::PLACEHOLDER_TEXT_ALPHA
+                }
+                _ => true,
+            });
+            assert!(dashes_muted, "{mode:?}");
+            // Only the live cluster marks a POC.
+            let poc_marks = prims
+                .iter()
+                .filter(|primitive| match primitive {
+                    Prim::Rect { color, .. } => *color == poc,
+                    Prim::RoundRect { border_color, .. } => *border_color == poc,
+                    _ => false,
                 })
-        });
-        assert!(stacked_pair, "{histogram_rects:?}");
-        assert!(texts(histogram).contains(&"30 x 40".to_string()));
+                .count();
+            assert_eq!(poc_marks, 1, "{mode:?}");
+        }
+
+        // Zoomed out, history minutes keep a candle and no POC marker.
+        chart.set_bar_spacing(4.0);
+        let prims = footprint_prims(&mut chart);
+        assert_eq!(count_text(&prims, "-"), 0);
+        assert_eq!(candle_rects(&prims), 8);
+
+        // Removing the source ends the link.
+        chart.remove_series(0);
+        assert_eq!(chart.footprint_history_series(footprint), None);
+        assert!(
+            chart
+                .set_footprint_history_series(footprint, Some(footprint))
+                .is_err()
+        );
     }
 
     #[test]
@@ -5547,15 +5753,15 @@ mod tests {
                             crate::frame::HISTOGRAM_ALPHA,
                         ) =>
                 {
-                    Some((rect.x, rect.w))
+                    Some((rect.x + rect.w, rect.w))
                 }
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(histogram.len(), 3, "one sell-dominant row per level");
         assert!(
-            histogram.iter().all(|(x, _)| *x == histogram[0].0),
-            "rows share one baseline"
+            histogram.iter().all(|(edge, _)| *edge == histogram[0].0),
+            "bid rows share one baseline at the candle"
         );
         let mut widths = histogram.iter().map(|(_, w)| *w).collect::<Vec<_>>();
         widths.sort_unstable();
@@ -5648,7 +5854,7 @@ mod tests {
     }
 
     #[test]
-    fn footprint_range_strip_draws_only_on_screen_rows() {
+    fn footprint_candle_spans_a_vast_range_with_bounded_primitives() {
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
         let visual = FootprintVisualOptions {
             show_bar_summary: false,
@@ -5668,8 +5874,8 @@ mod tests {
                 },
             )
             .unwrap();
-        // Two prints a hundred thousand rows apart: the strip spans the whole traded range, but
-        // only the rows inside the zoomed pane may cost a primitive.
+        // Two prints a hundred thousand rows apart: the candle spans the whole traded range in
+        // two primitives, and only traded rows cost cells.
         chart
             .set_footprint_trades(
                 0,
@@ -5692,11 +5898,13 @@ mod tests {
             .iter()
             .find(|segment| segment.series_id == Some(0))
             .unwrap();
-        let strip = frame.panes[0].main[segment.start..segment.end]
+        let prims = &frame.panes[0].main[segment.start..segment.end];
+        let candle = prims
             .iter()
-            .filter(|primitive| matches!(primitive, Prim::Rect { rect, color } if *color == up && rect.w == 3))
+            .filter(|primitive| matches!(primitive, Prim::Rect { color, .. } if *color == up))
             .count();
-        assert!((25..=45).contains(&strip), "{strip} strip segments");
+        assert_eq!(candle, 2, "wick and body");
+        assert!(prims.len() < 16, "{} primitives", prims.len());
     }
 
     #[test]
@@ -5811,11 +6019,13 @@ mod tests {
                     },
                     visual: FootprintVisualOptions {
                         font_size: 9.0,
+                        cell_mode: FootprintCellMode::BidAskBox,
                         ..FootprintVisualOptions::default()
                     },
                 },
             )
             .unwrap();
+        // Every row prints on one side only, so each row has one empty box.
         chart
             .set_footprint_trades(
                 0,
@@ -5845,27 +6055,7 @@ mod tests {
                 matches!(primitive, Prim::Rect { color, .. } if *color == Color::rgb(r, g, b))
             })
             .count();
-        assert_eq!(tiles, 5, "one secondary-surface tile per traded row");
-        for (tile_left, tile_right, tile_y) in
-            prims.iter().filter_map(|primitive| match primitive {
-                Prim::Rect { rect, color } if *color == Color::rgb(r, g, b) => {
-                    Some((rect.x, rect.x + rect.w, rect.y))
-                }
-                _ => None,
-            })
-        {
-            assert!(
-                !prims.iter().any(|primitive| matches!(primitive,
-                    Prim::Rect { rect, color } if color.a() == crate::frame::HISTOGRAM_ALPHA
-                        && rect.y == tile_y && (tile_left..tile_right).contains(&rect.x))),
-                "the tile backs the numbers only, never the volume histogram"
-            );
-        }
-        assert!(
-            prims.iter().any(|primitive| matches!(primitive,
-                Prim::Rect { color, .. } if color.a() == crate::frame::HISTOGRAM_ALPHA)),
-            "the histogram draws beside the tiles"
-        );
+        assert_eq!(tiles, 5, "one neutral tile per empty bid or ask box");
         let first_text = prims
             .iter()
             .position(|primitive| matches!(primitive, Prim::Text { .. }))
@@ -6102,9 +6292,9 @@ mod tests {
         );
         assert!(
             !prims.iter().any(
-                // The 3px range strip shares the up color; only cells count here.
+                // The 5px candle body shares the up color; only cells count here.
                 |primitive| matches!(primitive, Prim::Rect { rect, color }
-                    if *color == stacked_ask.solid() && rect.w > 3)
+                    if *color == stacked_ask.solid() && rect.w > 5)
             ),
             "a run shorter than the stacked threshold must not use the stacked treatment"
         );
@@ -6192,8 +6382,8 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert!(
-            rect_colors.contains(&(3, red)),
-            "the up strip takes range_up_color"
+            rect_colors.contains(&(5, red)),
+            "the up candle takes range_up_color"
         );
         assert!(
             rect_colors
@@ -6247,20 +6437,21 @@ mod tests {
                 .any(|(text, _, _, weight)| text.starts_with('Δ') && *weight == 800)
         );
 
+        // Volume rows take the delta hue at histogram_opacity; the POC row takes poc_color.
         restyle(&mut chart, &|visual| {
-            visual.cell_mode = FootprintCellMode::ProfileInBar;
-            visual.unclassified_color = Some(blue);
+            visual.cell_mode = FootprintCellMode::VolumeProfile;
+            visual.poc_color = blue;
         })
         .unwrap();
-        assert!(
-            frame_prims(&mut chart)
-                .iter()
-                .any(|primitive| matches!(primitive,
-            Prim::Rect { color, .. } if color.solid() == blue))
-        );
+        let sell = defaults.negative_delta_color;
+        let prims = frame_prims(&mut chart);
+        assert!(prims.iter().any(|primitive| matches!(primitive,
+            Prim::Rect { color, .. } if *color == blue)));
+        assert!(prims.iter().any(|primitive| matches!(primitive,
+            Prim::Rect { color, .. } if *color == Color::rgba(sell.r(), sell.g(), sell.b(), 102))));
 
         restyle(&mut chart, &|visual| {
-            visual.cell_mode = FootprintCellMode::BidAsk;
+            visual.cell_mode = FootprintCellMode::BidAskProfile;
             visual.show_poc = false;
             visual.show_imbalances = false;
             visual.show_range_strip = false;

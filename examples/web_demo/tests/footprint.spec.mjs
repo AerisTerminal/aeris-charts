@@ -17,7 +17,7 @@ test("tick-driven footprint API preserves delta path, POC, and stacked imbalance
       imbalance_minimum_volume: 20,
       stacked_imbalance_levels: 2,
       font_size: 9,
-      cell_mode: "bid_ask",
+      cell_mode: "bid_ask_profile",
       price_line_visible: false,
       last_value_visible: false,
     });
@@ -78,7 +78,7 @@ test("tick-driven footprint API preserves delta path, POC, and stacked imbalance
   for (const key of ["bid_color", "negative_delta_color", "stacked_bid_color"]) {
     expect(result.options[key]).toBe("#b95d6f");
   }
-  expect(result.options.poc_color).toBe("#ff6900");
+  expect(result.options.poc_color).toBe("#e8c51a");
   expect(result.options.show_bar_summary).toBe(true);
   expect(result.bars).toBe(1);
   expect(result.first).toMatchObject({
@@ -164,7 +164,7 @@ test("footprint shared-frame semantics execute through WebGPU", async ({ page })
     const footprint = chart.add_series("footprint", {
       tick_size: 0.25,
       interval_seconds: 60,
-      cell_mode: "delta",
+      cell_mode: "delta_profile",
     });
     const second = Math.floor(window.__data[0].time / 60) * 60;
     const micros = second * 1_000_000;
@@ -185,7 +185,7 @@ test("footprint shared-frame semantics execute through WebGPU", async ({ page })
 for (const backend of ["canvas2d", "webgpu"]) {
   test(`every footprint cell mode paints distinct pixels from one tape (${backend})`, async ({ page }) => {
     await open_chart(page, backend);
-    const modes = ["bid_ask", "total", "delta", "profile_in_bar", "volume_ladder", "horizontal_imbalance", "bid_ask_histogram"];
+    const modes = ["volume_profile", "bid_ask_profile", "delta_profile", "delta_volume_split", "bid_ask_box", "volume_box"];
     await page.evaluate(() => {
       const chart = window.__chart;
       chart.remove_series(window.__main);
@@ -225,6 +225,63 @@ for (const backend of ["canvas2d", "webgpu"]) {
       frames.push(frame.image);
     }
     expect(new Set(frames).size, "each cell mode renders its own geometry").toBe(modes.length);
+  });
+}
+
+for (const backend of ["canvas2d", "webgpu"]) {
+  test(`OHLC-only history draws placeholder clusters in every cell mode (${backend})`, async ({ page }) => {
+    await open_chart(page, backend);
+    const modes = ["volume_profile", "bid_ask_profile", "delta_profile", "delta_volume_split", "bid_ask_box", "volume_box"];
+    // The tape covers only the newest candle; every older candle has OHLC and no order flow.
+    const tick = await page.evaluate(() => {
+      const chart = window.__chart;
+      const bars = window.__data;
+      const last = bars[bars.length - 1];
+      const tick = 0.5;
+      window.__footprint = chart.add_series("footprint", {
+        price_scale_id: window.__main.price_scale_id(),
+        tick_size: tick,
+        interval_seconds: bars[1].time - bars[0].time,
+        price_line_visible: false,
+        last_value_visible: false,
+      });
+      const micros = last.time * 1_000_000;
+      const price = Math.round(Math.round(last.close / tick) * tick * 1e6) / 1e6;
+      window.__footprint.set_trades([
+        { timestamp_micros: micros + 1, price, volume: 30, aggressor: "sell" },
+        { timestamp_micros: micros + 2, price, volume: 40, aggressor: "buy" },
+        { timestamp_micros: micros + 3, price: price + tick, volume: 12, aggressor: "buy" },
+      ]);
+      window.__main.apply_options({ visible: false });
+      chart.time_scale().apply_options({ bar_spacing: 120 });
+      chart.time_scale().scroll_to_real_time();
+      return tick;
+    });
+    expect(tick).toBe(0.5);
+    const capture = () => page.evaluate(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { backend: window.__chart.backend(), image: window.__chart.take_screenshot().toDataURL("image/png") };
+    });
+    const bare = await capture();
+    await page.evaluate(() => window.__footprint.set_history_series(window.__main));
+    const frames = new Set([bare.image]);
+    for (const mode of modes) {
+      await page.evaluate((cell_mode) => window.__footprint.apply_options({ cell_mode }), mode);
+      const frame = await capture();
+      expect(frame.backend).toBe(backend);
+      frames.add(frame.image);
+    }
+    expect(frames.size, "history placeholders paint, and differ per mode").toBe(modes.length + 1);
+    const detached = await page.evaluate(() => {
+      window.__footprint.set_history_series(null);
+      try {
+        window.__footprint.set_history_series(window.__footprint);
+        return null;
+      } catch (error) {
+        return error.code;
+      }
+    });
+    expect(detached).toBe("invalid_options");
   });
 }
 

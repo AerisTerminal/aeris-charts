@@ -7282,7 +7282,7 @@ fn reset_style_to_defaults_preserves_runtime_view_and_semantic_state() {
 
     let mut footprint_options = FootprintSeriesOptions::default();
     footprint_options.aggregation.tick_size = 0.5;
-    footprint_options.visual.cell_mode = FootprintCellMode::Delta;
+    footprint_options.visual.cell_mode = FootprintCellMode::DeltaProfile;
     footprint_options.visual.font_size = 19.0;
     footprint_options.visual.text_color = Some(Color::rgb(1, 2, 3));
     footprint_options.visual.show_bar_summary = false;
@@ -7408,7 +7408,10 @@ fn reset_style_to_defaults_preserves_runtime_view_and_semantic_state() {
 
     let footprint_options = chart.footprint_series_options(footprint).unwrap();
     assert_eq!(footprint_options.aggregation.tick_size, 0.5);
-    assert_eq!(footprint_options.visual.cell_mode, FootprintCellMode::Delta);
+    assert_eq!(
+        footprint_options.visual.cell_mode,
+        FootprintCellMode::DeltaProfile
+    );
     assert!(!footprint_options.visual.show_bar_summary);
     assert_eq!(
         footprint_options.visual.font_size,

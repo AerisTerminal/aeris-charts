@@ -166,13 +166,12 @@ fn parse_options(json: &str) -> Result<FootprintSeriesOptions, String> {
             .as_str()
             .ok_or_else(|| "cell_mode must be a string".to_string())?;
         options.visual.cell_mode = match mode {
-            "bid_ask" => FootprintCellMode::BidAsk,
-            "total" => FootprintCellMode::Total,
-            "delta" => FootprintCellMode::Delta,
-            "profile_in_bar" => FootprintCellMode::ProfileInBar,
-            "volume_ladder" => FootprintCellMode::VolumeLadder,
-            "horizontal_imbalance" => FootprintCellMode::HorizontalImbalance,
-            "bid_ask_histogram" => FootprintCellMode::BidAskHistogram,
+            "volume_profile" => FootprintCellMode::VolumeProfile,
+            "bid_ask_profile" => FootprintCellMode::BidAskProfile,
+            "delta_profile" => FootprintCellMode::DeltaProfile,
+            "delta_volume_split" => FootprintCellMode::DeltaVolumeSplit,
+            "bid_ask_box" => FootprintCellMode::BidAskBox,
+            "volume_box" => FootprintCellMode::VolumeBox,
             _ => return Err(format!("unsupported footprint cell_mode '{mode}'")),
         };
     }
@@ -262,13 +261,12 @@ pub(super) fn options_json(options: &FootprintSeriesOptions) -> String {
         "imbalance_minimum_volume": options.aggregation.imbalance.minimum_volume,
         "stacked_imbalance_levels": options.aggregation.imbalance.consecutive_levels,
             "cell_mode": match options.visual.cell_mode {
-            FootprintCellMode::BidAsk => "bid_ask",
-            FootprintCellMode::Total => "total",
-            FootprintCellMode::Delta => "delta",
-            FootprintCellMode::ProfileInBar => "profile_in_bar",
-            FootprintCellMode::VolumeLadder => "volume_ladder",
-            FootprintCellMode::HorizontalImbalance => "horizontal_imbalance",
-            FootprintCellMode::BidAskHistogram => "bid_ask_histogram",
+            FootprintCellMode::VolumeProfile => "volume_profile",
+            FootprintCellMode::BidAskProfile => "bid_ask_profile",
+            FootprintCellMode::DeltaProfile => "delta_profile",
+            FootprintCellMode::DeltaVolumeSplit => "delta_volume_split",
+            FootprintCellMode::BidAskBox => "bid_ask_box",
+            FootprintCellMode::VolumeBox => "volume_box",
         },
         "font_size": options.visual.font_size,
         "bid_color": options.visual.bid_color.to_css(),
@@ -629,6 +627,10 @@ impl ChartInner {
         self.engine
             .bind_footprint_series_to_stream(id, stream_id as u64)
             .is_ok()
+    }
+
+    pub(super) fn set_footprint_history_series(&mut self, id: u32, source: Option<u32>) -> bool {
+        self.engine.set_footprint_history_series(id, source).is_ok()
     }
 
     pub(super) fn bind_trade_bar_series_to_stream(&mut self, id: u32, stream_id: u32) -> bool {

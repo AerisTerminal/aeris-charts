@@ -3394,6 +3394,17 @@ class footprint_series_impl extends series_impl implements footprint_series_api 
     this.chart.repaint();
   }
 
+  set_history_series(series: series_api | null): void {
+    this.assert_live();
+    if (!this.chart.wasm.set_footprint_history_series(this.id, series?.id ?? undefined)) {
+      throw new AerisChartsError(
+        "invalid_options",
+        "a footprint history series must be a live candlestick or bar series",
+      );
+    }
+    this.chart.repaint();
+  }
+
   set_data(): void {
     this.assert_live();
     throw new AerisChartsError(

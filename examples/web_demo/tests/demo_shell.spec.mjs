@@ -421,10 +421,10 @@ test("Series launches a readable tick-driven footprint preview", async ({ page }
     const options = window.__chart.series_order().find((series) => series.series_type() === "footprint").options();
     return { cell_mode: options.cell_mode, show_bar_summary: options.show_bar_summary, ask: options.ask_color };
   });
-  expect(await footprint_style()).toEqual({ cell_mode: "bid_ask", show_bar_summary: true, ask: "#55b891" });
-  await page.locator("#footprint_cell_mode").selectOption("volume_ladder");
+  expect(await footprint_style()).toEqual({ cell_mode: "bid_ask_profile", show_bar_summary: true, ask: "#55b891" });
+  await page.locator("#footprint_cell_mode").selectOption("delta_volume_split");
   await page.locator("#footprint_stats").uncheck();
-  expect(await footprint_style()).toEqual({ cell_mode: "volume_ladder", show_bar_summary: false, ask: "#55b891" });
+  expect(await footprint_style()).toEqual({ cell_mode: "delta_volume_split", show_bar_summary: false, ask: "#55b891" });
 
   // Every style control reaches the engine through the public footprint options.
   const style_options = () => page.evaluate(() => {

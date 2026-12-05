@@ -3,13 +3,12 @@ use std::borrow::Cow;
 use super::*;
 use crate::footprint::{
     FootprintAggregationOptions, FootprintBar, FootprintCellMode, FootprintLevel,
-    footprint_row_merge, footprint_row_price_bounds, horizontal_imbalance_bar,
-    merged_footprint_bar, merged_poc_price,
+    footprint_row_merge, footprint_row_price_bounds, merged_footprint_bar, merged_poc_price,
 };
 
 /// Bars at least this wide (CSS px) print cell numbers.
 const DETAIL_MIN_SPACING: f64 = 48.0;
-/// Bars at least this wide draw volume cells; narrower bars draw a range summary.
+/// Bars at least this wide draw volume cells; narrower bars draw a candle summary.
 const CELLS_MIN_SPACING: f64 = 8.0;
 /// Vertical room (CSS px) a printed row keeps around its glyphs for row rounding and the row gap.
 pub(crate) const DETAIL_ROW_PADDING: f64 = 2.0;
@@ -35,14 +34,23 @@ pub(crate) const ROW_HEIGHT_CAP: f64 = 1.6;
 const GLYPH_ADVANCE: f32 = 0.62;
 /// Share of the bar slot the cluster occupies; the rest separates neighboring bars.
 const CLUSTER_WIDTH: f64 = 0.9;
-/// Share of the cell area the per-row volume histogram takes beside the printed numbers.
-const HISTOGRAM_SHARE: f64 = 0.26;
+/// Candle body width (CSS px) beside the footprint rows.
+const CANDLE_WIDTH: f64 = 5.0;
+/// Gap (CSS px) between the candle and the value columns.
+const CANDLE_GAP: f64 = 2.0;
 /// Default histogram opacity: rows encode volume by length, so one opacity keeps the profile
 /// calm behind prints.
 pub(crate) const HISTOGRAM_ALPHA: u8 = 170;
-/// Default tint of a single imbalance's half cell; stacked runs are opaque.
+/// Default tint of a single imbalance's bid or ask; stacked runs are opaque.
 pub(crate) const SINGLE_IMBALANCE_ALPHA: u8 = 150;
-/// Gap (CSS px) between a printed number and the bid × ask divider.
+/// Lightest box-mode shade, as a share of the histogram opacity, for a near-zero row.
+const BOX_MIN_SHADE: f64 = 0.22;
+/// A placeholder cluster spanning more display rows than this draws one block per column, so an
+/// OHLC bar whose range is vast relative to the row size stays bounded work.
+const MAX_PLACEHOLDER_ROWS: i64 = 512;
+/// Alpha of the `-` printed in placeholder cells and their summary.
+pub(crate) const PLACEHOLDER_TEXT_ALPHA: u8 = 120;
+/// Gap (CSS px) between a printed number and its column edge.
 const NUMBER_PAD: f64 = 2.0;
 /// Bar-summary text size relative to the font size.
 const SUMMARY_FONT: f64 = 0.9;
@@ -111,52 +119,95 @@ fn opacity_alpha(opacity: f64) -> u8 {
     (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// Device-px column of one cluster: the range strip on the left edge, the printed numbers, then
-/// the per-row volume histogram on the right.
+const fn with_alpha(color: Color, alpha: u8) -> Color {
+    Color::rgba(color.r(), color.g(), color.b(), alpha)
+}
+
+/// The OHLC a cluster's candle draws: a footprint bar's own, or a history row's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ohlc {
+    open: f64,
+    high: f64,
+    low: f64,
+    close: f64,
+}
+
+impl Ohlc {
+    const fn of(bar: &FootprintBar) -> Self {
+        Self {
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+        }
+    }
+}
+
+/// Device-px geometry of one cluster: the candle and one or two value columns. Single-column
+/// modes put the candle on the left edge; dual-column modes center it between the columns.
 #[derive(Clone, Copy)]
 struct ClusterColumn {
     left: i32,
     right: i32,
-    strip_width: i32,
-    cells_left: i32,
-    /// Right edge of the printed numbers; equals `right` when no histogram draws.
-    numbers_right: i32,
-    /// Left edge of the histogram; equals `right` when no histogram draws.
-    histogram_left: i32,
+    candle_left: i32,
+    candle_width: i32,
+    /// The only column of single-column modes; the left column of dual-column modes.
+    first: (i32, i32),
+    /// The right column of dual-column modes.
+    second: Option<(i32, i32)>,
 }
 
 impl ClusterColumn {
-    fn new(x: f64, spacing: f64, hpr: f64, histogram: bool) -> Self {
+    fn new(x: f64, spacing: f64, hpr: f64, mode: FootprintCellMode) -> Self {
         let half = spacing * CLUSTER_WIDTH / 2.0;
         let left = ((x - half) * hpr).round() as i32;
         let right = (((x + half) * hpr).round() as i32).max(left + 1);
-        let strip_width = (3.0 * hpr).round().max(2.0) as i32;
-        let gap = (2.0 * hpr).round().max(1.0) as i32;
-        let cells_left = (left + strip_width + gap).min(right - 1);
-        let (numbers_right, histogram_left) = if histogram {
-            let width = (f64::from(right - cells_left) * HISTOGRAM_SHARE).round() as i32;
-            (right - width - gap, right - width)
+        let width = right - left;
+        let candle_width = ((CANDLE_WIDTH * hpr).round() as i32)
+            .max(3)
+            .min((width / 4).max(1));
+        let gap = ((CANDLE_GAP * hpr).round() as i32).max(1);
+        if mode.is_dual_column() {
+            let candle_left = left + (width - candle_width) / 2;
+            let candle_right = candle_left + candle_width;
+            Self {
+                left,
+                right,
+                candle_left,
+                candle_width,
+                first: (left, (candle_left - gap).max(left + 1)),
+                second: Some(((candle_right + gap).min(right - 1), right)),
+            }
         } else {
-            (right, right)
-        };
-        Self {
-            left,
-            right,
-            strip_width,
-            cells_left,
-            numbers_right,
-            histogram_left,
+            Self {
+                left,
+                right,
+                candle_left: left,
+                candle_width,
+                first: ((left + candle_width + gap).min(right - 1), right),
+                second: None,
+            }
         }
     }
 
-    /// Device-px cell width left of the histogram for a cluster `spacing` CSS px wide.
-    fn numbers_width(spacing: f64, hpr: f64, histogram: bool) -> i32 {
-        let column = Self::new(0.0, spacing, hpr, histogram);
-        column.numbers_right - column.cells_left
+    fn columns(self) -> impl Iterator<Item = (i32, i32)> {
+        std::iter::once(self.first).chain(self.second)
     }
 
-    const fn cells_width(self) -> i32 {
-        self.right - self.cells_left
+    /// Device-px width of the narrowest value column.
+    fn narrowest(self) -> i32 {
+        self.columns()
+            .map(|(left, right)| right - left)
+            .min()
+            .unwrap_or(0)
+    }
+
+    /// Horizontal extent of a row across every value column (and the candle between them).
+    fn row_span(self) -> (i32, i32) {
+        (
+            self.first.0,
+            self.second.map_or(self.first.1, |second| second.1),
+        )
     }
 }
 
@@ -212,7 +263,68 @@ fn extended_summary_lines(bar: &FootprintBar, cvd: f64) -> [String; 4] {
     ]
 }
 
+/// The summary of a placeholder cluster: the same lines with `-` for every unknown value.
+fn placeholder_summary_lines(extended: bool) -> Vec<&'static str> {
+    if extended {
+        vec!["Δ -", "-", "V -", "Σ -"]
+    } else {
+        vec!["Δ -", "V -"]
+    }
+}
+
+/// The values a mode prints in a row's first and second column.
+fn cell_values(mode: FootprintCellMode, level: &FootprintLevel) -> [Option<f64>; 2] {
+    match mode {
+        FootprintCellMode::VolumeProfile | FootprintCellMode::VolumeBox => {
+            [Some(level.total_volume), None]
+        }
+        FootprintCellMode::DeltaProfile => [Some(level.delta), None],
+        FootprintCellMode::BidAskProfile | FootprintCellMode::BidAskBox => {
+            [Some(level.bid_volume), Some(level.ask_volume)]
+        }
+        FootprintCellMode::DeltaVolumeSplit => [Some(level.delta), Some(level.total_volume)],
+    }
+}
+
 impl ChartEngine {
+    /// OHLC rows of footprint `id`'s history series in the visible range that have no
+    /// order-flow bar, with their x coordinate. `covered` holds the footprint's own visible
+    /// logical indices in ascending order.
+    fn footprint_history_rows(
+        &self,
+        id: SeriesId,
+        from: i64,
+        to: i64,
+        covered: &[i64],
+    ) -> Vec<(f64, Ohlc)> {
+        let Some((source, offset)) = self
+            .footprint_history_series(id)
+            .and_then(|source| Some((source, i64::from(self.series_entry(source)?.bar_offset))))
+        else {
+            return Vec::new();
+        };
+        let plot = self.data.plot(source);
+        plot.visible_rows(from.saturating_sub(offset), to.saturating_sub(offset))
+            .filter(|row| !plot.is_whitespace_row(*row))
+            .filter_map(|row| {
+                let logical = plot.index_at(row)? + offset;
+                if covered.binary_search(&logical).is_ok() {
+                    return None;
+                }
+                let ohlc = Ohlc {
+                    open: plot.value_at(row, PlotValueIndex::Open),
+                    high: plot.value_at(row, PlotValueIndex::High),
+                    low: plot.value_at(row, PlotValueIndex::Low),
+                    close: plot.value_at(row, PlotValueIndex::Close),
+                };
+                [ohlc.open, ohlc.high, ohlc.low, ohlc.close]
+                    .iter()
+                    .all(|value| value.is_finite())
+                    .then(|| (self.time_scale.index_to_coordinate(logical), ohlc))
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn build_footprint_series_frame(
         &self,
@@ -235,6 +347,7 @@ impl ChartEngine {
         };
         let start = out.len();
         let visual = &state.visual;
+        let mode = visual.cell_mode;
         let plot = self.data.plot(rs.id);
         let spacing = self.time_scale.bar_spacing();
         let font_size = visual.font_size;
@@ -244,13 +357,27 @@ impl ChartEngine {
             .filter_map(|row| {
                 let bar = stream.bars().get(row)?;
                 let logical = plot.index_at(row)?;
-                Some((row, self.time_scale.index_to_coordinate(logical), bar))
+                Some((
+                    row,
+                    logical,
+                    self.time_scale.index_to_coordinate(logical),
+                    bar,
+                ))
             })
             .collect::<Vec<_>>();
+        let covered = bars
+            .iter()
+            .map(|(_, logical, ..)| *logical)
+            .collect::<Vec<_>>();
+        let history = self.footprint_history_rows(rs.id, from, to, &covered);
         // One merge factor per frame keeps rows aligned across every visible bar.
-        let stored_row_px = bars.last().map_or(0.0, |(_, _, bar)| {
-            let lower = scale.price_to_coordinate(bar.close, rs.base_value);
-            let upper = scale.price_to_coordinate(bar.close + stored.row_size(), rs.base_value);
+        let reference_close = bars
+            .last()
+            .map(|(.., bar)| bar.close)
+            .or_else(|| history.last().map(|(_, ohlc)| ohlc.close));
+        let stored_row_px = reference_close.map_or(0.0, |close| {
+            let lower = scale.price_to_coordinate(close, rs.base_value);
+            let upper = scale.price_to_coordinate(close + stored.row_size(), rs.base_value);
             (lower - upper).abs()
         });
         let wide = spacing >= DETAIL_MIN_SPACING;
@@ -337,28 +464,42 @@ impl ChartEngine {
             );
         }
 
+        let geometry = RowGeometry {
+            scale,
+            base_value: rs.base_value,
+            hpr,
+            vpr,
+            visual,
+            aggregation: &aggregation,
+        };
         if lod == FootprintLod::Summary {
-            for (_, x, source) in &bars {
+            for (.., x, source) in &bars {
                 let poc_price = merged_poc_price(source, stored.ticks_per_row, stored.row_size());
-                push_range_summary(
+                push_summary_candle(
                     out,
-                    source,
-                    poc_price,
-                    ClusterColumn::new(*x, spacing, hpr, false),
-                    scale,
-                    rs.base_value,
-                    vpr,
-                    visual,
+                    Ohlc::of(source),
+                    Some(poc_price),
+                    ClusterColumn::new(*x, spacing, hpr, mode),
+                    &geometry,
                     poc_color,
-                    &stored,
+                );
+            }
+            for (x, ohlc) in &history {
+                push_summary_candle(
+                    out,
+                    *ohlc,
+                    None,
+                    ClusterColumn::new(*x, spacing, hpr, mode),
+                    &geometry,
+                    poc_color,
                 );
             }
         } else {
             // Stored levels are per tick; display rows group `ticks_per_row` of them.
             let presented = bars
                 .iter()
-                .map(|(row, x, source)| {
-                    let mut bar = if aggregation.ticks_per_row > 1 {
+                .map(|(row, _, x, source)| {
+                    let bar = if aggregation.ticks_per_row > 1 {
                         Cow::Owned(merged_footprint_bar(
                             source,
                             aggregation.ticks_per_row,
@@ -368,39 +509,23 @@ impl ChartEngine {
                     } else {
                         Cow::Borrowed(*source)
                     };
-                    if visual.cell_mode == FootprintCellMode::HorizontalImbalance {
-                        bar = Cow::Owned(horizontal_imbalance_bar(&bar, stored.imbalance));
-                    }
                     (*row, *x, bar)
                 })
                 .collect::<Vec<_>>();
-            let numbers_bars = matches!(
-                visual.cell_mode,
-                FootprintCellMode::BidAsk
-                    | FootprintCellMode::HorizontalImbalance
-                    | FootprintCellMode::VolumeLadder
-            );
-            // Zooming out drops the histogram first, then the numbers, so a printed value is
-            // never truncated: one decision per frame keeps every cluster on the same layout.
-            let mut histogram = false;
-            if lod == FootprintLod::Detailed && numbers_bars {
+            // Numbers print on every cluster or none: if the widest value does not fit the
+            // narrowest column, every cluster drops to cells, so a value is never truncated.
+            if lod == FootprintLod::Detailed {
                 let widest = presented
                     .iter()
                     .flat_map(|(_, _, bar)| &bar.levels)
-                    .flat_map(|level| [level.bid_volume, level.ask_volume])
-                    .filter(|volume| *volume > 0.0)
-                    .map(|volume| compact_volume(volume).chars().count())
+                    .flat_map(|level| cell_values(mode, level))
+                    .flatten()
+                    .map(|value| compact_volume(value).chars().count())
                     .max()
-                    .unwrap_or(0);
-                let half_needed =
+                    .unwrap_or(1);
+                let needed =
                     widest as f32 * GLYPH_ADVANCE * cell_style.size + 2.0 * cell_style.pad + 2.0;
-                let fits = |histogram: bool| {
-                    ClusterColumn::numbers_width(spacing, hpr, histogram) as f32 / 2.0
-                        >= half_needed
-                };
-                if fits(true) {
-                    histogram = true;
-                } else if !fits(false) {
+                if (ClusterColumn::new(0.0, spacing, hpr, mode).narrowest() as f32) < needed {
                     lod = FootprintLod::Cells;
                 }
             }
@@ -430,7 +555,7 @@ impl ChartEngine {
             let summary = lod == FootprintLod::Detailed
                 && footprint_summary_height(visual, scale.height()) > 0.0
                 && {
-                    let column = ClusterColumn::new(0.0, spacing, hpr, false);
+                    let column = ClusterColumn::new(0.0, spacing, hpr, mode);
                     let widest = presented
                         .iter()
                         .zip(&cvds)
@@ -447,35 +572,19 @@ impl ChartEngine {
                         .fold(0.0_f32, f32::max);
                     widest + 2.0 * summary_style.pad <= (column.right - column.left) as f32
                 };
+            let text = (lod == FootprintLod::Detailed).then_some(&cell_style);
             for ((_, x, bar), cvd) in presented.iter().zip(&cvds) {
-                let column = ClusterColumn::new(*x, spacing, hpr, histogram);
-                push_bar_frame(
-                    out,
-                    bar,
-                    column,
-                    lod,
-                    scale,
-                    rs.base_value,
-                    hpr,
-                    vpr,
-                    visual,
-                    &aggregation,
-                    &cell_style,
-                    poc_color,
-                );
+                let column = ClusterColumn::new(*x, spacing, hpr, mode);
+                push_bar_frame(out, bar, column, &geometry, &cell_style, text, poc_color);
                 if summary {
-                    push_bar_summary(
-                        out,
-                        bar,
-                        *cvd,
-                        column,
-                        scale,
-                        rs.base_value,
-                        vpr,
-                        visual,
-                        &aggregation,
-                        &summary_style,
-                    );
+                    push_bar_summary(out, bar, *cvd, column, &geometry, &summary_style);
+                }
+            }
+            for (x, ohlc) in &history {
+                let column = ClusterColumn::new(*x, spacing, hpr, mode);
+                push_placeholder_frame(out, *ohlc, column, &geometry, &cell_style, text);
+                if summary {
+                    push_placeholder_summary(out, *ohlc, column, &geometry, &summary_style);
                 }
             }
         }
@@ -541,7 +650,7 @@ impl ChartEngine {
                 self.time_scale.index_to_coordinate(logical),
                 spacing,
                 hpr,
-                false,
+                visual.cell_mode,
             )
             .right
             .max(0);
@@ -644,7 +753,7 @@ impl ChartEngine {
                                         self.time_scale.index_to_coordinate(test_logical),
                                         spacing,
                                         hpr,
-                                        false,
+                                        visual.cell_mode,
                                     )
                                     .left
                                     .clamp(x_start, plot_right)
@@ -717,6 +826,65 @@ fn stacked_imbalance_zones(bar: &FootprintBar, row_size: f64) -> Vec<(bool, f64,
     zones
 }
 
+/// Price-to-device mapping and options shared by every row of one footprint frame.
+struct RowGeometry<'a> {
+    scale: &'a PriceScaleCore,
+    base_value: f64,
+    hpr: f64,
+    vpr: f64,
+    visual: &'a crate::FootprintVisualOptions,
+    aggregation: &'a FootprintAggregationOptions,
+}
+
+impl RowGeometry<'_> {
+    fn y(&self, price: f64) -> i32 {
+        (self.scale.price_to_coordinate(price, self.base_value) * self.vpr).round() as i32
+    }
+
+    /// Display-row range of `[low, high]` clipped to the pane: a sparse or OHLC-only bar can span
+    /// far more rows than are on screen.
+    fn visible_rows(&self, low: f64, high: f64) -> Option<(i64, i64)> {
+        let scale = self.scale;
+        let edge_a = scale.coordinate_to_price(scale.pane_offset(), self.base_value);
+        let edge_b =
+            scale.coordinate_to_price(scale.pane_offset() + scale.height(), self.base_value);
+        if !edge_a.is_finite() || !edge_b.is_finite() {
+            return None;
+        }
+        let aggregation = self.aggregation;
+        let first = aggregation
+            .row_level(low)
+            .max(aggregation.row_level(edge_a.min(edge_b)));
+        let last = aggregation
+            .row_level(high)
+            .min(aggregation.row_level(edge_a.max(edge_b)));
+        (first <= last).then_some((first, last))
+    }
+
+    /// Device-px cell of display row `row`.
+    fn row(&self, row: i64) -> CellRect {
+        let lower = row as f64 * self.aggregation.row_size() - self.aggregation.tick_size / 2.0;
+        row_cell(
+            self.scale,
+            self.base_value,
+            self.vpr,
+            lower,
+            lower + self.aggregation.row_size(),
+        )
+        .0
+    }
+
+    fn candle_color(&self, ohlc: Ohlc) -> Color {
+        let visual = self.visual;
+        if ohlc.close >= ohlc.open {
+            visual.range_up_color.unwrap_or(visual.ask_color)
+        } else {
+            visual.range_down_color.unwrap_or(visual.bid_color)
+        }
+        .solid()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CellRect {
     top: i32,
@@ -725,22 +893,20 @@ struct CellRect {
 
 #[derive(Clone, Copy)]
 struct VolumeMaxima {
-    bid: f64,
-    ask: f64,
+    /// Larger of the bar's peak bid and peak ask, so both sides share one scale.
+    side: f64,
     total: f64,
     abs_delta: f64,
 }
 
 fn bar_volume_maxima(bar: &FootprintBar) -> VolumeMaxima {
     let mut maxima = VolumeMaxima {
-        bid: 0.0,
-        ask: 0.0,
+        side: 0.0,
         total: 0.0,
         abs_delta: 0.0,
     };
     for level in &bar.levels {
-        maxima.bid = maxima.bid.max(level.bid_volume);
-        maxima.ask = maxima.ask.max(level.ask_volume);
+        maxima.side = maxima.side.max(level.bid_volume).max(level.ask_volume);
         maxima.total = maxima.total.max(level.total_volume);
         maxima.abs_delta = maxima.abs_delta.max(level.delta.abs());
     }
@@ -769,593 +935,393 @@ fn row_cell(
     (CellRect { top, height }, full_height)
 }
 
-/// One presented cluster: the range strip, every row in the active cell mode, and the POC.
-#[allow(clippy::too_many_arguments)]
-fn push_bar_frame(
-    out: &mut Vec<Prim>,
-    bar: &FootprintBar,
-    column: ClusterColumn,
-    lod: FootprintLod,
-    scale: &PriceScaleCore,
-    base_value: f64,
-    hpr: f64,
-    vpr: f64,
+/// How far a side cell's fill reaches across its column.
+#[derive(Clone, Copy)]
+enum Extent {
+    /// A histogram bar `value / peak` of the column wide, anchored at the candle side.
+    Proportional { value: f64, peak: f64 },
+    /// A uniform box spanning the column.
+    Full,
+}
+
+/// One value column of one row: its fill and its printed label.
+struct SideCell {
+    label: String,
+    fill: Color,
+    extent: Extent,
+    /// Printed in the strong weight (imbalanced).
+    strong: bool,
+    /// Glyph color override; `None` picks the contrast color over the fill.
+    text_color: Option<Color>,
+}
+
+/// The fill hue of a row's total volume: the net delta's sign, or the unclassified color when
+/// the classified sides balance.
+fn volume_hue(
+    level: &FootprintLevel,
     visual: &crate::FootprintVisualOptions,
-    aggregation: &FootprintAggregationOptions,
-    style: &FootprintTextStyle<'_>,
-    poc_color: Color,
-) {
-    if visual.show_range_strip {
-        push_range_strip(
-            out,
-            bar,
-            column,
-            scale,
-            base_value,
-            vpr,
-            visual,
-            aggregation,
-        );
-    }
-    let maxima = bar_volume_maxima(bar);
-    let detailed = lod == FootprintLod::Detailed;
-    let text = detailed.then_some(style);
-    let numbers_bars = matches!(
-        visual.cell_mode,
-        FootprintCellMode::BidAsk
-            | FootprintCellMode::HorizontalImbalance
-            | FootprintCellMode::VolumeLadder
-    );
-    for level in &bar.levels {
-        let (lower_price, upper_price) =
-            footprint_row_price_bounds(aggregation, level.price, level.price);
-        let (cell, full_height) = row_cell(scale, base_value, vpr, lower_price, upper_price);
-        let mut poc_right = column.right;
-        match visual.cell_mode {
-            FootprintCellMode::BidAsk
-            | FootprintCellMode::HorizontalImbalance
-            | FootprintCellMode::VolumeLadder
-                if detailed =>
-            {
-                // The tile backs the printed numbers only; the histogram stays on the chart surface.
-                out.push(Prim::Rect {
-                    rect: IRect {
-                        x: column.cells_left,
-                        y: cell.top,
-                        w: (column.numbers_right - column.cells_left).max(1),
-                        h: cell.height,
-                    },
-                    color: style.cell_fill,
-                });
-                let bid_raise = if visual.cell_mode == FootprintCellMode::VolumeLadder {
-                    full_height / 2
-                } else {
-                    0
-                };
-                push_bid_ask_row(out, level, column, cell, bid_raise, visual, style);
-                if column.histogram_left < column.right {
-                    push_histogram_row(
-                        out,
-                        level,
-                        column.histogram_left,
-                        column.right,
-                        cell,
-                        maxima.total,
-                        visual,
-                        false,
-                    );
-                }
-                poc_right = column.numbers_right;
-            }
-            _ if numbers_bars => push_histogram_row(
-                out,
-                level,
-                column.cells_left,
-                column.right,
-                cell,
-                maxima.total,
-                visual,
-                true,
-            ),
-            FootprintCellMode::BidAskHistogram => {
-                push_bid_ask_histogram_row(out, level, column, cell, maxima, visual, text);
-            }
-            FootprintCellMode::ProfileInBar => push_profile_row(
-                out,
-                level,
-                column,
-                cell,
-                maxima,
-                visual,
-                style.fallback_color,
-                text,
-            ),
-            _ => push_single_value_row(out, level, column, cell, maxima, visual, text),
-        }
-        if visual.show_poc && level.level == bar.poc_level {
-            let border = (visual.poc_width * hpr).round().max(1.0) as f32;
-            push_poc_outline(out, column.cells_left, poc_right, cell, border, poc_color);
-        }
+    neutral: Color,
+) -> Color {
+    if level.delta > 0.0 {
+        visual.positive_delta_color
+    } else if level.delta < 0.0 {
+        visual.negative_delta_color
+    } else {
+        visual.unclassified_color.unwrap_or(neutral)
     }
 }
 
-/// Traded-range strip on the cluster's left edge: one segment per price row from low to high in
-/// the bar-direction color, stepping with the cells and keeping their row gap, so the strip reads
-/// as a dashed staircase rather than a candle.
-#[allow(clippy::too_many_arguments)]
-fn push_range_strip(
-    out: &mut Vec<Prim>,
-    bar: &FootprintBar,
-    column: ClusterColumn,
-    scale: &PriceScaleCore,
-    base_value: f64,
-    vpr: f64,
+/// A box shade: the side hue whose alpha climbs with `value / peak`, so heavy rows stand out
+/// while every box keeps the same size. A zero row is the neutral tile.
+fn box_shade(base: Color, value: f64, peak: f64, opacity: f64, tile: Color) -> Color {
+    if peak <= 0.0 || value <= 0.0 {
+        return tile;
+    }
+    let t = (value / peak).clamp(0.0, 1.0).powf(0.6);
+    let alpha = 255.0 * opacity.clamp(0.0, 1.0) * (BOX_MIN_SHADE + (1.0 - BOX_MIN_SHADE) * t);
+    with_alpha(base, alpha.round().clamp(1.0, 255.0) as u8)
+}
+
+/// The cells of one footprint row in the active mode, in column order.
+fn row_cells(
+    level: &FootprintLevel,
+    maxima: VolumeMaxima,
     visual: &crate::FootprintVisualOptions,
-    aggregation: &FootprintAggregationOptions,
+    style: &FootprintTextStyle<'_>,
+) -> [Option<SideCell>; 2] {
+    let histogram = |color: Color| with_alpha(color, opacity_alpha(visual.histogram_opacity));
+    let drawn = DrawnImbalance::of(level, visual);
+    let total_cell = |boxed: bool| {
+        let hue = volume_hue(level, visual, style.fallback_color);
+        SideCell {
+            label: compact_volume(level.total_volume),
+            fill: if boxed {
+                box_shade(
+                    hue,
+                    level.total_volume,
+                    maxima.total,
+                    visual.histogram_opacity,
+                    style.cell_fill,
+                )
+            } else {
+                histogram(hue)
+            },
+            extent: if boxed {
+                Extent::Full
+            } else {
+                Extent::Proportional {
+                    value: level.total_volume,
+                    peak: maxima.total,
+                }
+            },
+            strong: drawn.any(),
+            text_color: None,
+        }
+    };
+    let delta_cell = || SideCell {
+        label: compact_volume(level.delta),
+        fill: histogram(if level.delta >= 0.0 {
+            visual.positive_delta_color
+        } else {
+            visual.negative_delta_color
+        }),
+        extent: Extent::Proportional {
+            value: level.delta.abs(),
+            peak: maxima.abs_delta,
+        },
+        strong: drawn.any(),
+        text_color: None,
+    };
+    let side_cell = |volume: f64,
+                     hue: Color,
+                     imbalanced: bool,
+                     stacked: bool,
+                     stacked_color: Color,
+                     boxed: bool| {
+        let fill = if imbalanced {
+            imbalance_cell(stacked_color, stacked, visual)
+        } else if boxed {
+            box_shade(
+                hue,
+                volume,
+                maxima.side,
+                visual.histogram_opacity,
+                style.cell_fill,
+            )
+        } else {
+            histogram(hue)
+        };
+        SideCell {
+            label: compact_volume(volume),
+            fill,
+            extent: if boxed || (imbalanced && stacked) {
+                Extent::Full
+            } else {
+                Extent::Proportional {
+                    value: volume,
+                    peak: maxima.side,
+                }
+            },
+            strong: imbalanced,
+            text_color: None,
+        }
+    };
+    let bid_ask = |boxed: bool| {
+        [
+            Some(side_cell(
+                level.bid_volume,
+                visual.bid_color,
+                drawn.bid,
+                drawn.stacked_bid,
+                visual.stacked_bid_color,
+                boxed,
+            )),
+            Some(side_cell(
+                level.ask_volume,
+                visual.ask_color,
+                drawn.ask,
+                drawn.stacked_ask,
+                visual.stacked_ask_color,
+                boxed,
+            )),
+        ]
+    };
+    match visual.cell_mode {
+        FootprintCellMode::VolumeProfile => [Some(total_cell(false)), None],
+        FootprintCellMode::VolumeBox => [Some(total_cell(true)), None],
+        FootprintCellMode::DeltaProfile => [Some(delta_cell()), None],
+        FootprintCellMode::DeltaVolumeSplit => [Some(delta_cell()), Some(total_cell(false))],
+        FootprintCellMode::BidAskProfile => bid_ask(false),
+        FootprintCellMode::BidAskBox => bid_ask(true),
+    }
+}
+
+/// Paints one side cell in its column. A left column of a dual-column mode anchors at the
+/// candle on its right edge and right-aligns its label; every other column anchors left.
+fn push_side_cell(
+    out: &mut Vec<Prim>,
+    cell: &SideCell,
+    (left, right): (i32, i32),
+    anchored_right: bool,
+    row: CellRect,
+    style: &FootprintTextStyle<'_>,
+    text: Option<&FootprintTextStyle<'_>>,
 ) {
-    let edge_a = scale.coordinate_to_price(scale.pane_offset(), base_value);
-    let edge_b = scale.coordinate_to_price(scale.pane_offset() + scale.height(), base_value);
-    if !edge_a.is_finite() || !edge_b.is_finite() {
-        return;
-    }
-    // Only on-screen rows draw: a sparse bar can span far more rows than it has levels.
-    let first = aggregation
-        .row_level(bar.low)
-        .max(aggregation.row_level(edge_a.min(edge_b)));
-    let last = aggregation
-        .row_level(bar.high)
-        .min(aggregation.row_level(edge_a.max(edge_b)));
-    let color = if bar.close >= bar.open {
-        visual.range_up_color.unwrap_or(visual.ask_color)
-    } else {
-        visual.range_down_color.unwrap_or(visual.bid_color)
-    }
-    .solid();
-    let row_size = aggregation.row_size();
-    let half_tick = aggregation.tick_size / 2.0;
-    for row in first..=last {
-        let lower = row as f64 * row_size - half_tick;
-        let (cell, _) = row_cell(scale, base_value, vpr, lower, lower + row_size);
+    let width = (right - left).max(1);
+    let fill_width = match cell.extent {
+        Extent::Full => width,
+        Extent::Proportional { value, peak } => profile_width(width, value, peak),
+    };
+    if fill_width > 0 && cell.fill.a() > 0 {
         out.push(Prim::Rect {
             rect: IRect {
-                x: column.left,
-                y: cell.top,
-                w: column.strip_width,
-                h: cell.height,
+                x: if anchored_right {
+                    right - fill_width
+                } else {
+                    left
+                },
+                y: row.top,
+                w: fill_width,
+                h: row.height,
             },
-            color,
+            color: cell.fill,
         });
     }
+    let Some(text) = text else {
+        return;
+    };
+    // The label sits at the anchored edge. Only an opaque fill under it (POC, stacked run)
+    // switches it to the contrast glyph: translucent histograms and box shades keep the layout
+    // foreground, so a number keeps one color, and one cached text raster, at every volume.
+    let covered = cell.fill.a() == u8::MAX
+        && fill_width as f32 >= text_width(&cell.label, text) + 2.0 * text.pad;
+    let background = if covered {
+        cell.fill
+    } else {
+        Color::rgba(0, 0, 0, 0)
+    };
+    let color = cell
+        .text_color
+        .unwrap_or_else(|| contrast_on(background, style));
+    let (x, align) = if anchored_right {
+        (right as f32 - text.pad, TextAlign::Right)
+    } else {
+        (left as f32 + text.pad, TextAlign::Left)
+    };
+    push_cell_text(
+        out,
+        x,
+        row.top as f32 + row.height as f32 / 2.0,
+        align,
+        width - text.pad as i32,
+        row.height,
+        cell.label.clone(),
+        text,
+        color,
+        cell.strong,
+    );
 }
 
-/// Zoomed-out bar: the traded range in the bar-delta color with its POC marked.
-#[allow(clippy::too_many_arguments)]
-fn push_range_summary(
+/// The cluster's thin OHLC candle: a wick from high to low and a body from open to close.
+fn push_cluster_candle(
     out: &mut Vec<Prim>,
-    bar: &FootprintBar,
-    poc_price: f64,
+    ohlc: Ohlc,
     column: ClusterColumn,
-    scale: &PriceScaleCore,
-    base_value: f64,
-    vpr: f64,
-    visual: &crate::FootprintVisualOptions,
-    poc_color: Color,
-    aggregation: &FootprintAggregationOptions,
+    geometry: &RowGeometry<'_>,
 ) {
-    let (low_price, high_price) = footprint_row_price_bounds(aggregation, bar.low, bar.high);
-    let high = scale.price_to_coordinate(high_price, base_value);
-    let low = scale.price_to_coordinate(low_price, base_value);
-    let top = (high.min(low) * vpr).round() as i32;
-    let bottom = (high.max(low) * vpr).round() as i32;
-    let body = if bar.delta >= 0.0 {
-        visual.positive_delta_color.solid()
-    } else {
-        visual.negative_delta_color.solid()
-    };
-    let width = (column.right - column.left).max(1);
+    push_candle(out, ohlc, column.candle_left, column.candle_width, geometry);
+}
+
+fn push_candle(out: &mut Vec<Prim>, ohlc: Ohlc, left: i32, width: i32, geometry: &RowGeometry<'_>) {
+    let color = geometry.candle_color(ohlc);
+    let wick = (geometry.hpr.round() as i32).clamp(1, width.max(1));
+    let (high, low) = (geometry.y(ohlc.high), geometry.y(ohlc.low));
     out.push(Prim::Rect {
         rect: IRect {
-            x: column.left,
-            y: top,
-            w: width,
-            h: (bottom - top).max(1),
+            x: left + (width - wick) / 2,
+            y: high.min(low),
+            w: wick,
+            h: (high - low).abs().max(1),
         },
-        color: body,
+        color,
     });
-    if !visual.show_poc {
-        return;
-    }
-    let poc_y = (scale.price_to_coordinate(poc_price, base_value) * vpr).round() as i32;
-    out.push(Prim::Rect {
-        rect: IRect {
-            x: column.left,
-            y: poc_y - 1,
-            w: width,
-            h: ((visual.poc_width * vpr).round().max(1.0) as i32 + 1).max(2),
-        },
-        color: poc_color,
-    });
-}
-
-/// One `bid × ask` row: bids right-aligned and asks left-aligned against the center divider, on
-/// the bare surface unless the side is imbalanced. The bid half is drawn `bid_raise` device px
-/// above the row (the staggered volume ladder); zero keeps it level.
-fn push_bid_ask_row(
-    out: &mut Vec<Prim>,
-    level: &FootprintLevel,
-    column: ClusterColumn,
-    cell: CellRect,
-    bid_raise: i32,
-    visual: &crate::FootprintVisualOptions,
-    style: &FootprintTextStyle<'_>,
-) {
-    let width = (column.numbers_right - column.cells_left).max(2);
-    let split = column.cells_left + width / 2;
-    let ask_left = (split + i32::from(width > 3)).min(column.numbers_right);
-    let drawn = DrawnImbalance::of(level, visual);
-    let halves = [
-        (
-            column.cells_left,
-            split - column.cells_left,
-            cell.top - bid_raise,
-            level.bid_volume,
-            drawn.bid,
-            drawn.stacked_bid,
-            visual.stacked_bid_color,
-            TextAlign::Right,
-        ),
-        (
-            ask_left,
-            column.numbers_right - ask_left,
-            cell.top,
-            level.ask_volume,
-            drawn.ask,
-            drawn.stacked_ask,
-            visual.stacked_ask_color,
-            TextAlign::Left,
-        ),
-    ];
-    for (left, half_width, top, volume, imbalanced, stacked, imbalance_color, align) in halves {
-        let half_width = half_width.max(1);
-        let mut background = Color::rgba(0, 0, 0, 0);
-        if imbalanced {
-            background = imbalance_cell(imbalance_color, stacked, visual);
-            out.push(Prim::Rect {
-                rect: IRect {
-                    x: left,
-                    y: top,
-                    w: half_width,
-                    h: cell.height,
-                },
-                color: background,
-            });
-        }
-        if volume <= 0.0 {
-            continue;
-        }
-        let x = match align {
-            TextAlign::Right => (left + half_width) as f32 - style.pad,
-            _ => left as f32 + style.pad,
-        };
-        push_cell_text(
-            out,
-            x,
-            top as f32 + cell.height as f32 / 2.0,
-            align,
-            half_width - style.pad as i32,
-            cell.height,
-            compact_volume(volume),
-            style,
-            contrast_on(background, style),
-            imbalanced,
-        );
-    }
-}
-
-/// One volume-histogram row: total volume from `left`, in the dominant side's hue. Without
-/// printed numbers the row also carries the imbalance signal as an opaque fill.
-#[allow(clippy::too_many_arguments)]
-fn push_histogram_row(
-    out: &mut Vec<Prim>,
-    level: &FootprintLevel,
-    left: i32,
-    right: i32,
-    cell: CellRect,
-    peak: f64,
-    visual: &crate::FootprintVisualOptions,
-    mark_imbalance: bool,
-) {
-    let width = profile_width(right - left, level.total_volume, peak);
-    if width == 0 {
-        return;
-    }
-    let buy = level.ask_volume >= level.bid_volume;
-    let drawn = DrawnImbalance::of(level, visual);
-    let (ask_imbalanced, bid_imbalanced) = (drawn.ask, drawn.bid);
-    let color = if mark_imbalance && ask_imbalanced && (buy || !bid_imbalanced) {
-        visual.stacked_ask_color.solid()
-    } else if mark_imbalance && bid_imbalanced {
-        visual.stacked_bid_color.solid()
-    } else {
-        let side = if buy {
-            visual.ask_color
-        } else {
-            visual.bid_color
-        };
-        Color::rgba(
-            side.r(),
-            side.g(),
-            side.b(),
-            opacity_alpha(visual.histogram_opacity),
-        )
-    };
+    let (open, close) = (geometry.y(ohlc.open), geometry.y(ohlc.close));
     out.push(Prim::Rect {
         rect: IRect {
             x: left,
-            y: cell.top,
-            w: width,
-            h: cell.height,
+            y: open.min(close),
+            w: width.max(1),
+            h: (open - close).abs().max(1),
         },
         color,
     });
 }
 
-/// One total or delta row spanning the full cell width.
-fn push_single_value_row(
+/// One presented cluster: the candle, every row in the active cell mode, and the POC. The volume
+/// modes fill the POC row; every other mode outlines it across its columns.
+fn push_bar_frame(
     out: &mut Vec<Prim>,
-    level: &FootprintLevel,
+    bar: &FootprintBar,
     column: ClusterColumn,
-    cell: CellRect,
-    maxima: VolumeMaxima,
-    visual: &crate::FootprintVisualOptions,
+    geometry: &RowGeometry<'_>,
+    style: &FootprintTextStyle<'_>,
     text: Option<&FootprintTextStyle<'_>>,
+    poc_color: Color,
 ) {
-    let left = column.cells_left;
-    let width = column.cells_width().max(1);
-    let total_mode = !matches!(visual.cell_mode, FootprintCellMode::Delta);
-    let (value, base, peak) = if total_mode {
-        let base = if level.ask_volume >= level.bid_volume {
-            visual.ask_color
-        } else {
-            visual.bid_color
-        };
-        (level.total_volume, base, maxima.total)
-    } else {
-        let base = if level.delta >= 0.0 {
-            visual.positive_delta_color
-        } else {
-            visual.negative_delta_color
-        };
-        (level.delta, base, maxima.abs_delta)
-    };
-    let drawn = DrawnImbalance::of(level, visual);
-    let imbalanced = drawn.any();
-    let mut background = Color::rgba(0, 0, 0, 0);
-    if imbalanced {
-        let stacked = drawn.stacked_bid || drawn.stacked_ask;
-        let side_color = if level.ask_volume >= level.bid_volume {
-            visual.stacked_ask_color
-        } else {
-            visual.stacked_bid_color
-        };
-        background = imbalance_cell(side_color, stacked, visual);
-        out.push(Prim::Rect {
-            rect: IRect {
-                x: left,
-                y: cell.top,
-                w: width,
-                h: cell.height,
-            },
-            color: background,
-        });
-    } else {
-        // Total grows from the left like a volume profile; delta diverges from the center.
-        let magnitude = value.abs();
-        let center = left + width / 2;
-        let (bar_x, bar_width) = if total_mode {
-            (left, profile_width(width, magnitude, peak))
-        } else if value >= 0.0 {
-            (
-                center,
-                profile_width(width - (center - left), magnitude, peak),
-            )
-        } else {
-            let bar_width = profile_width(center - left, magnitude, peak);
-            (center - bar_width, bar_width)
-        };
-        if bar_width > 0 {
-            let bar = profile_bar(base, magnitude, peak);
-            out.push(Prim::Rect {
-                rect: IRect {
-                    x: bar_x,
-                    y: cell.top,
-                    w: bar_width,
-                    h: cell.height,
-                },
-                color: bar,
-            });
-            if bar_width * 4 >= width {
-                background = bar;
-            }
-        }
+    let visual = geometry.visual;
+    if visual.show_range_strip {
+        push_cluster_candle(out, Ohlc::of(bar), column, geometry);
     }
-    if let Some(style) = text
-        && value != 0.0
-    {
-        push_cell_text(
-            out,
-            left as f32 + width as f32 / 2.0,
-            cell.top as f32 + cell.height as f32 / 2.0,
-            TextAlign::Center,
-            width,
-            cell.height,
-            compact_volume(value),
-            style,
-            contrast_on(background, style),
-            imbalanced,
-        );
-    }
-}
-
-/// Profile-in-bar row: one total-volume bar from the cluster's left edge, scaled to the bar's
-/// peak row and split into bid, ask, and unclassified segments in that order. No track wash is
-/// drawn, so the empty space reads as the profile's shape. Imbalanced rows print in bold.
-#[allow(clippy::too_many_arguments)]
-fn push_profile_row(
-    out: &mut Vec<Prim>,
-    level: &FootprintLevel,
-    column: ClusterColumn,
-    cell: CellRect,
-    maxima: VolumeMaxima,
-    visual: &crate::FootprintVisualOptions,
-    unknown_color: Color,
-    text: Option<&FootprintTextStyle<'_>>,
-) {
-    let left = column.cells_left;
-    let width = column.cells_width().max(1);
-    let total = level.total_volume;
-    let bar_width = profile_width(width, total, maxima.total);
-    let mut background = Color::rgba(0, 0, 0, 0);
-    if bar_width > 0 {
-        let segment = |volume: f64| -> i32 {
-            ((f64::from(bar_width) * (volume / total).clamp(0.0, 1.0)).round() as i32)
-                .clamp(0, bar_width)
-        };
-        let bid_width = segment(level.bid_volume);
-        let ask_width = segment(level.ask_volume).min(bar_width - bid_width);
-        let unknown_width = bar_width - bid_width - ask_width;
-        let mut x = left;
-        let mut widest = (0, background);
-        for (segment_width, base) in [
-            (bid_width, visual.bid_color),
-            (ask_width, visual.ask_color),
-            (
-                unknown_width,
-                visual.unclassified_color.unwrap_or(unknown_color),
-            ),
-        ] {
-            if segment_width == 0 {
-                continue;
-            }
-            let color = profile_bar(base, total, maxima.total);
-            out.push(Prim::Rect {
-                rect: IRect {
-                    x,
-                    y: cell.top,
-                    w: segment_width,
-                    h: cell.height,
-                },
-                color,
-            });
-            if segment_width > widest.0 {
-                widest = (segment_width, color);
-            }
-            x += segment_width;
-        }
-        if bar_width * 4 >= width {
-            background = widest.1;
-        }
-    }
-    let imbalanced = DrawnImbalance::of(level, visual).any();
-    if let Some(style) = text
-        && total != 0.0
-    {
-        push_cell_text(
-            out,
-            left as f32 + width as f32 / 2.0,
-            cell.top as f32 + cell.height as f32 / 2.0,
-            TextAlign::Center,
-            width,
-            cell.height,
-            compact_volume(total),
-            style,
-            contrast_on(background, style),
-            imbalanced,
-        );
-    }
-}
-
-/// Bid/ask histogram row: the ask bar fills the upper half of the row and the bid bar the lower
-/// half, both from the cluster's left edge on one scale (the larger side's peak) so their lengths
-/// compare directly. Imbalanced sides use the imbalance color; numbers print as `bid x ask`.
-fn push_bid_ask_histogram_row(
-    out: &mut Vec<Prim>,
-    level: &FootprintLevel,
-    column: ClusterColumn,
-    cell: CellRect,
-    maxima: VolumeMaxima,
-    visual: &crate::FootprintVisualOptions,
-    text: Option<&FootprintTextStyle<'_>>,
-) {
-    let left = column.cells_left;
-    let width = column.cells_width().max(1);
-    let peak = maxima.bid.max(maxima.ask);
-    let ask_height = (cell.height / 2).max(1);
-    let ask_cell = CellRect {
-        top: cell.top,
-        height: ask_height,
-    };
-    let bid_cell = CellRect {
-        top: cell.top + ask_height,
-        height: (cell.height - ask_height).max(1),
-    };
-    let drawn = DrawnImbalance::of(level, visual);
-    let sides = [
-        (
-            ask_cell,
-            level.ask_volume,
-            visual.ask_color,
-            drawn
-                .ask
-                .then(|| imbalance_cell(visual.stacked_ask_color, drawn.stacked_ask, visual)),
-        ),
-        (
-            bid_cell,
-            level.bid_volume,
-            visual.bid_color,
-            drawn
-                .bid
-                .then(|| imbalance_cell(visual.stacked_bid_color, drawn.stacked_bid, visual)),
-        ),
-    ];
-    for (side_cell, volume, base, imbalance) in sides {
-        let bar_width = profile_width(width, volume, peak);
-        if bar_width == 0 {
-            continue;
-        }
-        out.push(Prim::Rect {
-            rect: IRect {
-                x: left,
-                y: side_cell.top,
-                w: bar_width,
-                h: side_cell.height,
-            },
-            color: imbalance.unwrap_or_else(|| profile_bar(base, volume, peak)),
-        });
-    }
-    let Some(style) = text else {
-        return;
-    };
-    if level.bid_volume == 0.0 && level.ask_volume == 0.0 {
-        return;
-    }
-    let imbalanced = drawn.any();
-    push_cell_text(
-        out,
-        left as f32 + width as f32 / 2.0,
-        cell.top as f32 + cell.height as f32 / 2.0,
-        TextAlign::Center,
-        width,
-        cell.height,
-        format!(
-            "{} x {}",
-            compact_volume(level.bid_volume),
-            compact_volume(level.ask_volume)
-        ),
-        style,
-        style.fallback_color,
-        imbalanced,
+    let maxima = bar_volume_maxima(bar);
+    let fill_poc = matches!(
+        visual.cell_mode,
+        FootprintCellMode::VolumeProfile | FootprintCellMode::VolumeBox
     );
+    let border = (visual.poc_width * geometry.hpr).round().max(1.0) as f32;
+    for level in &bar.levels {
+        let (lower_price, upper_price) =
+            footprint_row_price_bounds(geometry.aggregation, level.price, level.price);
+        let (row, _) = row_cell(
+            geometry.scale,
+            geometry.base_value,
+            geometry.vpr,
+            lower_price,
+            upper_price,
+        );
+        let poc = visual.show_poc && level.level == bar.poc_level;
+        let mut cells = row_cells(level, maxima, visual, style);
+        if poc
+            && fill_poc
+            && let Some(cell) = cells[0].as_mut()
+        {
+            cell.fill = poc_color;
+            cell.extent = Extent::Full;
+        }
+        let dual = column.second.is_some();
+        for (cell, bounds) in cells.iter().zip(column.columns()) {
+            if let Some(cell) = cell {
+                let anchored_right = dual && bounds == column.first;
+                push_side_cell(out, cell, bounds, anchored_right, row, style, text);
+            }
+        }
+        if poc && !fill_poc {
+            let (left, right) = column.row_span();
+            push_poc_outline(out, left, right, row, border, poc_color);
+        }
+    }
+}
+
+/// A history bar with OHLC but no order flow: its candle and an empty row grid over its range
+/// in the active mode's columns, every cell a neutral tile printing `-`. There is no POC.
+fn push_placeholder_frame(
+    out: &mut Vec<Prim>,
+    ohlc: Ohlc,
+    column: ClusterColumn,
+    geometry: &RowGeometry<'_>,
+    style: &FootprintTextStyle<'_>,
+    text: Option<&FootprintTextStyle<'_>>,
+) {
+    if geometry.visual.show_range_strip {
+        push_cluster_candle(out, ohlc, column, geometry);
+    }
+    let Some((first, last)) = geometry.visible_rows(ohlc.low, ohlc.high) else {
+        return;
+    };
+    let dual = column.second.is_some();
+    if last - first >= MAX_PLACEHOLDER_ROWS {
+        let (top, bottom) = (geometry.row(last), geometry.row(first));
+        for (left, right) in column.columns() {
+            out.push(Prim::Rect {
+                rect: IRect {
+                    x: left,
+                    y: top.top,
+                    w: (right - left).max(1),
+                    h: (bottom.top + bottom.height - top.top).max(1),
+                },
+                color: style.cell_fill,
+            });
+        }
+        return;
+    }
+    let dash = SideCell {
+        label: "-".to_string(),
+        fill: style.cell_fill,
+        extent: Extent::Full,
+        strong: false,
+        text_color: Some(with_alpha(style.fallback_color, PLACEHOLDER_TEXT_ALPHA)),
+    };
+    for row in first..=last {
+        let cell = geometry.row(row);
+        for bounds in column.columns() {
+            let anchored_right = dual && bounds == column.first;
+            push_side_cell(out, &dash, bounds, anchored_right, cell, style, text);
+        }
+    }
+}
+
+/// Zoomed-out cluster: a candle across the cluster width with the POC marked when it is known.
+fn push_summary_candle(
+    out: &mut Vec<Prim>,
+    ohlc: Ohlc,
+    poc_price: Option<f64>,
+    column: ClusterColumn,
+    geometry: &RowGeometry<'_>,
+    poc_color: Color,
+) {
+    let width = (column.right - column.left).max(1);
+    push_candle(out, ohlc, column.left, width, geometry);
+    let Some(poc_price) = poc_price.filter(|_| geometry.visual.show_poc) else {
+        return;
+    };
+    out.push(Prim::Rect {
+        rect: IRect {
+            x: column.left,
+            y: geometry.y(poc_price) - 1,
+            w: width,
+            h: ((geometry.visual.poc_width * geometry.vpr).round().max(1.0) as i32 + 1).max(2),
+        },
+        color: poc_color,
+    });
 }
 
 /// Horizontal extent of a profile bar, linear in volume. Returns 0 when nothing draws.
@@ -1367,29 +1333,12 @@ fn profile_width(span: i32, volume: f64, peak: f64) -> i32 {
     ((f64::from(span) * fraction).round() as i32).clamp(1, span)
 }
 
-/// Profile bar color: the side hue with an alpha ramp so heavy prints stand out. Gamma below 1
-/// keeps small prints visible next to the bar peak.
-fn profile_bar(base: Color, volume: f64, peak: f64) -> Color {
-    let t = if peak > 0.0 && volume > 0.0 {
-        (volume / peak).clamp(0.0, 1.0).powf(0.6)
-    } else {
-        0.0
-    };
-    let alpha = (110.0 + 145.0 * t).round().clamp(0.0, 255.0) as u8;
-    Color::rgba(base.r(), base.g(), base.b(), alpha)
-}
-
 /// Single imbalances tint their cell; stacked runs are opaque so they read at every density.
 fn imbalance_cell(color: Color, stacked: bool, visual: &crate::FootprintVisualOptions) -> Color {
     if stacked {
         color.solid()
     } else {
-        Color::rgba(
-            color.r(),
-            color.g(),
-            color.b(),
-            opacity_alpha(visual.imbalance_opacity),
-        )
+        with_alpha(color, opacity_alpha(visual.imbalance_opacity))
     }
 }
 
@@ -1483,61 +1432,80 @@ fn push_cell_text(
 /// Bar summary footer centered under the cluster's low row:
 /// - Standard: `Δ delta` and `V volume` (2 lines)
 /// - Extended: `Δ delta`, `delta%`, `V volume`, and `Σ cvd` (4 lines)
-#[allow(clippy::too_many_arguments)]
 fn push_bar_summary(
     out: &mut Vec<Prim>,
     bar: &FootprintBar,
     cvd: f64,
     column: ClusterColumn,
-    scale: &PriceScaleCore,
-    base_value: f64,
-    vpr: f64,
-    visual: &crate::FootprintVisualOptions,
-    aggregation: &FootprintAggregationOptions,
+    geometry: &RowGeometry<'_>,
     style: &FootprintTextStyle<'_>,
 ) {
-    let (low_price, _) = footprint_row_price_bounds(aggregation, bar.low, bar.high);
-    let bottom = (scale.price_to_coordinate(low_price, base_value) * vpr).round() as f32;
-    let line = style.size * SUMMARY_LINE as f32;
-    let x = (column.left + column.right) as f32 / 2.0;
-    let first = bottom + (SUMMARY_GAP * vpr).round() as f32 + line / 2.0;
+    let visual = geometry.visual;
     let delta_color = if bar.delta >= 0.0 {
         visual.positive_delta_color
     } else {
         visual.negative_delta_color
-    };
+    }
+    .solid();
     let cvd_color = if cvd >= 0.0 {
         visual.positive_delta_color
     } else {
         visual.negative_delta_color
-    };
+    }
+    .solid();
     let volume_color = visual.summary_text_color.unwrap_or(style.fallback_color);
-
-    let rows: Vec<(f32, String, Color, u16)> = if visual.show_extended_summary {
+    let rows: Vec<(String, Color, u16)> = if visual.show_extended_summary {
         let [delta, pct, volume, cvd_text] = extended_summary_lines(bar, cvd);
         vec![
-            (first, delta, delta_color.solid(), style.strong_weight),
-            (first + line, pct, delta_color.solid(), style.weight),
-            (first + 2.0 * line, volume, volume_color, style.weight),
-            (
-                first + 3.0 * line,
-                cvd_text,
-                cvd_color.solid(),
-                style.weight,
-            ),
+            (delta, delta_color, style.strong_weight),
+            (pct, delta_color, style.weight),
+            (volume, volume_color, style.weight),
+            (cvd_text, cvd_color, style.weight),
         ]
     } else {
         let [delta, volume] = summary_lines(bar);
         vec![
-            (first, delta, delta_color.solid(), style.strong_weight),
-            (first + line, volume, volume_color, style.weight),
+            (delta, delta_color, style.strong_weight),
+            (volume, volume_color, style.weight),
         ]
     };
+    push_summary_rows(out, bar.low, bar.high, column, geometry, style, rows);
+}
 
-    for (y, text, color, weight) in rows {
+/// The summary of a placeholder cluster: the same lines, every value `-` in the muted color.
+fn push_placeholder_summary(
+    out: &mut Vec<Prim>,
+    ohlc: Ohlc,
+    column: ClusterColumn,
+    geometry: &RowGeometry<'_>,
+    style: &FootprintTextStyle<'_>,
+) {
+    let muted = with_alpha(style.fallback_color, PLACEHOLDER_TEXT_ALPHA);
+    let rows = placeholder_summary_lines(geometry.visual.show_extended_summary)
+        .into_iter()
+        .map(|line| (line.to_string(), muted, style.weight))
+        .collect();
+    push_summary_rows(out, ohlc.low, ohlc.high, column, geometry, style, rows);
+}
+
+fn push_summary_rows(
+    out: &mut Vec<Prim>,
+    low: f64,
+    high: f64,
+    column: ClusterColumn,
+    geometry: &RowGeometry<'_>,
+    style: &FootprintTextStyle<'_>,
+    rows: Vec<(String, Color, u16)>,
+) {
+    let (low_price, _) = footprint_row_price_bounds(geometry.aggregation, low, high);
+    let bottom = geometry.y(low_price) as f32;
+    let line = style.size * SUMMARY_LINE as f32;
+    let x = (column.left + column.right) as f32 / 2.0;
+    let first = bottom + (SUMMARY_GAP * geometry.vpr).round() as f32 + line / 2.0;
+    for (index, (text, color, weight)) in rows.into_iter().enumerate() {
         out.push(Prim::Text {
             x,
-            y,
+            y: first + index as f32 * line,
             text,
             color,
             size: style.size,
@@ -1591,6 +1559,40 @@ mod tests {
                 "{row} -> {size}"
             );
         }
+    }
+
+    #[test]
+    fn volume_rows_take_the_delta_hue_or_the_unclassified_color() {
+        let neutral = Color::rgb(1, 2, 3);
+        let blue = Color::rgb(0, 0, 220);
+        let mut visual = crate::FootprintVisualOptions::default();
+        let level = |delta: f64| FootprintLevel {
+            total_volume: 10.0,
+            delta,
+            ..FootprintLevel::default()
+        };
+        assert_eq!(
+            volume_hue(&level(4.0), &visual, neutral),
+            visual.positive_delta_color
+        );
+        assert_eq!(
+            volume_hue(&level(-4.0), &visual, neutral),
+            visual.negative_delta_color
+        );
+        assert_eq!(volume_hue(&level(0.0), &visual, neutral), neutral);
+        visual.unclassified_color = Some(blue);
+        assert_eq!(volume_hue(&level(0.0), &visual, neutral), blue);
+    }
+
+    #[test]
+    fn box_shades_climb_with_volume_and_empty_boxes_are_the_tile() {
+        let tile = Color::rgb(9, 9, 9);
+        let hue = Color::rgb(200, 0, 0);
+        assert_eq!(box_shade(hue, 0.0, 10.0, 0.67, tile), tile);
+        let light = box_shade(hue, 1.0, 10.0, 0.67, tile);
+        let heavy = box_shade(hue, 10.0, 10.0, 0.67, tile);
+        assert!(light.a() < heavy.a());
+        assert_eq!(heavy.a(), opacity_alpha(0.67));
     }
 
     #[test]

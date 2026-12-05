@@ -60,6 +60,8 @@ mod trading_geometry;
 
 pub(crate) use drawings::stat_label_height;
 #[cfg(test)]
+pub(crate) use footprint_geometry::PLACEHOLDER_TEXT_ALPHA;
+#[cfg(test)]
 pub(crate) use footprint_geometry::{DETAIL_ROW_PADDING, ROW_HEIGHT_CAP, footprint_summary_height};
 pub(crate) use footprint_geometry::{HISTOGRAM_ALPHA, SINGLE_IMBALANCE_ALPHA};
 #[cfg(feature = "complete")]
@@ -1488,6 +1490,10 @@ impl ChartEngine {
     /// a change of source identity (visibility, removal) already invalidates the whole scene.
     fn series_layer_source_generation(&self, id: SeriesId) -> u64 {
         let own = self.frame_invalidation.series_generation(id);
+        // A footprint draws its history source's OHLC rows as placeholder clusters.
+        if let Some(source) = self.footprint_history_series(id) {
+            return own.max(self.frame_invalidation.series_generation(source));
+        }
         if !self
             .series_entry(id)
             .is_some_and(|series| series.histogram_updown)
@@ -3042,6 +3048,31 @@ impl ChartEngine {
                 to.saturating_sub(offset),
                 &[PlotValueIndex::Low, PlotValueIndex::High],
             );
+            // Placeholder clusters of a footprint's OHLC history autoscale with its own bars,
+            // even though the source series itself is usually hidden.
+            let raw_mm = match self.footprint_history_series(s.id).and_then(|source| {
+                let offset = i64::from(self.series_entry(source)?.bar_offset);
+                Some((source, offset))
+            }) {
+                Some((source, offset)) => {
+                    let history = self.data.min_max_on_range_cached(
+                        source,
+                        from.saturating_sub(offset),
+                        to.saturating_sub(offset),
+                        &[PlotValueIndex::Low, PlotValueIndex::High],
+                    );
+                    match (raw_mm, history) {
+                        (Some(own), Some(history)) => {
+                            Some(aeris_charts_core::model::plot_list::MinMax {
+                                min: own.min.min(history.min),
+                                max: own.max.max(history.max),
+                            })
+                        }
+                        (own, history) => own.or(history),
+                    }
+                }
+                None => raw_mm,
+            };
             let (mut minimum, mut maximum) = if s.kind == SeriesKind::Candlestick && s.heikin_ashi {
                 let plot = self.data.plot(s.id);
                 let mut minimum = f64::INFINITY;

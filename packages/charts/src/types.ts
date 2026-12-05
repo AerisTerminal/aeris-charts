@@ -2587,8 +2587,11 @@ export interface footprint_series_options {
   imbalance_ratio: number;
   imbalance_minimum_volume: number;
   stacked_imbalance_levels: number;
-  /** Row presentation; every mode paints the same stored bars (see docs/footprint.md). */
-  cell_mode: "bid_ask" | "total" | "delta" | "profile_in_bar" | "volume_ladder" | "horizontal_imbalance" | "bid_ask_histogram";
+  /**
+   * Row presentation; every mode paints the same stored bars beside a thin OHLC candle (see
+   * docs/footprint.md). Defaults to `bid_ask_profile`.
+   */
+  cell_mode: "volume_profile" | "bid_ask_profile" | "delta_profile" | "delta_volume_split" | "bid_ask_box" | "volume_box";
   /** Cell number size in CSS px, 6-48. Defaults to 10. */
   font_size: number;
   /** Sell-aggressor (bid) hue. Defaults to the order-flow sell token `#d9306a`. */
@@ -2601,7 +2604,7 @@ export interface footprint_series_options {
   text_color: string | null;
   /** Tile behind the printed numbers. `null` follows the theme: `--surface-secondary`. */
   cell_color: string | null;
-  /** Point-of-control outline. Defaults to the warning token `#ff6900` in both themes. */
+  /** Point of control: filled in the volume modes, outlined in the others. Defaults to yellow `#e8c51a`. */
   poc_color: string;
   stacked_bid_color: string;
   stacked_ask_color: string;
@@ -2609,15 +2612,15 @@ export interface footprint_series_options {
   show_bar_summary: boolean;
   /** Merge rows in 1-2-5 steps so cells stay legible at the current zoom. Defaults to false. */
   adaptive_rows?: boolean;
-  /** Range strip of a bar that closed at or above its open. `null` follows `ask_color`. */
+  /** Cluster candle of a bar that closed at or above its open. `null` follows `ask_color`. */
   range_up_color: string | null;
-  /** Range strip of a bar that closed below its open. `null` follows `bid_color`. */
+  /** Cluster candle of a bar that closed below its open. `null` follows `bid_color`. */
   range_down_color: string | null;
   /** Volume line of the bar summary. `null` follows the cell text color. */
   summary_text_color: string | null;
-  /** Unclassified volume in the `profile_in_bar` mode. `null` follows the cell text color. */
+  /** Volume-mode rows whose volume carries no net delta. `null` follows the cell text color. */
   unclassified_color: string | null;
-  /** Per-row volume histogram opacity, 0-1. Defaults to 170/255 (about 0.67). */
+  /** Row histogram opacity and peak box shade, 0-1. Defaults to 170/255 (about 0.67). */
   histogram_opacity: number;
   /** Single-imbalance cell tint opacity, 0-1; stacked runs stay opaque. Defaults to 150/255 (about 0.59). */
   imbalance_opacity: number;
@@ -2633,7 +2636,7 @@ export interface footprint_series_options {
   show_poc: boolean;
   /** Tint imbalanced cells and print them in the strong weight; imbalance data is unaffected. Defaults to true. */
   show_imbalances: boolean;
-  /** Draw the traded-range strip on each cluster's left edge. Defaults to true. */
+  /** Draw each cluster's thin OHLC candle; its space stays reserved when off. Defaults to true. */
   show_range_strip: boolean;
 }
 
@@ -3823,6 +3826,13 @@ export interface footprint_series_api extends series_api {
    * mode, not on data updates, so the user's own zoom is kept afterwards.
    */
   fit_viewport(): void;
+  /**
+   * Present a candlestick or bar series' OHLC rows as placeholder clusters wherever this
+   * footprint has no order-flow bar: the candle plus an empty `-` row grid in the active cell
+   * mode, so history older than the trade tape stays continuous. Pass the (usually hidden)
+   * primary price series; `null` detaches it. The link ends when that series is removed.
+   */
+  set_history_series(series: series_api | null): void;
   apply_options(options: Partial<any_series_options> & Partial<footprint_series_options>): void;
   options(): any_series_options & footprint_series_options;
   series_type(): "footprint";

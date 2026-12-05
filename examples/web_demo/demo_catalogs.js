@@ -210,7 +210,7 @@ function use_footprint_view(chart, footprint) {
 }
 
 // Presentation choices survive leaving and reopening the footprint preview.
-const footprint_style = { cell_mode: "bid_ask", show_bar_summary: true };
+const footprint_style = { cell_mode: "bid_ask_profile", show_bar_summary: true };
 
 // A price transform owns a fresh candlestick series on the main scale; the demo's bars become its
 // canonical source and the derived sequence replaces the time axis while the card is active.
@@ -234,7 +234,7 @@ function series_features(bars, primary_series, live_source) {
   const transform_box = Math.max((Math.max(...closes) - Math.min(...closes)) / 30, 0.25);
   return [
     {
-      id: "footprint", label: "Footprint", detail: "Bid × Ask · POC · stacked delta", icon: "chart",
+      id: "footprint", label: "Footprint", detail: "6 cell modes · POC · OHLC history", icon: "chart",
       preserve_time_spacing: true,
       create: (chart) => {
         const live = live_source();
@@ -256,6 +256,9 @@ function series_features(bars, primary_series, live_source) {
         // Live data prints into the shared tape, so the footprint follows it tick by tick.
         if (live === null) footprint.set_trades(footprint_trades(bars));
         else chart.bind_footprint_series_to_stream(footprint, live.trade_stream);
+        // Older bars have OHLC but no tape: the hidden primary candles become placeholder
+        // clusters, so the footprint history stays continuous.
+        if (["candlestick", "bar"].includes(primary_series.series_type())) footprint.set_history_series(primary_series);
         return footprint;
       },
       compose: (chart, footprint) => use_footprint_view(chart, footprint),

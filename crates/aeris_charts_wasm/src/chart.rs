@@ -1728,6 +1728,14 @@ impl AerisChart {
             .bind_footprint_series_to_stream(id, stream_id)
     }
 
+    /// Present `source`'s OHLC rows as placeholder clusters where footprint `id` has no
+    /// order-flow bar. `undefined` detaches it. Returns false for an invalid pair.
+    pub fn set_footprint_history_series(&mut self, id: u32, source: Option<u32>) -> bool {
+        self.inner
+            .borrow_mut()
+            .set_footprint_history_series(id, source)
+    }
+
     pub fn bind_trade_bar_series_to_stream(&mut self, id: u32, stream_id: u32) -> bool {
         self.inner
             .borrow_mut()

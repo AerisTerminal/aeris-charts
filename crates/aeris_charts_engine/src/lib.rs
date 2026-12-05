@@ -164,15 +164,15 @@ pub use financial_legend::{
     FinancialLegendValue, HostLegendSeries,
 };
 pub use footprint::{
-    AggressorSide, BarSequence, BarSequenceMapping, BarSequencePoint, FOOTPRINT_BAR_SPACING,
-    FootprintAggregationOptions, FootprintAggregator, FootprintBar, FootprintBarAggregation,
-    FootprintCellMode, FootprintError, FootprintImbalanceOptions, FootprintLevel,
-    FootprintSeriesOptions, FootprintTrade, FootprintUpdateKind, FootprintVisualOptions,
-    FootprintWorkStats, HistoryPrefixStats, MAX_TIME_AND_SALES_ROWS, MAX_TRADE_STREAM_KEY_BYTES,
-    MAX_TRADE_STREAMS, ORDER_FLOW_MAX_RETAINED_SESSIONS, ORDER_FLOW_MAX_RETAINED_TRADES,
-    ORDER_FLOW_MAX_STREAM_BYTES, OrderFlowPresentation, OrderFlowPresentationOptions,
-    ReplayClockStats, ReplaySeekStats, TimeAndSalesOptions, TimeAndSalesRow, TradeStreamStats,
-    footprint_row_merge,
+    AggressorSide, BarSequence, BarSequenceMapping, BarSequencePoint, DEFAULT_POC_RGB,
+    FOOTPRINT_BAR_SPACING, FootprintAggregationOptions, FootprintAggregator, FootprintBar,
+    FootprintBarAggregation, FootprintCellMode, FootprintError, FootprintImbalanceOptions,
+    FootprintLevel, FootprintSeriesOptions, FootprintTrade, FootprintUpdateKind,
+    FootprintVisualOptions, FootprintWorkStats, HistoryPrefixStats, MAX_TIME_AND_SALES_ROWS,
+    MAX_TRADE_STREAM_KEY_BYTES, MAX_TRADE_STREAMS, ORDER_FLOW_MAX_RETAINED_SESSIONS,
+    ORDER_FLOW_MAX_RETAINED_TRADES, ORDER_FLOW_MAX_STREAM_BYTES, OrderFlowPresentation,
+    OrderFlowPresentationOptions, ReplayClockStats, ReplaySeekStats, TimeAndSalesOptions,
+    TimeAndSalesRow, TradeStreamStats, footprint_row_merge,
 };
 pub use frame::{
     AxisBand, AxisFrame, AxisIcon, AxisLabel, AxisLabelCorners, AxisRotatedLabel, AxisTextAlign,
@@ -3564,6 +3564,7 @@ impl ChartEngine {
             self.series[slot].footprint = Some(footprint::FootprintSeriesState {
                 trade_stream_id: stream_id,
                 visual: Default::default(),
+                history_series: None,
             });
         }
         self.adopt_scale_price_format(id);
