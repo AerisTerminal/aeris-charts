@@ -3566,7 +3566,6 @@ impl ChartEngine {
                 visual: Default::default(),
                 history_series: None,
                 row_merge: Default::default(),
-                sealed_merge_cache: std::cell::RefCell::new(Default::default()),
             });
         }
         self.adopt_scale_price_format(id);

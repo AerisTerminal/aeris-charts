@@ -1,5 +1,5 @@
+use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::sync::Arc;
 
 use super::*;
 use crate::footprint::{
@@ -31,25 +31,6 @@ impl FootprintLayerOut {
         out.extend(self.rects);
         out.extend(self.other);
         out.extend(self.texts);
-    }
-}
-
-/// Borrowed or shared-cached bar presented for one cluster.
-enum PresentedBar<'a> {
-    Borrowed(&'a FootprintBar),
-    Cached(Arc<FootprintBar>),
-    Owned(FootprintBar),
-}
-
-impl core::ops::Deref for PresentedBar<'_> {
-    type Target = FootprintBar;
-
-    fn deref(&self) -> &FootprintBar {
-        match self {
-            Self::Borrowed(bar) => bar,
-            Self::Cached(bar) => bar,
-            Self::Owned(bar) => bar,
-        }
     }
 }
 
@@ -634,7 +615,6 @@ impl ChartEngine {
         };
         let poc_color = visual.poc_color.solid();
 
-        let sealed_count = stream.sealed_bar_count();
         if visual.show_naked_pocs
             || visual.show_stacked_imbalance_zones
             || visual.show_unfinished_auctions
@@ -642,8 +622,6 @@ impl ChartEngine {
             self.push_footprint_extensions(
                 rs.id,
                 stream.bars(),
-                sealed_count,
-                &state.sealed_merge_cache,
                 spacing,
                 hpr,
                 vpr,
@@ -688,34 +666,22 @@ impl ChartEngine {
             }
         } else {
             // Stored levels are per tick; display rows group `ticks_per_row` of them.
-            // Sealed historical bars reuse cached merges; the forming bar always merges fresh.
-            let mut merge_cache = state.sealed_merge_cache.borrow_mut();
             let presented = bars
                 .iter()
                 .map(|(row, _, x, source)| {
                     let bar = if aggregation.ticks_per_row > 1 {
-                        if *row < sealed_count {
-                            PresentedBar::Cached(merge_cache.get_or_merge(
-                                source,
-                                aggregation.ticks_per_row,
-                                stored.imbalance,
-                                aggregation.row_size(),
-                            ))
-                        } else {
-                            PresentedBar::Owned(merged_footprint_bar(
-                                source,
-                                aggregation.ticks_per_row,
-                                stored.imbalance,
-                                aggregation.row_size(),
-                            ))
-                        }
+                        Cow::Owned(merged_footprint_bar(
+                            source,
+                            aggregation.ticks_per_row,
+                            stored.imbalance,
+                            aggregation.row_size(),
+                        ))
                     } else {
-                        PresentedBar::Borrowed(source)
+                        Cow::Borrowed(*source)
                     };
                     (*row, *x, bar)
                 })
                 .collect::<Vec<_>>();
-            drop(merge_cache);
             // One size and one number format print every cluster. The size shrinks until the
             // widest value fits the narrowest column; below the minimum size the tight format
             // takes over. A value that still does not fit is skipped by itself, never truncated,
@@ -851,8 +817,6 @@ impl ChartEngine {
         &self,
         series_id: u32,
         all_bars: &[FootprintBar],
-        sealed_count: usize,
-        sealed_merge_cache: &core::cell::RefCell<crate::footprint::SealedMergedBarCache>,
         spacing: f64,
         hpr: f64,
         vpr: f64,
@@ -977,23 +941,14 @@ impl ChartEngine {
                     // 3. Stacked imbalance zones: contiguous stacked bid/ask runs extended until tested.
                     if visual.show_stacked_imbalance_zones && emitted < MAX_EXTENSION_PRIMITIVES {
                         let merged = if aggregation.ticks_per_row > 1 {
-                            if idx < sealed_count {
-                                PresentedBar::Cached(sealed_merge_cache.borrow_mut().get_or_merge(
-                                    source,
-                                    aggregation.ticks_per_row,
-                                    aggregation.imbalance,
-                                    aggregation.row_size(),
-                                ))
-                            } else {
-                                PresentedBar::Owned(merged_footprint_bar(
-                                    source,
-                                    aggregation.ticks_per_row,
-                                    aggregation.imbalance,
-                                    aggregation.row_size(),
-                                ))
-                            }
+                            Cow::Owned(merged_footprint_bar(
+                                source,
+                                aggregation.ticks_per_row,
+                                aggregation.imbalance,
+                                aggregation.row_size(),
+                            ))
                         } else {
-                            PresentedBar::Borrowed(source)
+                            Cow::Borrowed(source)
                         };
                         for (is_ask, low_price, high_price) in
                             stacked_imbalance_zones(&merged, aggregation.row_size())
