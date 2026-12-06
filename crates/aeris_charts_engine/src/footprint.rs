@@ -840,6 +840,76 @@ fn bar_bytes(bar: &FootprintBar) -> usize {
         + bar.levels.capacity() * core::mem::size_of::<FootprintLevel>()
 }
 
+/// Maximum sealed footprint bars retained in one series' merged-row cache.
+const SEALED_MERGE_CACHE_CAPACITY: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SealedMergeConfig {
+    ticks_per_row: u32,
+    row_size_bits: u64,
+    imbalance_ratio_bits: u64,
+    imbalance_min_volume_bits: u64,
+    imbalance_consecutive: u32,
+}
+
+impl SealedMergeConfig {
+    fn of(ticks_per_row: u32, imbalance: FootprintImbalanceOptions, row_size: f64) -> Self {
+        Self {
+            ticks_per_row,
+            row_size_bits: row_size.to_bits(),
+            imbalance_ratio_bits: imbalance.ratio.to_bits(),
+            imbalance_min_volume_bits: imbalance.minimum_volume.to_bits(),
+            imbalance_consecutive: imbalance.consecutive_levels,
+        }
+    }
+}
+
+type SealedBarKey = (u64, i64, u32, u64);
+
+/// Bounded frame-time cache of merged display bars for sealed historical footprint bars only.
+/// Forming bars are never cached here.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SealedMergedBarCache {
+    config: Option<SealedMergeConfig>,
+    entries: std::collections::HashMap<SealedBarKey, std::sync::Arc<FootprintBar>>,
+}
+
+impl SealedMergedBarCache {
+    pub(crate) fn get_or_merge(
+        &mut self,
+        source: &FootprintBar,
+        ticks_per_row: u32,
+        imbalance: FootprintImbalanceOptions,
+        row_size: f64,
+    ) -> std::sync::Arc<FootprintBar> {
+        let config = SealedMergeConfig::of(ticks_per_row, imbalance, row_size);
+        if self.config != Some(config) {
+            self.entries.clear();
+            self.config = Some(config);
+        }
+        let key = (
+            source.logical_index,
+            source.start_timestamp_micros,
+            source.trade_count,
+            source.total_volume.to_bits(),
+        );
+        if let Some(cached) = self.entries.get(&key) {
+            return std::sync::Arc::clone(cached);
+        }
+        if self.entries.len() >= SEALED_MERGE_CACHE_CAPACITY {
+            self.entries.clear();
+        }
+        let merged = std::sync::Arc::new(merged_footprint_bar(
+            source,
+            ticks_per_row,
+            imbalance,
+            row_size,
+        ));
+        self.entries.insert(key, std::sync::Arc::clone(&merged));
+        merged
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct FootprintSeriesState {
     pub trade_stream_id: u64,
@@ -850,6 +920,8 @@ pub(crate) struct FootprintSeriesState {
     /// Automatic-row merge shown by the last frame, the hysteresis anchor for the next one.
     /// Frame construction only reads the engine, so the anchor is a frame-written cell.
     pub row_merge: core::cell::Cell<Option<RowMergeMemory>>,
+    /// Merged display bars cached for sealed historical bars only (never the live forming bar).
+    pub sealed_merge_cache: core::cell::RefCell<SealedMergedBarCache>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2788,6 +2860,7 @@ impl ChartEngine {
             visual: options.visual,
             history_series,
             row_merge: Default::default(),
+            sealed_merge_cache: Default::default(),
         });
         series.price_format = footprint_price_format(options.aggregation.tick_size);
         series.custom_frame = Default::default();

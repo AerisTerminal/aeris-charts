@@ -1,4 +1,5 @@
-use std::borrow::Cow;
+use std::fmt::Write as _;
+use std::sync::Arc;
 
 use super::*;
 use crate::footprint::{
@@ -6,6 +7,97 @@ use crate::footprint::{
     footprint_row_price_bounds, merged_footprint_bar, merged_poc_price,
     settled_footprint_row_merge,
 };
+
+/// Three-bucket layer collector matching the stable `Rect -> other -> Text` paint order
+/// without allocating a merge-sort buffer or sorting `out[start..]`.
+#[derive(Default)]
+struct FootprintLayerOut {
+    rects: Vec<Prim>,
+    other: Vec<Prim>,
+    texts: Vec<Prim>,
+}
+
+impl FootprintLayerOut {
+    fn push(&mut self, prim: Prim) {
+        match prim {
+            Prim::Rect { .. } => self.rects.push(prim),
+            Prim::Text { .. } => self.texts.push(prim),
+            _ => self.other.push(prim),
+        }
+    }
+
+    fn flush_into(self, out: &mut Vec<Prim>) {
+        out.reserve(self.rects.len() + self.other.len() + self.texts.len());
+        out.extend(self.rects);
+        out.extend(self.other);
+        out.extend(self.texts);
+    }
+}
+
+/// Borrowed or shared-cached bar presented for one cluster.
+enum PresentedBar<'a> {
+    Borrowed(&'a FootprintBar),
+    Cached(Arc<FootprintBar>),
+    Owned(FootprintBar),
+}
+
+impl core::ops::Deref for PresentedBar<'_> {
+    type Target = FootprintBar;
+
+    fn deref(&self) -> &FootprintBar {
+        match self {
+            Self::Borrowed(bar) => bar,
+            Self::Cached(bar) => bar,
+            Self::Owned(bar) => bar,
+        }
+    }
+}
+
+/// Pre-formatted bar summary lines reused between the width probe and the summary draw pass.
+enum BarSummaryLines {
+    Standard([String; 2]),
+    Extended([String; 4]),
+}
+
+impl BarSummaryLines {
+    fn as_slice(&self) -> &[String] {
+        match self {
+            Self::Standard(lines) => lines,
+            Self::Extended(lines) => lines,
+        }
+    }
+}
+
+/// Fixed-capacity stack writer used for zero-allocation volume string width probes.
+struct StackTextBuf {
+    buf: [u8; 64],
+    len: usize,
+}
+
+impl StackTextBuf {
+    const fn new() -> Self {
+        Self {
+            buf: [0; 64],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        // Only valid UTF-8 chunks are written through `core::fmt::Write::write_str`.
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+
+impl core::fmt::Write for StackTextBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let bytes = s.as_bytes();
+        let remaining = self.buf.len().saturating_sub(self.len);
+        let take = bytes.len().min(remaining);
+        self.buf[self.len..self.len + take].copy_from_slice(&bytes[..take]);
+        self.len += take;
+        Ok(())
+    }
+}
 
 /// Bars at least this wide (CSS px) print cell numbers.
 const DETAIL_MIN_SPACING: f64 = 48.0;
@@ -408,7 +500,7 @@ impl ChartEngine {
         let Some(stream) = self.trade_stream(state.trade_stream_id) else {
             return;
         };
-        let start = out.len();
+        let mut layers = FootprintLayerOut::default();
         let themed = themed_footprint_visual(&state.visual, self.surface_theme());
         let visual = &themed;
         let mode = visual.cell_mode;
@@ -542,6 +634,7 @@ impl ChartEngine {
         };
         let poc_color = visual.poc_color.solid();
 
+        let sealed_count = stream.sealed_bar_count();
         if visual.show_naked_pocs
             || visual.show_stacked_imbalance_zones
             || visual.show_unfinished_auctions
@@ -549,6 +642,8 @@ impl ChartEngine {
             self.push_footprint_extensions(
                 rs.id,
                 stream.bars(),
+                sealed_count,
+                &state.sealed_merge_cache,
                 spacing,
                 hpr,
                 vpr,
@@ -557,7 +652,7 @@ impl ChartEngine {
                 visual,
                 &aggregation,
                 poc_color,
-                out,
+                &mut layers,
             );
         }
 
@@ -573,7 +668,7 @@ impl ChartEngine {
             for (.., x, source) in &bars {
                 let poc_price = merged_poc_price(source, stored.ticks_per_row, stored.row_size());
                 push_summary_candle(
-                    out,
+                    &mut layers,
                     Ohlc::of(source),
                     Some(poc_price),
                     ClusterColumn::new(*x, spacing, hpr, mode),
@@ -583,7 +678,7 @@ impl ChartEngine {
             }
             for (x, ohlc) in &history {
                 push_summary_candle(
-                    out,
+                    &mut layers,
                     *ohlc,
                     None,
                     ClusterColumn::new(*x, spacing, hpr, mode),
@@ -593,22 +688,34 @@ impl ChartEngine {
             }
         } else {
             // Stored levels are per tick; display rows group `ticks_per_row` of them.
+            // Sealed historical bars reuse cached merges; the forming bar always merges fresh.
+            let mut merge_cache = state.sealed_merge_cache.borrow_mut();
             let presented = bars
                 .iter()
                 .map(|(row, _, x, source)| {
                     let bar = if aggregation.ticks_per_row > 1 {
-                        Cow::Owned(merged_footprint_bar(
-                            source,
-                            aggregation.ticks_per_row,
-                            stored.imbalance,
-                            aggregation.row_size(),
-                        ))
+                        if *row < sealed_count {
+                            PresentedBar::Cached(merge_cache.get_or_merge(
+                                source,
+                                aggregation.ticks_per_row,
+                                stored.imbalance,
+                                aggregation.row_size(),
+                            ))
+                        } else {
+                            PresentedBar::Owned(merged_footprint_bar(
+                                source,
+                                aggregation.ticks_per_row,
+                                stored.imbalance,
+                                aggregation.row_size(),
+                            ))
+                        }
                     } else {
-                        Cow::Borrowed(*source)
+                        PresentedBar::Borrowed(source)
                     };
                     (*row, *x, bar)
                 })
                 .collect::<Vec<_>>();
+            drop(merge_cache);
             // One size and one number format print every cluster. The size shrinks until the
             // widest value fits the narrowest column; below the minimum size the tight format
             // takes over. A value that still does not fit is skipped by itself, never truncated,
@@ -617,7 +724,7 @@ impl ChartEngine {
                 let room = ClusterColumn::new(0.0, spacing, hpr, mode).narrowest() as f32
                     - 2.0 * cell_style.pad
                     - 2.0;
-                let fitted_size = |format: fn(f64) -> String| {
+                let fitted_size = |measure_len: fn(f64) -> usize| {
                     let widest = presented
                         .iter()
                         .flat_map(|(_, _, bar)| {
@@ -627,18 +734,20 @@ impl ChartEngine {
                         })
                         .flat_map(|level| cell_values(mode, level))
                         .flatten()
-                        .map(|value| format(value).chars().count())
+                        .map(measure_len)
                         .max()
                         .unwrap_or(1);
                     (room / (widest as f32 * GLYPH_ADVANCE)).floor()
                 };
                 let minimum = min_cell_size as f32;
-                let regular = fitted_size(compact_volume);
+                let regular = fitted_size(compact_volume_char_len);
                 if regular >= minimum {
                     cell_style.size = cell_style.size.min(regular);
                 } else {
                     cell_style.compact = true;
-                    cell_style.size = cell_style.size.min(fitted_size(tight_volume).max(minimum));
+                    cell_style.size = cell_style
+                        .size
+                        .min(fitted_size(tight_volume_char_len).max(minimum));
                 }
             }
             // Running cumulative delta up to each visible bar when extended summary is active.
@@ -661,53 +770,76 @@ impl ChartEngine {
                 .collect();
             // The summary depends only on the cluster width, never on the row height, so it stays
             // under every cluster when vertical compression drops the cell numbers. It prints on
-            // every cluster or none of them.
+            // every cluster or none of them. Format each bar's summary lines once and reuse them.
             let summary_style = FootprintTextStyle {
                 size: (font_size * SUMMARY_FONT * vpr) as f32,
                 ..text_style
             };
-            let summary = footprint_summary_height(visual, scale.height()) > 0.0 && {
-                let column = ClusterColumn::new(0.0, spacing, hpr, mode);
-                let widest = presented
+            let summary_height_ok = footprint_summary_height(visual, scale.height()) > 0.0;
+            let mut preformatted_summaries: Vec<BarSummaryLines> = if summary_height_ok {
+                presented
                     .iter()
                     .zip(&cvds)
-                    .flat_map(|((_, _, bar), cvd)| {
+                    .map(|((_, _, bar), cvd)| {
                         if visual.show_extended_summary {
-                            extended_summary_lines(bar, *cvd)
-                                .into_iter()
-                                .collect::<Vec<_>>()
+                            BarSummaryLines::Extended(extended_summary_lines(bar, *cvd))
                         } else {
-                            summary_lines(bar).into_iter().collect::<Vec<_>>()
+                            BarSummaryLines::Standard(summary_lines(bar))
                         }
                     })
-                    .map(|line| text_width(&line, &summary_style))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let summary = summary_height_ok && {
+                let column = ClusterColumn::new(0.0, spacing, hpr, mode);
+                let widest = preformatted_summaries
+                    .iter()
+                    .flat_map(|lines| lines.as_slice())
+                    .map(|line| text_width(line, &summary_style))
                     .fold(0.0_f32, f32::max);
                 widest + 2.0 * summary_style.pad <= (column.right - column.left) as f32
             };
+            if !summary {
+                preformatted_summaries.clear();
+            }
             let text = (lod == FootprintLod::Detailed).then_some(&cell_style);
+            let mut summaries_iter = preformatted_summaries.into_iter();
             for ((_, x, bar), cvd) in presented.iter().zip(&cvds) {
                 let column = ClusterColumn::new(*x, spacing, hpr, mode);
-                push_bar_frame(out, bar, column, &geometry, &cell_style, text, poc_color);
-                if summary {
-                    push_bar_summary(out, bar, *cvd, column, &geometry, &summary_style);
+                push_bar_frame(
+                    &mut layers,
+                    bar,
+                    column,
+                    &geometry,
+                    &cell_style,
+                    text,
+                    poc_color,
+                );
+                if let Some(lines) = summaries_iter.next() {
+                    push_bar_summary(
+                        &mut layers,
+                        bar,
+                        *cvd,
+                        lines,
+                        column,
+                        &geometry,
+                        &summary_style,
+                    );
                 }
             }
             for (x, ohlc) in &history {
                 let column = ClusterColumn::new(*x, spacing, hpr, mode);
-                push_placeholder_frame(out, *ohlc, column, &geometry, &cell_style, text);
+                push_placeholder_frame(&mut layers, *ohlc, column, &geometry, &cell_style, text);
                 if summary {
-                    push_placeholder_summary(out, *ohlc, column, &geometry, &summary_style);
+                    push_placeholder_summary(&mut layers, *ohlc, column, &geometry, &summary_style);
                 }
             }
         }
         // Fills, then outlines, then text: clusters never overlap, so this layering paints the
         // same pixels while letting batching executors draw the series in a few calls instead of
-        // one per alternating fill and number. The sort is stable within each layer.
-        out[start..].sort_by_key(|primitive| match primitive {
-            Prim::Rect { .. } => 0_u8,
-            Prim::Text { .. } => 2,
-            _ => 1,
-        });
+        // one per alternating fill and number.
+        layers.flush_into(out);
     }
 
     /// Emits bounded ExoCharts-style footprint extensions behind the clusters:
@@ -719,6 +851,8 @@ impl ChartEngine {
         &self,
         series_id: u32,
         all_bars: &[FootprintBar],
+        sealed_count: usize,
+        sealed_merge_cache: &core::cell::RefCell<crate::footprint::SealedMergedBarCache>,
         spacing: f64,
         hpr: f64,
         vpr: f64,
@@ -727,7 +861,7 @@ impl ChartEngine {
         visual: &crate::FootprintVisualOptions,
         aggregation: &FootprintAggregationOptions,
         poc_color: Color,
-        out: &mut Vec<Prim>,
+        out: &mut FootprintLayerOut,
     ) {
         if all_bars.len() < 2 {
             return;
@@ -750,154 +884,184 @@ impl ChartEngine {
             with_alpha(visual.negative_delta_color, UNFINISHED_AUCTION_ALPHA);
         let mut emitted = 0usize;
 
+        // Running suffix extrema over `all_bars[idx + 1..]`: exact for extreme tests and an
+        // O(1) early-reject for naked POCs (inside [suffix_min_low, suffix_max_high], we still
+        // check each subsequent bar's interval so price gaps never falsely mark a POC tested).
+        let mut suffix_min_low = all_bars[completed_end].low;
+        let mut suffix_max_high = all_bars[completed_end].high;
+
         for idx in (scan_start..completed_end).rev() {
             if emitted >= MAX_EXTENSION_PRIMITIVES {
                 break;
             }
-            let Some(logical) = plot.index_at(idx) else {
-                continue;
-            };
             let source = &all_bars[idx];
-            let x_start = ClusterColumn::new(
-                self.time_scale.index_to_coordinate(logical),
-                spacing,
-                hpr,
-                visual.cell_mode,
-            )
-            .right
-            .max(0);
-            if x_start >= plot_right {
-                continue;
-            }
-            let subsequent = &all_bars[idx + 1..];
+            if let Some(logical) = plot.index_at(idx) {
+                let x_start = ClusterColumn::new(
+                    self.time_scale.index_to_coordinate(logical),
+                    spacing,
+                    hpr,
+                    visual.cell_mode,
+                )
+                .right
+                .max(0);
+                if x_start < plot_right {
+                    let subsequent = &all_bars[idx + 1..];
 
-            // 1. Naked bar POC: untested by every subsequent bar's [low, high].
-            if visual.show_naked_pocs && emitted < MAX_EXTENSION_PRIMITIVES {
-                let poc_price =
-                    merged_poc_price(source, aggregation.ticks_per_row, aggregation.row_size());
-                let tested = subsequent
-                    .iter()
-                    .any(|b| b.low <= poc_price && poc_price <= b.high);
-                if !tested {
-                    let y = (scale.price_to_coordinate(poc_price, base_value) * vpr).round() as i32;
-                    out.push(Prim::HLine {
-                        y,
-                        x0: x_start,
-                        x1: plot_right,
-                        width: line_width,
-                        style: LineStyle::Dashed,
-                        color: naked_poc_color,
-                    });
-                    emitted += 1;
-                }
-            }
-
-            // 2. Unfinished auctions: non-zero bid at bar high or non-zero ask at bar low.
-            if visual.show_unfinished_auctions
-                && source.levels.len() >= 2
-                && emitted < MAX_EXTENSION_PRIMITIVES
-            {
-                if let Some(top) = source.levels.last()
-                    && top.bid_volume > 0.0
-                    && !subsequent.iter().any(|b| b.high >= source.high)
-                {
-                    let y =
-                        (scale.price_to_coordinate(source.high, base_value) * vpr).round() as i32;
-                    out.push(Prim::HLine {
-                        y,
-                        x0: x_start,
-                        x1: plot_right,
-                        width: line_width,
-                        style: LineStyle::Dotted,
-                        color: unfinished_high_color,
-                    });
-                    emitted += 1;
-                }
-                if emitted < MAX_EXTENSION_PRIMITIVES
-                    && let Some(bottom) = source.levels.first()
-                    && bottom.ask_volume > 0.0
-                    && !subsequent.iter().any(|b| b.low <= source.low)
-                {
-                    let y =
-                        (scale.price_to_coordinate(source.low, base_value) * vpr).round() as i32;
-                    out.push(Prim::HLine {
-                        y,
-                        x0: x_start,
-                        x1: plot_right,
-                        width: line_width,
-                        style: LineStyle::Dotted,
-                        color: unfinished_low_color,
-                    });
-                    emitted += 1;
-                }
-            }
-
-            // 3. Stacked imbalance zones: contiguous stacked bid/ask runs extended until tested.
-            if visual.show_stacked_imbalance_zones && emitted < MAX_EXTENSION_PRIMITIVES {
-                let merged = if aggregation.ticks_per_row > 1 {
-                    Cow::Owned(merged_footprint_bar(
-                        source,
-                        aggregation.ticks_per_row,
-                        aggregation.imbalance,
-                        aggregation.row_size(),
-                    ))
-                } else {
-                    Cow::Borrowed(source)
-                };
-                for (is_ask, low_price, high_price) in
-                    stacked_imbalance_zones(&merged, aggregation.row_size())
-                {
-                    if emitted >= MAX_EXTENSION_PRIMITIVES {
-                        break;
-                    }
-                    let test_idx = subsequent.iter().position(|b| {
-                        if is_ask {
-                            b.low <= high_price
-                        } else {
-                            b.high >= low_price
+                    // 1. Naked bar POC: untested by every subsequent bar's [low, high].
+                    if visual.show_naked_pocs && emitted < MAX_EXTENSION_PRIMITIVES {
+                        let poc_price = merged_poc_price(
+                            source,
+                            aggregation.ticks_per_row,
+                            aggregation.row_size(),
+                        );
+                        let tested = poc_price >= suffix_min_low
+                            && poc_price <= suffix_max_high
+                            && subsequent
+                                .iter()
+                                .any(|b| b.low <= poc_price && poc_price <= b.high);
+                        if !tested {
+                            let y = (scale.price_to_coordinate(poc_price, base_value) * vpr).round()
+                                as i32;
+                            out.push(Prim::HLine {
+                                y,
+                                x0: x_start,
+                                x1: plot_right,
+                                width: line_width,
+                                style: LineStyle::Dashed,
+                                color: naked_poc_color,
+                            });
+                            emitted += 1;
                         }
-                    });
-                    let x_end = match test_idx {
-                        Some(offset) => {
-                            plot.index_at(idx + 1 + offset)
-                                .map_or(plot_right, |test_logical| {
-                                    ClusterColumn::new(
-                                        self.time_scale.index_to_coordinate(test_logical),
-                                        spacing,
-                                        hpr,
-                                        visual.cell_mode,
-                                    )
-                                    .left
-                                    .clamp(x_start, plot_right)
+                    }
+
+                    // 2. Unfinished auctions: non-zero bid at bar high or non-zero ask at bar low.
+                    if visual.show_unfinished_auctions
+                        && source.levels.len() >= 2
+                        && emitted < MAX_EXTENSION_PRIMITIVES
+                    {
+                        if let Some(top) = source.levels.last()
+                            && top.bid_volume > 0.0
+                            && suffix_max_high < source.high
+                        {
+                            let y = (scale.price_to_coordinate(source.high, base_value) * vpr)
+                                .round() as i32;
+                            out.push(Prim::HLine {
+                                y,
+                                x0: x_start,
+                                x1: plot_right,
+                                width: line_width,
+                                style: LineStyle::Dotted,
+                                color: unfinished_high_color,
+                            });
+                            emitted += 1;
+                        }
+                        if emitted < MAX_EXTENSION_PRIMITIVES
+                            && let Some(bottom) = source.levels.first()
+                            && bottom.ask_volume > 0.0
+                            && suffix_min_low > source.low
+                        {
+                            let y = (scale.price_to_coordinate(source.low, base_value) * vpr)
+                                .round() as i32;
+                            out.push(Prim::HLine {
+                                y,
+                                x0: x_start,
+                                x1: plot_right,
+                                width: line_width,
+                                style: LineStyle::Dotted,
+                                color: unfinished_low_color,
+                            });
+                            emitted += 1;
+                        }
+                    }
+
+                    // 3. Stacked imbalance zones: contiguous stacked bid/ask runs extended until tested.
+                    if visual.show_stacked_imbalance_zones && emitted < MAX_EXTENSION_PRIMITIVES {
+                        let merged = if aggregation.ticks_per_row > 1 {
+                            if idx < sealed_count {
+                                PresentedBar::Cached(sealed_merge_cache.borrow_mut().get_or_merge(
+                                    source,
+                                    aggregation.ticks_per_row,
+                                    aggregation.imbalance,
+                                    aggregation.row_size(),
+                                ))
+                            } else {
+                                PresentedBar::Owned(merged_footprint_bar(
+                                    source,
+                                    aggregation.ticks_per_row,
+                                    aggregation.imbalance,
+                                    aggregation.row_size(),
+                                ))
+                            }
+                        } else {
+                            PresentedBar::Borrowed(source)
+                        };
+                        for (is_ask, low_price, high_price) in
+                            stacked_imbalance_zones(&merged, aggregation.row_size())
+                        {
+                            if emitted >= MAX_EXTENSION_PRIMITIVES {
+                                break;
+                            }
+                            let maybe_tested = if is_ask {
+                                suffix_min_low <= high_price
+                            } else {
+                                suffix_max_high >= low_price
+                            };
+                            let test_idx = if maybe_tested {
+                                subsequent.iter().position(|b| {
+                                    if is_ask {
+                                        b.low <= high_price
+                                    } else {
+                                        b.high >= low_price
+                                    }
                                 })
+                            } else {
+                                None
+                            };
+                            let x_end = match test_idx {
+                                Some(offset) => plot.index_at(idx + 1 + offset).map_or(
+                                    plot_right,
+                                    |test_logical| {
+                                        ClusterColumn::new(
+                                            self.time_scale.index_to_coordinate(test_logical),
+                                            spacing,
+                                            hpr,
+                                            visual.cell_mode,
+                                        )
+                                        .left
+                                        .clamp(x_start, plot_right)
+                                    },
+                                ),
+                                None => plot_right,
+                            };
+                            if x_end <= x_start {
+                                continue;
+                            }
+                            let top = (scale.price_to_coordinate(high_price, base_value) * vpr)
+                                .round() as i32;
+                            let bottom = (scale.price_to_coordinate(low_price, base_value) * vpr)
+                                .round() as i32;
+                            let rect_top = top.min(bottom);
+                            let rect_height = (bottom - top).abs().max(2);
+                            out.push(Prim::Rect {
+                                rect: IRect {
+                                    x: x_start,
+                                    y: rect_top,
+                                    w: x_end - x_start,
+                                    h: rect_height,
+                                },
+                                color: if is_ask {
+                                    ask_zone_color
+                                } else {
+                                    bid_zone_color
+                                },
+                            });
+                            emitted += 1;
                         }
-                        None => plot_right,
-                    };
-                    if x_end <= x_start {
-                        continue;
                     }
-                    let top =
-                        (scale.price_to_coordinate(high_price, base_value) * vpr).round() as i32;
-                    let bottom =
-                        (scale.price_to_coordinate(low_price, base_value) * vpr).round() as i32;
-                    let rect_top = top.min(bottom);
-                    let rect_height = (bottom - top).abs().max(2);
-                    out.push(Prim::Rect {
-                        rect: IRect {
-                            x: x_start,
-                            y: rect_top,
-                            w: x_end - x_start,
-                            h: rect_height,
-                        },
-                        color: if is_ask {
-                            ask_zone_color
-                        } else {
-                            bid_zone_color
-                        },
-                    });
-                    emitted += 1;
                 }
             }
+            suffix_min_low = suffix_min_low.min(source.low);
+            suffix_max_high = suffix_max_high.max(source.high);
         }
     }
 }
@@ -1214,7 +1378,7 @@ fn row_cells(
 /// candle on its right edge and right-aligns its label; every other column anchors left. Returns
 /// how far (device px) the fill and the printed label reach from the anchored edge.
 fn push_side_cell(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     cell: &SideCell,
     (left, right): (i32, i32),
     anchored_right: bool,
@@ -1288,7 +1452,7 @@ fn push_side_cell(
 
 /// The cluster's thin OHLC candle: a wick from high to low and a body from open to close.
 fn push_cluster_candle(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     ohlc: Ohlc,
     column: ClusterColumn,
     geometry: &RowGeometry<'_>,
@@ -1301,7 +1465,13 @@ fn candle_wick(hpr: f64, width: i32) -> i32 {
     (hpr.round() as i32).clamp(1, width.max(1))
 }
 
-fn push_candle(out: &mut Vec<Prim>, ohlc: Ohlc, left: i32, width: i32, geometry: &RowGeometry<'_>) {
+fn push_candle(
+    out: &mut FootprintLayerOut,
+    ohlc: Ohlc,
+    left: i32,
+    width: i32,
+    geometry: &RowGeometry<'_>,
+) {
     let color = geometry.candle_color(ohlc);
     let wick = candle_wick(geometry.hpr, width);
     // Drop a body pixel when needed so the wick sits exactly on the body's center line.
@@ -1335,7 +1505,7 @@ fn push_candle(out: &mut Vec<Prim>, ohlc: Ohlc, left: i32, width: i32, geometry:
 /// One presented cluster: the candle, every row in the active cell mode, and the POC. The volume
 /// modes fill the POC row; every other mode marks it with edge badges that avoid the candle.
 fn push_bar_frame(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     bar: &FootprintBar,
     column: ClusterColumn,
     geometry: &RowGeometry<'_>,
@@ -1400,7 +1570,7 @@ fn push_bar_frame(
 /// A history bar with OHLC but no order flow: its candle and an empty row grid over its range
 /// in the active mode's columns, every cell a neutral tile printing `—`. There is no POC.
 fn push_placeholder_frame(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     ohlc: Ohlc,
     column: ClusterColumn,
     geometry: &RowGeometry<'_>,
@@ -1449,7 +1619,7 @@ fn push_placeholder_frame(
 
 /// Zoomed-out cluster: a candle across the cluster width with the POC marked when it is known.
 fn push_summary_candle(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     ohlc: Ohlc,
     poc_price: Option<f64>,
     column: ClusterColumn,
@@ -1499,7 +1669,7 @@ type CellReach = ((i32, i32), bool, i32);
 /// marks: on both sides in dual-column modes and at the bar's end in single-column modes. Badges
 /// never cross the candle or the printed numbers.
 fn push_poc_badges(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     reaches: &[Option<CellReach>; 2],
     column: ClusterColumn,
     cell: CellRect,
@@ -1536,7 +1706,7 @@ fn text_width(text: &str, style: &FootprintTextStyle<'_>) -> f32 {
 /// is left out rather than shrunk further or clipped.
 #[allow(clippy::too_many_arguments)]
 fn push_cell_text(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     x: f32,
     y: f32,
     align: TextAlign,
@@ -1575,9 +1745,10 @@ fn push_cell_text(
 /// - Standard: `Δ delta` and `V volume` (2 lines)
 /// - Extended: `Δ delta`, `delta%`, `V volume`, and `Σ cvd` (4 lines)
 fn push_bar_summary(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     bar: &FootprintBar,
     cvd: f64,
+    lines: BarSummaryLines,
     column: ClusterColumn,
     geometry: &RowGeometry<'_>,
     style: &FootprintTextStyle<'_>,
@@ -1596,27 +1767,24 @@ fn push_bar_summary(
     }
     .solid();
     let volume_color = visual.summary_text_color.unwrap_or(style.fallback_color);
-    let rows: Vec<(String, Color, u16)> = if visual.show_extended_summary {
-        let [delta, pct, volume, cvd_text] = extended_summary_lines(bar, cvd);
-        vec![
+    let rows: Vec<(String, Color, u16)> = match lines {
+        BarSummaryLines::Extended([delta, pct, volume, cvd_text]) => vec![
             (delta, delta_color, style.strong_weight),
             (pct, delta_color, style.weight),
             (volume, volume_color, style.weight),
             (cvd_text, cvd_color, style.weight),
-        ]
-    } else {
-        let [delta, volume] = summary_lines(bar);
-        vec![
+        ],
+        BarSummaryLines::Standard([delta, volume]) => vec![
             (delta, delta_color, style.strong_weight),
             (volume, volume_color, style.weight),
-        ]
+        ],
     };
     push_summary_rows(out, bar.low, bar.high, column, geometry, style, rows);
 }
 
 /// The summary of a placeholder cluster: the same lines, every value `—` in the muted color.
 fn push_placeholder_summary(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     ohlc: Ohlc,
     column: ClusterColumn,
     geometry: &RowGeometry<'_>,
@@ -1631,7 +1799,7 @@ fn push_placeholder_summary(
 }
 
 fn push_summary_rows(
-    out: &mut Vec<Prim>,
+    out: &mut FootprintLayerOut,
     low: f64,
     high: f64,
     column: ClusterColumn,
@@ -1663,54 +1831,82 @@ fn push_summary_rows(
 /// thousands abbreviate (`1.5K`, `25K`), values from 10 drop their decimals, values from 1 keep
 /// one, smaller values keep two without the leading zero (`.29`), and sizes below 0.01 read
 /// `<.01` so a traded level never reads as nothing.
-pub(super) fn tight_volume(value: f64) -> String {
+fn write_tight_volume(w: &mut impl core::fmt::Write, value: f64) {
     let absolute = value.abs();
     let sign = if value < 0.0 { "-" } else { "" };
-    let scaled = |unit: f64, suffix: &str| {
-        let units = absolute / unit;
-        if units < 9.95 {
-            format!("{sign}{units:.1}{suffix}")
-        } else {
-            format!("{sign}{units:.0}{suffix}")
-        }
-    };
     if absolute >= 999_500.0 {
-        scaled(1_000_000.0, "M")
+        let units = absolute / 1_000_000.0;
+        if units < 9.95 {
+            let _ = write!(w, "{sign}{units:.1}M");
+        } else {
+            let _ = write!(w, "{sign}{units:.0}M");
+        }
     } else if absolute >= 999.5 {
-        scaled(1_000.0, "K")
+        let units = absolute / 1_000.0;
+        if units < 9.95 {
+            let _ = write!(w, "{sign}{units:.1}K");
+        } else {
+            let _ = write!(w, "{sign}{units:.0}K");
+        }
     } else if absolute >= 9.95 {
-        format!("{value:.0}")
+        let _ = write!(w, "{value:.0}");
     } else if absolute >= 0.995 {
-        format!("{value:.1}")
+        let _ = write!(w, "{value:.1}");
     } else if absolute >= 0.01 {
-        let text = format!("{absolute:.2}");
-        format!("{sign}{}", text.trim_start_matches('0'))
+        let mut tmp = StackTextBuf::new();
+        let _ = write!(tmp, "{absolute:.2}");
+        let _ = write!(w, "{sign}{}", tmp.as_str().trim_start_matches('0'));
     } else if absolute > 0.0 {
-        format!("{sign}<.01")
+        let _ = write!(w, "{sign}<.01");
     } else {
-        "0".to_string()
+        let _ = w.write_str("0");
     }
 }
 
-pub(super) fn compact_volume(value: f64) -> String {
+fn tight_volume_char_len(value: f64) -> usize {
+    let mut buf = StackTextBuf::new();
+    write_tight_volume(&mut buf, value);
+    buf.as_str().chars().count()
+}
+
+pub(super) fn tight_volume(value: f64) -> String {
+    let mut out = String::with_capacity(8);
+    write_tight_volume(&mut out, value);
+    out
+}
+
+fn write_compact_volume(w: &mut impl core::fmt::Write, value: f64) {
     let absolute = value.abs();
     // Whole sizes below 100K print exactly: "1195" is no wider than "1.2K".
     if value.fract().abs() < 1e-9 && absolute < 100_000.0 {
-        format!("{value:.0}")
+        let _ = write!(w, "{value:.0}");
     } else if absolute >= 1_000_000.0 {
-        format!("{:.1}M", value / 1_000_000.0)
+        let _ = write!(w, "{:.1}M", value / 1_000_000.0);
     } else if absolute >= 1_000.0 {
-        format!("{:.1}K", value / 1_000.0)
+        let _ = write!(w, "{:.1}K", value / 1_000.0);
     } else if absolute >= 10.0 {
-        format!("{value:.1}")
+        let _ = write!(w, "{value:.1}");
     } else if absolute >= 0.01 {
-        format!("{value:.2}")
+        let _ = write!(w, "{value:.2}");
     } else {
         // Fractional crypto sizes: two significant digits, so a traded level never reads "0.00".
         let decimals = (1.0 - absolute.log10().floor()).clamp(2.0, 8.0) as usize;
-        let text = format!("{value:.decimals$}");
-        text.trim_end_matches('0').trim_end_matches('.').to_string()
+        let mut tmp = StackTextBuf::new();
+        let _ = write!(tmp, "{value:.decimals$}");
+        let _ = w.write_str(tmp.as_str().trim_end_matches('0').trim_end_matches('.'));
     }
+}
+
+fn compact_volume_char_len(value: f64) -> usize {
+    let mut buf = StackTextBuf::new();
+    write_compact_volume(&mut buf, value);
+    buf.as_str().chars().count()
+}
+
+pub(super) fn compact_volume(value: f64) -> String {
+    let mut out = String::with_capacity(10);
+    write_compact_volume(&mut out, value);
+    out
 }
 
 #[cfg(test)]
@@ -1921,5 +2117,111 @@ mod tests {
         };
         let zones = stacked_imbalance_zones(&bar, 1.0);
         assert_eq!(zones, vec![(true, 99.5, 102.5), (false, 103.5, 105.5)]);
+    }
+
+    #[test]
+    fn zero_alloc_volume_width_probes_match_formatted_strings() {
+        for value in [
+            0.0,
+            -0.0,
+            0.00042,
+            -0.0051,
+            0.0099,
+            0.01,
+            0.29,
+            -0.06,
+            0.995,
+            4.16,
+            9.95,
+            55.9,
+            -14.4,
+            999.5,
+            1_195.0,
+            -25_269.0,
+            99_999.0,
+            250_000.0,
+            999_500.0,
+            1_500_000.0,
+            -12_345_678.0,
+        ] {
+            assert_eq!(
+                compact_volume_char_len(value),
+                compact_volume(value).chars().count(),
+                "compact {value}"
+            );
+            assert_eq!(
+                tight_volume_char_len(value),
+                tight_volume(value).chars().count(),
+                "tight {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn naked_poc_survives_price_gap_between_subsequent_bars() {
+        use crate::footprint::{
+            AggressorSide, FootprintBarAggregation, FootprintImbalanceOptions,
+            FootprintSeriesOptions, FootprintTrade,
+        };
+
+        let mut chart = ChartEngine::new(900.0, 500.0, 1.0);
+        let mut options = FootprintSeriesOptions::default();
+        options.aggregation.tick_size = 0.5;
+        options.aggregation.ticks_per_row = 1;
+        options.aggregation.bars = FootprintBarAggregation::Time {
+            interval_micros: 60_000_000,
+            anchor_micros: 0,
+        };
+        options.aggregation.imbalance = FootprintImbalanceOptions::default();
+        options.visual.show_naked_pocs = true;
+        options.visual.show_unfinished_auctions = true;
+        options.visual.show_stacked_imbalance_zones = true;
+        options.visual.show_extended_summary = true;
+        let fp = chart.add_footprint_series(options).unwrap();
+
+        let make_trade =
+            |timestamp_micros: i64, price: f64, volume: f64, aggressor| FootprintTrade {
+                timestamp_micros,
+                price,
+                volume,
+                aggressor,
+                bid: None,
+                ask: None,
+                sequence: None,
+                trade_id: None,
+                conditions: 0,
+                session_id: None,
+            };
+
+        // Bar 0: POC at 103.5. Bar 1 trades [100, 102]. Bar 2 gaps up to [105, 107].
+        // Suffix [min_low, max_high] = [100, 107] contains 103.5, yet NO bar traded 103.5!
+        let trades = vec![
+            make_trade(60_000_000, 103.5, 50.0, AggressorSide::Buy),
+            make_trade(120_000_000, 100.0, 5.0, AggressorSide::Sell),
+            make_trade(120_000_001, 102.0, 5.0, AggressorSide::Buy),
+            make_trade(180_000_000, 105.0, 5.0, AggressorSide::Buy),
+            make_trade(180_000_001, 107.0, 5.0, AggressorSide::Buy),
+        ];
+        chart.set_footprint_trades(fp, trades).unwrap();
+        chart.fit_footprint_viewport();
+        let frame_a = chart.build_frame();
+        let has_dashed_poc = frame_a.panes[0].main.iter().any(|prim| {
+            matches!(
+                prim,
+                Prim::HLine {
+                    style: LineStyle::Dashed,
+                    ..
+                }
+            )
+        });
+        assert!(
+            has_dashed_poc,
+            "naked POC at 103.5 must survive a gap between [100,102] and [105,107]"
+        );
+
+        // Rebuilding with populated sealed merge cache produces bit-for-bit identical primitives.
+        chart.invalidate_frame_all();
+        let frame_b = chart.build_frame();
+        assert_eq!(frame_a.panes[0].main, frame_b.panes[0].main);
     }
 }
