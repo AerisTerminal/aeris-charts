@@ -21,13 +21,7 @@
 //! inside it to share one order — which would flatten the chart's z-order. Clipping therefore goes
 //! through `with_content_mask`, which affects masking only.
 
-use std::{
-    borrow::Borrow,
-    collections::HashMap,
-    hash::{Hash, Hasher},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui::{
     App, Background, Bounds, ContentMask, FillOptions, FillRule, Font, FontStyle, FontWeight, Hsla,
@@ -275,13 +269,6 @@ fn measure_with(
     }
 }
 
-/// Default capacity of [`ShapedTextCache`], sized for dense footprint charts (hundreds to low
-/// thousands of distinct cell/summary/axis runs per frame) without thrashing.
-pub(crate) const SHAPED_TEXT_CACHE_CAPACITY: usize = 4_096;
-
-/// Bounded capacity of [`ResolvedFontCache`]. A chart uses only a few font face/size/weight pairs.
-const RESOLVED_FONT_CACHE_CAPACITY: usize = 64;
-
 /// Everything GPUI's shaping result depends on.
 ///
 /// Position and alignment are intentionally absent: they are applied when the cached line is
@@ -297,7 +284,6 @@ struct ShapedTextKey {
     italic: bool,
 }
 
-#[cfg(test)]
 impl ShapedTextKey {
     fn for_run(run: &TextRun, logical_size: Pixels) -> Self {
         let logical_size: f32 = logical_size.into();
@@ -312,194 +298,6 @@ impl ShapedTextKey {
     }
 }
 
-/// Borrowed lookup view for [`ShapedTextKey`] so cache hits allocate zero `String`s.
-trait ShapedTextKeyLookup {
-    fn key_parts(&self) -> (&str, &str, u32, Color, u16, bool);
-}
-
-impl ShapedTextKeyLookup for ShapedTextKey {
-    fn key_parts(&self) -> (&str, &str, u32, Color, u16, bool) {
-        (
-            &self.text,
-            &self.family,
-            self.logical_size_bits,
-            self.color,
-            self.weight,
-            self.italic,
-        )
-    }
-}
-
-struct ShapedTextKeyRef<'a> {
-    text: &'a str,
-    family: &'a str,
-    logical_size_bits: u32,
-    color: Color,
-    weight: u16,
-    italic: bool,
-}
-
-impl ShapedTextKeyLookup for ShapedTextKeyRef<'_> {
-    fn key_parts(&self) -> (&str, &str, u32, Color, u16, bool) {
-        (
-            self.text,
-            self.family,
-            self.logical_size_bits,
-            self.color,
-            self.weight,
-            self.italic,
-        )
-    }
-}
-
-impl<'a> Borrow<dyn ShapedTextKeyLookup + 'a> for ShapedTextKey {
-    fn borrow(&self) -> &(dyn ShapedTextKeyLookup + 'a) {
-        self
-    }
-}
-
-impl PartialEq for dyn ShapedTextKeyLookup + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.key_parts() == other.key_parts()
-    }
-}
-
-impl Eq for dyn ShapedTextKeyLookup + '_ {}
-
-impl Hash for dyn ShapedTextKeyLookup + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key_parts().hash(state);
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct ResolvedFontKey {
-    family: String,
-    logical_size_bits: u32,
-    weight: u16,
-    italic: bool,
-}
-
-trait ResolvedFontKeyLookup {
-    fn font_key_parts(&self) -> (&str, u32, u16, bool);
-}
-
-impl ResolvedFontKeyLookup for ResolvedFontKey {
-    fn font_key_parts(&self) -> (&str, u32, u16, bool) {
-        (
-            &self.family,
-            self.logical_size_bits,
-            self.weight,
-            self.italic,
-        )
-    }
-}
-
-struct ResolvedFontKeyRef<'a> {
-    family: &'a str,
-    logical_size_bits: u32,
-    weight: u16,
-    italic: bool,
-}
-
-impl ResolvedFontKeyLookup for ResolvedFontKeyRef<'_> {
-    fn font_key_parts(&self) -> (&str, u32, u16, bool) {
-        (
-            self.family,
-            self.logical_size_bits,
-            self.weight,
-            self.italic,
-        )
-    }
-}
-
-impl<'a> Borrow<dyn ResolvedFontKeyLookup + 'a> for ResolvedFontKey {
-    fn borrow(&self) -> &(dyn ResolvedFontKeyLookup + 'a) {
-        self
-    }
-}
-
-impl PartialEq for dyn ResolvedFontKeyLookup + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.font_key_parts() == other.font_key_parts()
-    }
-}
-
-impl Eq for dyn ResolvedFontKeyLookup + '_ {}
-
-impl Hash for dyn ResolvedFontKeyLookup + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.font_key_parts().hash(state);
-    }
-}
-
-#[derive(Clone, Debug)]
-struct ResolvedFontEntry {
-    font: Font,
-    ascent: f32,
-    descent: f32,
-}
-
-/// Small bounded cache of resolved GPUI fonts and logical-pixel font metrics keyed by
-/// `(family, logical_size, weight, italic)` so shaping misses avoid re-splitting CSS font lists
-/// and re-resolving platform font faces.
-struct ResolvedFontCache {
-    entries: HashMap<ResolvedFontKey, ResolvedFontEntry>,
-    capacity: usize,
-}
-
-impl Default for ResolvedFontCache {
-    fn default() -> Self {
-        Self::with_capacity(RESOLVED_FONT_CACHE_CAPACITY)
-    }
-}
-
-impl ResolvedFontCache {
-    fn with_capacity(capacity: usize) -> Self {
-        Self {
-            entries: HashMap::new(),
-            capacity: capacity.max(1),
-        }
-    }
-
-    fn get_or_resolve(
-        &mut self,
-        family: &str,
-        logical_size: Pixels,
-        weight: u16,
-        italic: bool,
-        resolve: impl FnOnce() -> ResolvedFontEntry,
-    ) -> ResolvedFontEntry {
-        let logical_size_bits = f32::from(logical_size).to_bits();
-        let lookup = ResolvedFontKeyRef {
-            family,
-            logical_size_bits,
-            weight,
-            italic,
-        };
-        if let Some(entry) = self.entries.get(&lookup as &dyn ResolvedFontKeyLookup) {
-            return entry.clone();
-        }
-        if self.entries.len() >= self.capacity {
-            // Bounded small cache (<= 64); clearing amortizes to O(1) without scanning.
-            self.entries.clear();
-        }
-        let entry = resolve();
-        let key = ResolvedFontKey {
-            family: family.to_owned(),
-            logical_size_bits,
-            weight,
-            italic,
-        };
-        self.entries.insert(key, entry.clone());
-        entry
-    }
-
-    fn invalidate(&mut self) {
-        self.entries.clear();
-    }
-}
-
 #[derive(Clone, Debug)]
 struct CachedShapedText {
     line: ShapedLine,
@@ -508,163 +306,67 @@ struct CachedShapedText {
     descent: f32,
 }
 
-struct LruNode {
-    key: ShapedTextKey,
-    value: CachedShapedText,
-    prev: Option<usize>,
-    next: Option<usize>,
-}
-
-/// Bounded O(1) LRU of GPUI-native shaped lines with zero-allocation borrowed hits and a companion
-/// resolved-font cache.
+/// Bounded LRU of GPUI-native shaped lines.
 ///
 /// This stays in the feature-gated backend so the default crate remains GPUI-free. `ShapedLine`
-/// shares its immutable layout through an `Arc`, making a cache hit a cheap clone and avoiding
-/// `WindowTextSystem::shape_line` entirely.
+/// shares its immutable layout through an `Arc`, making a cache hit a cheap clone and, crucially,
+/// avoiding `WindowTextSystem::shape_line` entirely.
 pub(crate) struct ShapedTextCache {
-    index: HashMap<ShapedTextKey, usize>,
-    nodes: Vec<LruNode>,
-    head: Option<usize>,
-    tail: Option<usize>,
+    entries: HashMap<ShapedTextKey, (CachedShapedText, u64)>,
     capacity: usize,
+    tick: u64,
     hits: u32,
     misses: u32,
-    fonts: ResolvedFontCache,
 }
 
 impl Default for ShapedTextCache {
     fn default() -> Self {
-        Self::with_capacity(SHAPED_TEXT_CACHE_CAPACITY)
+        Self::with_capacity(text::TEXT_CACHE_CAPACITY)
     }
 }
 
 impl ShapedTextCache {
     fn with_capacity(capacity: usize) -> Self {
         Self {
-            index: HashMap::new(),
-            nodes: Vec::new(),
-            head: None,
-            tail: None,
+            entries: HashMap::new(),
             capacity: capacity.max(1),
+            tick: 0,
             hits: 0,
             misses: 0,
-            fonts: ResolvedFontCache::default(),
         }
     }
 
-    fn detach(&mut self, idx: usize) {
-        let prev = self.nodes[idx].prev;
-        let next = self.nodes[idx].next;
-        match prev {
-            Some(p) => self.nodes[p].next = next,
-            None => self.head = next,
-        }
-        match next {
-            Some(n) => self.nodes[n].prev = prev,
-            None => self.tail = prev,
-        }
-        self.nodes[idx].prev = None;
-        self.nodes[idx].next = None;
-    }
-
-    fn push_front(&mut self, idx: usize) {
-        let old_head = self.head;
-        self.nodes[idx].prev = None;
-        self.nodes[idx].next = old_head;
-        match old_head {
-            Some(h) => self.nodes[h].prev = Some(idx),
-            None => self.tail = Some(idx),
-        }
-        self.head = Some(idx);
-    }
-
-    fn move_to_front(&mut self, idx: usize) {
-        if self.head == Some(idx) {
-            return;
-        }
-        self.detach(idx);
-        self.push_front(idx);
-    }
-
-    fn get_or_shape_run(
-        &mut self,
-        run: &TextRun,
-        logical_size: Pixels,
-        shape: impl FnOnce(&mut ResolvedFontCache) -> CachedShapedText,
-    ) -> CachedShapedText {
-        let logical_size_bits = f32::from(logical_size).to_bits();
-        let lookup = ShapedTextKeyRef {
-            text: &run.text,
-            family: &run.family,
-            logical_size_bits,
-            color: run.color,
-            weight: run.weight,
-            italic: run.italic,
-        };
-        if let Some(&idx) = self.index.get(&lookup as &dyn ShapedTextKeyLookup) {
-            self.hits += 1;
-            self.move_to_front(idx);
-            return self.nodes[idx].value.clone();
-        }
-
-        self.misses += 1;
-        let line = shape(&mut self.fonts);
-        let key = ShapedTextKey {
-            text: run.text.clone(),
-            family: run.family.clone(),
-            logical_size_bits,
-            color: run.color,
-            weight: run.weight,
-            italic: run.italic,
-        };
-        self.insert_miss(key, line.clone());
-        line
-    }
-
-    #[cfg(test)]
     fn get_or_shape(
         &mut self,
         key: ShapedTextKey,
         shape: impl FnOnce() -> CachedShapedText,
     ) -> CachedShapedText {
-        if let Some(&idx) = self.index.get(&key as &dyn ShapedTextKeyLookup) {
+        self.tick += 1;
+        if let Some((line, stamp)) = self.entries.get_mut(&key) {
+            *stamp = self.tick;
             self.hits += 1;
-            self.move_to_front(idx);
-            return self.nodes[idx].value.clone();
+            return line.clone();
         }
+
         self.misses += 1;
+        if self.entries.len() >= self.capacity {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, stamp))| *stamp)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                self.entries.remove(&oldest);
+            }
+        }
+
         let line = shape();
-        self.insert_miss(key, line.clone());
+        self.entries.insert(key, (line.clone(), self.tick));
         line
     }
 
-    fn insert_miss(&mut self, key: ShapedTextKey, value: CachedShapedText) {
-        if self.nodes.len() < self.capacity {
-            let idx = self.nodes.len();
-            self.nodes.push(LruNode {
-                key: key.clone(),
-                value,
-                prev: None,
-                next: None,
-            });
-            self.index.insert(key, idx);
-            self.push_front(idx);
-        } else if let Some(evict_idx) = self.tail {
-            self.detach(evict_idx);
-            let old_key = std::mem::replace(&mut self.nodes[evict_idx].key, key.clone());
-            self.index.remove(&old_key as &dyn ShapedTextKeyLookup);
-            self.nodes[evict_idx].value = value;
-            self.index.insert(key, evict_idx);
-            self.push_front(evict_idx);
-        }
-    }
-
     pub(crate) fn invalidate(&mut self) {
-        self.index.clear();
-        self.nodes.clear();
-        self.head = None;
-        self.tail = None;
-        self.fonts.invalidate();
+        self.entries.clear();
     }
 
     fn reset_counters(&mut self) {
@@ -1176,47 +878,6 @@ fn rotated_text_sprite(
     }
 }
 
-fn shape_cached_run(
-    run: &TextRun,
-    font_size: Pixels,
-    shaped_text: &mut ShapedTextCache,
-    window: &Window,
-) -> CachedShapedText {
-    shaped_text.get_or_shape_run(run, font_size, |fonts| {
-        let text_system = window.text_system();
-        let resolved = fonts.get_or_resolve(&run.family, font_size, run.weight, run.italic, || {
-            let font = to_font(run);
-            let font_id = text_system.resolve_font(&font);
-            let ascent: f32 = text_system.ascent(font_id, font_size).into();
-            let descent: f32 = text_system.descent(font_id, font_size).into();
-            ResolvedFontEntry {
-                font,
-                ascent,
-                descent,
-            }
-        });
-        let gpui_run = gpui::TextRun {
-            len: run.text.len(),
-            font: resolved.font,
-            color: to_hsla(run.color),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = text_system.shape_line(
-            SharedString::from(run.text.clone()),
-            font_size,
-            std::slice::from_ref(&gpui_run),
-            None,
-        );
-        CachedShapedText {
-            line,
-            ascent: resolved.ascent,
-            descent: resolved.descent,
-        }
-    })
-}
-
 /// GPUI's shaped-line painter has no affine-transform parameter. Rotated runs therefore use
 /// GPUI's transformed monochrome-sprite path: the same system font is rasterized once into the
 /// sprite atlas and the sprite is rotated around the canonical aligned anchor. The atlas key
@@ -1231,7 +892,33 @@ fn paint_rotated_text(
     metrics: &mut GpuiFrameMetrics,
 ) {
     let font_size = transform.len(run.size);
-    let cached = shape_cached_run(run, font_size, shaped_text, window);
+    let shape_key = ShapedTextKey::for_run(run, font_size);
+    let cached = shaped_text.get_or_shape(shape_key, || {
+        let font = to_font(run);
+        let text_system = window.text_system().clone();
+        let font_id = text_system.resolve_font(&font);
+        let ascent: f32 = text_system.ascent(font_id, font_size).into();
+        let descent: f32 = text_system.descent(font_id, font_size).into();
+        let gpui_run = gpui::TextRun {
+            len: run.text.len(),
+            font,
+            color: to_hsla(run.color),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = text_system.shape_line(
+            SharedString::from(run.text.clone()),
+            font_size,
+            std::slice::from_ref(&gpui_run),
+            None,
+        );
+        CachedShapedText {
+            line,
+            ascent,
+            descent,
+        }
+    });
 
     let font_size_value = f32::from(font_size);
     let anchor_x = f32::from(transform.x(run.x));
@@ -1482,7 +1169,33 @@ fn paint_text(
 ) {
     // GPUI's text system works in logical px, so the run's device-px size converts too.
     let font_size = transform.len(run.size);
-    let cached = shape_cached_run(run, font_size, shaped_text, window);
+    let shape_key = ShapedTextKey::for_run(run, font_size);
+    let cached = shaped_text.get_or_shape(shape_key, || {
+        let font = to_font(run);
+        let text_system = window.text_system().clone();
+        let font_id = text_system.resolve_font(&font);
+        let ascent: f32 = text_system.ascent(font_id, font_size).into();
+        let descent: f32 = text_system.descent(font_id, font_size).into();
+        let gpui_run = gpui::TextRun {
+            len: run.text.len(),
+            font,
+            color: to_hsla(run.color),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = text_system.shape_line(
+            SharedString::from(run.text.clone()),
+            font_size,
+            std::slice::from_ref(&gpui_run),
+            None,
+        );
+        CachedShapedText {
+            line,
+            ascent,
+            descent,
+        }
+    });
 
     // Placement in logical px, from the cached GPUI metrics.
     let offset = text_paint_offset(
@@ -1955,69 +1668,16 @@ mod tests {
         );
         cache.get_or_shape(ka.clone(), || cached_line(1.0));
         cache.get_or_shape(kb.clone(), || cached_line(2.0));
-        cache.get_or_shape_run(&a, px(12.0), |_| panic!("a should hit via borrowed key"));
+        cache.get_or_shape(ka.clone(), || panic!("a should hit"));
         cache.get_or_shape(kc.clone(), || cached_line(3.0));
 
-        assert_eq!(cache.index.len(), 2);
-        assert_eq!(cache.nodes.len(), 2);
-        assert!(cache.index.contains_key(&ka as &dyn ShapedTextKeyLookup));
-        assert!(cache.index.contains_key(&kc as &dyn ShapedTextKeyLookup));
+        assert_eq!(cache.entries.len(), 2);
+        assert!(cache.entries.contains_key(&ka));
+        assert!(cache.entries.contains_key(&kc));
         assert!(
-            !cache.index.contains_key(&kb as &dyn ShapedTextKeyLookup),
+            !cache.entries.contains_key(&kb),
             "b was least recently used"
         );
-    }
-
-    #[test]
-    fn shaped_text_cache_holds_footprint_scale_runs_without_evicting() {
-        let mut cache = ShapedTextCache::default();
-        assert!(cache.capacity >= 4_096);
-        let mut r = run("Manrope");
-        for i in 0..2_048 {
-            r.text = format!("{i}");
-            cache.get_or_shape_run(&r, px(11.0), |_| cached_line(8.0));
-        }
-        assert_eq!(cache.counters(), (0, 2_048));
-        cache.reset_counters();
-        for i in 0..2_048 {
-            r.text = format!("{i}");
-            cache.get_or_shape_run(&r, px(11.0), |_| {
-                panic!("footprint run {i} must stay cached")
-            });
-        }
-        assert_eq!(cache.counters(), (2_048, 0));
-    }
-
-    #[test]
-    fn resolved_font_cache_reuses_entries_and_bounds_capacity() {
-        let mut fonts = ResolvedFontCache::with_capacity(2);
-        let entry = |ascent: f32| ResolvedFontEntry {
-            font: to_font(&run("Inter")),
-            ascent,
-            descent: -3.0,
-        };
-        let mut resolves = 0;
-        let first = fonts.get_or_resolve("Inter", px(12.0), 400, false, || {
-            resolves += 1;
-            entry(10.0)
-        });
-        let hit = fonts.get_or_resolve("Inter", px(12.0), 400, false, || {
-            panic!("matching (family, size, weight, italic) must hit")
-        });
-        assert_eq!(resolves, 1);
-        assert_eq!((first.ascent, hit.ascent), (10.0, 10.0));
-
-        // Different weight and size resolve separately and stay bounded.
-        fonts.get_or_resolve("Inter", px(12.0), 700, false, || {
-            resolves += 1;
-            entry(11.0)
-        });
-        fonts.get_or_resolve("Inter", px(14.0), 400, false, || {
-            resolves += 1;
-            entry(12.0)
-        });
-        assert_eq!(resolves, 3);
-        assert!(fonts.entries.len() <= 2);
     }
 
     #[test]
