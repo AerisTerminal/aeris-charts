@@ -3,6 +3,9 @@
 //! Hosts supply glyph widths, while the engine owns label formatting, axis visibility, grow-fast /
 //! shrink-on-full policy, even-pixel axis snapping, pane geometry, and time-scale width.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use crate::{
     AxisFrame, ChartEngine, ChartFrame, FramePaneSegments, Pane, PriceScaleSide, PriceScaleTarget,
 };
@@ -44,6 +47,31 @@ fn negotiated_axis_width(current: f64, measured: f64, allow_shrink: bool) -> f64
         measured
     } else {
         current.max(measured)
+    }
+}
+
+fn memoized_measure<'a, F>(
+    cache: &'a RefCell<HashMap<String, [Option<f64>; 2]>>,
+    measure: F,
+) -> impl Fn(&str, bool) -> f64 + Copy + 'a
+where
+    F: Fn(&str, bool) -> f64 + Copy + 'a,
+{
+    move |text: &str, bold: bool| {
+        let slot = usize::from(bold);
+        if let Some(width) = cache.borrow().get(text).and_then(|entry| entry[slot]) {
+            return width;
+        }
+        let width = measure(text, bold);
+        let mut map = cache.borrow_mut();
+        if let Some(entry) = map.get_mut(text) {
+            entry[slot] = Some(width);
+        } else {
+            let mut entry = [None; 2];
+            entry[slot] = Some(width);
+            map.insert(text.to_owned(), entry);
+        }
+        width
     }
 }
 
@@ -108,15 +136,19 @@ impl ChartEngine {
                 dpr_changed,
             };
         }
+        let label_cache = RefCell::new(HashMap::with_capacity(64));
+        let countdown_cache = RefCell::new(HashMap::with_capacity(16));
+        let memo_measure = memoized_measure(&label_cache, measure);
+        let memo_countdown = memoized_measure(&countdown_cache, countdown_measure);
         if layout_recomputed {
             self.recompute_layout_with_measure(
                 request.allow_axis_shrink || dimensions_changed,
-                measure,
-                countdown_measure,
+                memo_measure,
+                memo_countdown,
             );
             if request.fit_content {
                 self.fit_content();
-                self.recompute_layout_with_measure(true, measure, countdown_measure);
+                self.recompute_layout_with_measure(true, memo_measure, memo_countdown);
             }
         }
         if request.layout_only {
@@ -137,7 +169,10 @@ impl ChartEngine {
         let max_label_width = self.axis_label_width_cap();
         self.build_frame_into_accumulating(request.frame);
         let axis_rebuilt = request.force_axis
-            || request.axis_primitives.is_some()
+            || request
+                .axis_primitives
+                .as_ref()
+                .is_some_and(|primitives| primitives.is_empty())
             || layout_recomputed
             || self.frame_requires_axis()
             || request
@@ -145,7 +180,7 @@ impl ChartEngine {
                 .as_ref()
                 .is_some_and(|axis| axis.labels.is_empty());
         if axis_rebuilt {
-            let axis_frame = self.build_axis_frame(max_label_width, measure, countdown_measure);
+            let axis_frame = self.build_axis_frame(max_label_width, memo_measure, memo_countdown);
             if let Some(primitives) = request.axis_primitives {
                 self.build_axis_primitives_into(&axis_frame, primitives);
             }
@@ -936,5 +971,177 @@ mod tests {
             (frame.width, frame.height),
             (chart.pane_left + chart.pane_w, 320.0)
         );
+    }
+
+    #[test]
+    fn live_tick_updates_last_price_countdown_and_trading_alert_axis_tags() {
+        use aeris_charts_render::draw_list::Prim;
+
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        chart
+            .set_series_data(
+                0,
+                &[1_700_000_000.0, 1_700_000_060.0],
+                &[100.0, 101.0],
+                &[102.0, 103.0],
+                &[99.0, 100.0],
+                &[101.0, 102.0],
+            )
+            .unwrap();
+        chart.set_now_seconds(1_700_000_070.0);
+
+        let mut frame = crate::ChartFrame::default();
+        let mut axis = Vec::new();
+        let prepare = |chart: &mut ChartEngine,
+                       frame: &mut crate::ChartFrame,
+                       axis: &mut Vec<Prim>,
+                       force_frame: bool| {
+            chart.prepare_financial_frame_with_measure(
+                FinancialFrameRequest {
+                    width: 800.0,
+                    height: 500.0,
+                    dpr: 1.0,
+                    force_layout: false,
+                    allow_axis_shrink: false,
+                    force_frame,
+                    force_axis: false,
+                    layout_only: false,
+                    fit_content: false,
+                    frame,
+                    axis_frame: None,
+                    axis_primitives: Some(axis),
+                },
+                |text, _| text.len() as f64 * 7.0,
+                |text, _| text.len() as f64 * 6.0,
+            )
+        };
+        let has_text = |prims: &[Prim], needle: &str| {
+            prims
+                .iter()
+                .any(|p| matches!(p, Prim::Text { text, .. } if text.contains(needle)))
+        };
+
+        let init = prepare(&mut chart, &mut frame, &mut axis, false);
+        assert!(init.frame_built && init.axis_rebuilt);
+        assert!(has_text(&axis, "102.00"));
+        assert!(has_text(&axis, "00:50"));
+
+        // 1. Live price tick updates the last-price axis tag even with nothing else changed.
+        assert!(chart.update_series_bar(0, 1_700_000_060.0, [101.0, 106.0, 100.0, 105.5]));
+        let after_tick = prepare(&mut chart, &mut frame, &mut axis, false);
+        assert!(after_tick.frame_built && after_tick.axis_rebuilt);
+        assert!(has_text(&axis, "105.50"));
+
+        // 2. Clock tick updates the countdown axis tag with nothing else changed.
+        chart.set_now_seconds(1_700_000_071.0);
+        let after_clock = prepare(&mut chart, &mut frame, &mut axis, false);
+        assert!(after_clock.frame_built && after_clock.axis_rebuilt);
+        assert!(has_text(&axis, "00:49"));
+
+        // 3. Alert line updates its axis tag with nothing else changed.
+        chart
+            .update_alert_line(crate::AlertLine {
+                id: crate::AlertId::new("a1").unwrap(),
+                pane_index: 0,
+                price_scale: crate::AlertPriceScale::Right,
+                price: 103.25,
+                condition: crate::AlertCondition::Crossing,
+                frequency: crate::AlertFrequency::OnlyOnce,
+                status: crate::AlertLineStatus::Active,
+                label: None,
+            })
+            .unwrap();
+        let after_alert = prepare(&mut chart, &mut frame, &mut axis, false);
+        assert!(after_alert.frame_built && after_alert.axis_rebuilt);
+        assert!(has_text(&axis, "103.25"));
+
+        // 4. Order and position snapshot updates their axis tags with nothing else changed.
+        let snapshot: crate::TradingSnapshot = serde_json::from_str(
+            r#"{
+                "positions": [{
+                    "id": "pos1",
+                    "side": "long",
+                    "average_price": 101.25,
+                    "quantity": 1.0
+                }],
+                "orders": [{
+                    "id": "ord1",
+                    "side": "buy",
+                    "kind": "limit",
+                    "status": "working",
+                    "price": 99.75,
+                    "quantity": 1.0
+                }]
+            }"#,
+        )
+        .unwrap();
+        chart.set_trading_snapshot(snapshot).unwrap();
+        let after_trading = prepare(&mut chart, &mut frame, &mut axis, false);
+        assert!(after_trading.frame_built && after_trading.axis_rebuilt);
+        assert!(has_text(&axis, "101.25"));
+        assert!(has_text(&axis, "99.75"));
+
+        // 5. Host-forced frame repaint with clean axes skips axis rebuild and retains primitives.
+        let saved_axis = axis.clone();
+        let host_only = prepare(&mut chart, &mut frame, &mut axis, true);
+        assert!(host_only.frame_built);
+        assert!(!host_only.axis_rebuilt);
+        assert_eq!(axis, saved_axis);
+    }
+
+    #[test]
+    fn prepare_memoizes_label_and_countdown_measurements() {
+        use std::cell::Cell;
+
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        chart
+            .set_series_data(
+                0,
+                &[1_700_000_000.0, 1_700_000_060.0],
+                &[100.0, 101.0],
+                &[102.0, 103.0],
+                &[99.0, 100.0],
+                &[101.0, 102.0],
+            )
+            .unwrap();
+        chart.set_now_seconds(1_700_000_070.0);
+
+        let label_calls = Cell::new(0usize);
+        let countdown_calls = Cell::new(0usize);
+        let mut frame = crate::ChartFrame::default();
+        let mut axis = Vec::new();
+        let prepared = chart.prepare_financial_frame_with_measure(
+            FinancialFrameRequest {
+                width: 800.0,
+                height: 500.0,
+                dpr: 1.0,
+                force_layout: true,
+                allow_axis_shrink: true,
+                force_frame: false,
+                force_axis: false,
+                layout_only: false,
+                fit_content: true,
+                frame: &mut frame,
+                axis_frame: None,
+                axis_primitives: Some(&mut axis),
+            },
+            |text, _| {
+                label_calls.set(label_calls.get() + 1);
+                text.len() as f64 * 7.0
+            },
+            |text, _| {
+                countdown_calls.set(countdown_calls.get() + 1);
+                text.len() as f64 * 6.0
+            },
+        );
+        assert!(prepared.frame_built && prepared.axis_rebuilt);
+        // Without memoization, fit_content + two-pass layout + build_axis_frame calls
+        // countdown_measure 44+ times (11 digits x 4 passes); with memoization it is <= 11.
+        assert!(
+            countdown_calls.get() <= 11,
+            "expected <= 11 countdown measures, got {}",
+            countdown_calls.get()
+        );
+        assert!(label_calls.get() > 0);
     }
 }

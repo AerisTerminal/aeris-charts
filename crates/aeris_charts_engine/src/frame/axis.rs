@@ -152,17 +152,16 @@ where
     F: Fn(&str, bool) -> f64,
 {
     let mut width = countdown_measure(text, false);
+    let mut candidate = String::with_capacity(text.len());
     for digit in '0'..='9' {
-        let candidate: String = text
-            .chars()
-            .map(|character| {
-                if character.is_ascii_digit() {
-                    digit
-                } else {
-                    character
-                }
-            })
-            .collect();
+        candidate.clear();
+        for character in text.chars() {
+            candidate.push(if character.is_ascii_digit() {
+                digit
+            } else {
+                character
+            });
+        }
         width = width.max(countdown_measure(&candidate, false));
     }
     width
