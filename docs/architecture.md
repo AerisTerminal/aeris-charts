@@ -1036,7 +1036,10 @@ their touch hover). The controller schedules a stationary pane touch at 400 ms
 (`TOUCH_LONG_PRESS_MS`, the platform long-press convention) through its wake deadline. On that
 wake it enters crosshair tracking, keeps the crosshair anchored through one-finger motion without
 panning, keeps it after the finger lifts, moves it by the travel of a later one-finger drag, and
-applies the configured next-tap or touch-end exit rule. Browser and worker hosts schedule this
+applies the configured next-tap or touch-end exit rule. A context-menu request during an active touch
+press is the platform long-press menu (Android raises it under a held finger), so
+`input_context_menu` declines it and returns `false`; the browser then suppresses the native menu and
+the overlay disables the iOS callout and text selection. Browser and worker hosts schedule this
 engine deadline and call `input_tick` when it arrives.
 For consumed wheel input, the controller uses the wheel event's position to promote hover and
 resolve the cursor; the browser applies that cursor after the event even without pointer motion.
@@ -1070,7 +1073,10 @@ composition without adding host input listeners.
 GPUI's input adapter can take `App::reduce_motion()` at prepaint and forward that preference to
 the engine's motion policy before advancing input animations. GPUI has no four-way move cursor, so
 its adapter maps `ChartCursor::Move` to the open hand (the pointing hand on Windows, where GPUI
-draws hand cursors as the arrow).
+draws hand cursors as the arrow). Drawings never use the four-way move cursor: hovering a drawing
+body or the position entry handle shows `ChartCursor::Pointer`, a press on it shows
+`ChartCursor::Grabbing` for the whole drag, and only edge and corner handles keep their resize
+cursors. Network nodes keep `ChartCursor::Move`.
 Hover arbitration is engine-owned (`ChartEngine::resolve_pointer_hover`, read back through
 `input_hover`): browser plugin primitives are JS objects, so WASM gathers their best hit as a
 `HostPrimitiveHit` (series, z layer, whether it supplied a cursor) and the engine ranks it against
@@ -1343,9 +1349,14 @@ path. Its phases are off, selecting, paused, and playing. Selecting arms the inp
 `ChartCursor::Trim`: the pane claims every press, an unmoved release trims at the bar under the
 pointer, a drag still pans, hover promotion is suspended, and Escape returns to the previous phase.
 The crosshair layer then paints only the trim cursor: a 2 px solid vertical line in the theme
-primary at the snapped bar, a primary badge with the engine's scissors icon at the pointer, and a
+primary at the snapped bar, the Remix Icon scissors in the same primary centered on that line at the
+pointer with no badge behind them, and a
 background wash over the bars right of that bar. The horizontal crosshair line and price label are
-not drawn, and the time label names the addressed bar on the same primary background. Browsers
+not drawn, and the time label names the addressed bar on the same primary background. Entering the
+selection with no crosshair (a touch host, or a toolbar click with the pointer elsewhere) parks the
+trim cursor at the center of the main pane so the first tap cuts where the user can already see;
+a touch pan in the selection leaves it where the finger lifted, and leaving the selection drops a
+cursor that no live pointer holds. Browsers
 hide the platform cursor; GPUI cannot, so its adapter maps the trim cursor to the I-beam. A trim sets the clock to the close of the
 chosen bar: one microsecond before the next canonical row, the newest print of a trade-stream time
 bar, or the last print that still joins a sequence bar. Steps move between those same boundaries,
@@ -1502,7 +1513,7 @@ Drawing anchors, kinds, styles, pane association, stable z-order, and metadata r
 
 A chart-local derived runtime maps the existing monotonic `DrawingId` values to conservative logical/price bounds, coordinate-keyed media-space anchor geometry, and pane-local z-ordered candidate lists. Candidate queries first reject drawings in semantic space, then test cached conservative screen bounds; only viewport or pointer candidates rebuild coordinate geometry and reach canonical primitive emission or precise hit testing. Tool anchors resolve into one backend-neutral drawing-geometry vocabulary before either body hit-testing or `Prim` emission, so the interactive body and the rendered body share the same segment/ray/full-line/rectangle/polyline geometry and terminal decorations. Frame construction alone lowers that resolved geometry into the shared render IR; Canvas2D, WebGPU, GPUI, and native/headless executors never receive a drawing kind and cannot fork tool semantics. Full-span horizontal lines, full-height vertical lines, and half-infinite horizontal rays retain explicit unbounded dimensions rather than fake finite extents. The multi-click Path stores two to 100,000 vertices, emits one straight polyline with an open terminal chevron, exposes every vertex for editing, treats the two arrowhead wings as body-movement targets, and commits one history command only when double-click or Enter finishes it; Backspace removes the latest pending vertex and Escape discards the pending path. Brush remains a press-drag freehand placement class: its bounds are computed once on semantic mutation, padded for curved interpolation, and remain conservatively unbounded during an active capture before one exact pointer-up rebuild. Capture decimates pointer samples by distance and leaves the frame untouched when a sample is rejected, so rapid input invalidates the drawings layer only per accepted point. Runtime bounds, resolved geometry, controller state, counters, and index entries are never serialized.
 
-Selection handles are owned by the same resolved geometry. Every drawing handle paints as one pixel-aligned bordered shape (`push_handle`: a 12 px round or square with a solid 2 px primary ring, rounded to whole device pixels with a 1 px minimum, inside a theme-derived fill; series and study selection anchors use the same 2 px ring around a 3 px disc), so ring thickness is identical on every tool and backend; rectangle and ellipse edge midpoints and position controls are square, signpost tops are square, and the rest are round. `anchor_handle_points` (drawings/geometry.rs) places each semantic anchor's handle on the stroke it controls: a regression window's anchors on the fitted center line, a parallel or flat channel's width anchor on the opposite boundary's midpoint, a Fibonacci channel's on level 1, a rotated rectangle's depth anchor on the far edge, and a fixed Gann square's free corner on the grid end. `ChartEngine::drawing_anchor_handles` is the single caller for both selection-chrome painting and anchor hit testing, so a handle is grabbable exactly where it is drawn; the generic anchor drag applies the pointer delta to the semantic anchor, which moves the projected handle with its stroke. Anchors that define a body without lying on it are tied to it by construction guides resolved with the body: the trend legs of Fibonacci extension and trend time (dashed) and the pitchfork family's tine base plus, for the shifted-origin variants, a dashed leg to the median origin. Guides are emitted as polylines in the drawing's own segment and hit-test as part of the body.
+Selection handles are owned by the same resolved geometry. Every drawing handle paints as one pixel-aligned bordered shape (`push_handle`: a 10 px round or square, squares with 3 px corners, inside a theme-derived fill; series and study selection anchors keep a 2 px ring around a 3 px disc), so ring thickness is identical on every tool and backend. Hovering an unselected, unlocked, non-text drawing previews its handles with a hairline ring while no tool, creation, or drag owns the pointer; selection and creation previews focus them with a heavier ring. `handle_border_px` floors both rings to whole device pixels and keeps focus one device pixel above hover: 1/2 px at 1x and 1.5x, 2/3 px at 2x, 3/4 px at 3x. Rectangle and ellipse edge midpoints and position controls are square, signpost tops are square, and the rest are round. `anchor_handle_points` (drawings/geometry.rs) places each semantic anchor's handle on the stroke it controls: a regression window's anchors on the fitted center line, a parallel or flat channel's width anchor on the opposite boundary's midpoint, a Fibonacci channel's on level 1, a rotated rectangle's depth anchor on the far edge, and a fixed Gann square's free corner on the grid end. `ChartEngine::drawing_anchor_handles` is the single caller for both selection-chrome painting and anchor hit testing, so a handle is grabbable exactly where it is drawn; the generic anchor drag applies the pointer delta to the semantic anchor, which moves the projected handle with its stroke. Anchors that define a body without lying on it are tied to it by construction guides resolved with the body: the trend legs of Fibonacci extension and trend time (dashed) and the pitchfork family's tine base plus, for the shifted-origin variants, a dashed leg to the median origin. Guides are emitted as polylines in the drawing's own segment and hit-test as part of the body.
 
 Creation previews every placement stage. Once all anchors are known (placed anchors plus the cursor), the pending drawing renders through the full resolved geometry; before that, a multi-anchor tool paints its legs so far as one polyline in its own stroke (the bars pattern shows its source window as a dashed outline), with handles on the placed anchors, so the shape builds live click by click. Curved bodies (circles, ellipses, arcs, Bezier curves, Fibonacci arcs, circles, wedges and spirals, and Gann quarter arcs) tessellate adaptively in device px: `arc_segments` sizes chords so the worst chord stays within 0.1 px of the true curve (curves bound it from their control-polygon bend), between 8 and 2,048 chords per curve. Fill edges and level bands reuse the stroke's sampling so fills sit exactly under the outline, and precise hit testing uses the same chord rule.
 
@@ -1963,7 +1974,12 @@ all executors receive that same fill and border geometry.
 Position statistics are engine-owned pane chrome: target/stop distance, percentage, price ticks,
 projected account Amount, and a two-line Open/Closed P&L, Qty, and risk/reward block. They paint
 only for the primary-selected position (including right after placement); idle positions keep their
-zones, run overlay, and Y-axis price tags without statistics. Because the labels live in the
+zones, run overlay, and Y-axis price tags without statistics. The three cards use the compact
+statistic card (`StatLabelMetrics::COMPACT`: one CSS px under the standard glyph, at least 10 px,
+1.2 line boxes, 5/2 px padding, 2 px corners); measure tools keep the standard card. The filled-run
+overlay paints over its zone at `POSITION_PROGRESS_ALPHA` (32 over the zone's 70), so the
+travelled area composites about a third brighter than the zone, a visible lift without outshining
+it. Because the labels live in the
 retained chrome layer, a primary-selection change that involves a position invalidates chrome
 during frame-input sync, so every selection path (input controller, host API, restore) refreshes
 them without per-call invalidation. Persisted,

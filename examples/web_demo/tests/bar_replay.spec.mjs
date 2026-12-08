@@ -174,3 +174,46 @@ test("the demo replay toolbar drives the active chart through the public API", a
   await expect(page.locator("#replay_toggle")).toHaveAttribute("aria-pressed", "false");
   expect((await page.evaluate(() => window.__chart.replay_state())).phase).toBe("off");
 });
+
+test("a phone shows the trim line on entry and one tap on the chart starts replay", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Firefox lacks Touch constructors and WebKit forbids synthetic construction");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await wait_for_chart(page, { grid: true });
+  await page.locator("#more_toggle").click();
+  await page.locator("#replay_toggle").click();
+  const bar = page.locator("#replay_bar");
+  await expect(bar).toHaveAttribute("data-phase", "selecting");
+  // The menu closes so the chart is free for the tap that picks the start bar.
+  await expect(page.locator("#header_tools")).toHaveAttribute("data-open", "false");
+
+  const result = await page.evaluate(() => {
+    const chart = window.__chart;
+    const overlay = chart.chart_element().querySelector("canvas:last-of-type");
+    const rect = chart.chart_element().getBoundingClientRect();
+    const crosshair = () => {
+      const point = new Float64Array(2);
+      chart.wasm.controller_crosshair_into(point);
+      return Array.from(point);
+    };
+    const parked = crosshair();
+    const x = rect.left + chart.wasm.pane_left() + chart.wasm.time_scale_width() * 0.4;
+    const y = rect.top + chart.wasm.pane_height(0) / 2;
+    const touch = new Touch({
+      identifier: 61, target: overlay, clientX: x, clientY: y, pageX: x, pageY: y,
+      screenX: x, screenY: y, radiusX: 1, radiusY: 1, rotationAngle: 0, force: 0.5,
+    });
+    const send = (type, touches, changed) => overlay.dispatchEvent(new TouchEvent(type, {
+      touches, targetTouches: touches, changedTouches: changed, bubbles: true, cancelable: true,
+    }));
+    send("touchstart", [touch], [touch]);
+    send("touchend", [], [touch]);
+    return { parked, after: crosshair(), phase: chart.replay_state().phase };
+  });
+  expect(Number.isFinite(result.parked[0])).toBe(true);
+  expect(result.phase).toBe("paused");
+  expect(Number.isNaN(result.after[0])).toBe(true);
+  await expect(bar).toHaveAttribute("data-phase", "paused");
+  await expect(page.locator("#replay_play")).toBeInViewport();
+  await expect(page.locator("#replay_exit")).toBeInViewport();
+});

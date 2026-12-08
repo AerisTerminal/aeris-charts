@@ -1007,7 +1007,7 @@ fn trend_line_body_hit_and_miss() {
     let hit = chart.hit_test_drawing(mx, my).unwrap();
     assert_eq!(hit.id, id);
     assert_eq!(hit.part, DrawingDragPart::Body);
-    assert_eq!(hit.cursor, "move");
+    assert_eq!(hit.cursor, "pointer");
     // Within tolerance of the stroke (width 2 -> 1 + 3 px).
     assert!(chart.hit_test_drawing(mx, my + 3.5).is_some());
     // A clear miss far off the segment.
@@ -1415,7 +1415,7 @@ fn rectangle_body_hits_the_frame_band_not_the_middle() {
         Some(DrawingHit {
             id,
             part: DrawingDragPart::Body,
-            cursor: "move"
+            cursor: "pointer"
         })
     );
     chart.set_selected_drawing(None);
@@ -1943,7 +1943,7 @@ fn position_controls_have_dedicated_target_entry_extent_and_stop_drag_semantics(
 
     let handles = [
         (x_at(&chart, 2.0), y_at(&chart, 12.5), 0, "ns-resize"),
-        (x_at(&chart, 2.0), y_at(&chart, 11.5), 1, "move"),
+        (x_at(&chart, 2.0), y_at(&chart, 11.5), 1, "pointer"),
         (x_at(&chart, 7.0), y_at(&chart, 11.5), 2, "ew-resize"),
         (x_at(&chart, 2.0), y_at(&chart, 10.5), 3, "ns-resize"),
     ];
@@ -7277,16 +7277,16 @@ fn painted_handles(frame: &crate::ChartFrame) -> Vec<(f64, f64, bool)> {
                 border_width,
                 border_color,
                 ..
-            } if w == 12.0 && h == 12.0 && border_width == 2.0 && border_color == primary() => {
+            } if w == 10.0 && h == 10.0 && border_width == 2.0 && border_color == primary() => {
                 assert_eq!(
                     (x.fract(), y.fract()),
                     (0.0, 0.0),
                     "handles are pixel-aligned"
                 );
                 Some((
-                    f64::from(x) + 6.0,
-                    f64::from(y) + 6.0,
-                    radii.iter().all(|&radius| radius < 6.0),
+                    f64::from(x) + 5.0,
+                    f64::from(y) + 5.0,
+                    radii.iter().all(|&radius| radius < 5.0),
                 ))
             }
             _ => None,
@@ -8370,7 +8370,12 @@ fn idle_position_progress_keeps_its_drawing_z_order() {
 
     let frame = chart.build_frame();
     let reward = Color::rgb(0x55, 0xb8, 0x91);
-    let progress_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
+    let progress_fill = Color::rgba(
+        reward.r(),
+        reward.g(),
+        reward.b(),
+        crate::frame::POSITION_PROGRESS_ALPHA,
+    );
     let progress_index = frame.panes[0]
         .main
         .iter()

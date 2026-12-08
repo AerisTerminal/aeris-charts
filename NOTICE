@@ -68,6 +68,10 @@ Third-party material
 Third-party components keep their own licenses, stated in the corresponding source files (for
 example, the MIT-licensed Phosphor Icons subset in crates/aeris_charts_engine/src/drawings/icons.rs).
 
+The bar replay scissors icon (crates/aeris_charts_engine/src/drawings/icons.rs) is the
+`scissors-fill` icon of Remix Icon 4.9.1, Copyright (c) 2017-2026 Remix Design, used as a
+functional interface element under the Remix Icon License v1.0 (https://remixicon.com).
+
 The compiled WebAssembly modules include code ported from the following ISC-licensed projects.
 Their notices are retained in the named source files and reproduced here for binary copies:
 

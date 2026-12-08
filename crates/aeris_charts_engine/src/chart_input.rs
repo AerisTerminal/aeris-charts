@@ -144,7 +144,7 @@ pub enum ChartCursor {
     ResizeRow,
     /// A host primitive supplied a platform cursor; the engine chose its priority.
     HostPrimitive,
-    /// Bar replay start selection. The engine paints the trim line and scissors badge at the
+    /// Bar replay start selection. The engine paints the trim line and the scissors on it at the
     /// pointer, so hosts hide the platform cursor where they can.
     Trim,
 }
@@ -939,6 +939,11 @@ impl ChartEngine {
             let (rx, ry) = self.touch_reticle_position();
             self.input.pointer = Some((rx, ry));
             self.refresh_pointer_hover(rx, ry, now_ms);
+        } else if self.replay_selecting() {
+            // The trim line stays where the finger left it, so the user can see where the next
+            // tap cuts after panning to the start bar.
+            self.refresh_pointer_hover(x, y, now_ms);
+            self.input.pointer = None;
         } else {
             self.refresh_pointer_hover(x, y, now_ms);
             self.input.pointer = None;
@@ -1898,13 +1903,21 @@ impl ChartEngine {
 
     /// Secondary click. Cancels any gesture and queues a [`ChartInputEvent::ContextMenu`]. While
     /// a drawing tool is armed the click only disarms it, so no menu opens.
-    pub fn input_context_menu(&mut self, x: f64, y: f64) {
+    ///
+    /// Returns `false` when the request arrives during an active touch press: that is the
+    /// platform's own long-press menu (Android fires it under a held finger), and the long press
+    /// belongs to crosshair tracking. The engine ignores it and the host suppresses the native
+    /// menu, so a held finger keeps its crosshair.
+    pub fn input_context_menu(&mut self, x: f64, y: f64) -> bool {
+        if self.input.press.is_some_and(|press| press.touch) {
+            return false;
+        }
         self.commit_drawing_text_edit();
         self.input_cancel();
         if self.active_drawing_tool().is_some() {
             self.cancel_drawing_tool();
             self.refresh_input_cursor();
-            return;
+            return true;
         }
         let region = self.region_at(x, y);
         let context = matches!(region, ChartRegion::Pane)
@@ -1916,6 +1929,7 @@ impl ChartEngine {
             region,
             context,
         }));
+        true
     }
 
     // --- wheel ---
@@ -3328,6 +3342,14 @@ impl ChartEngine {
         }
         self.push_input_event(ChartInputEvent::RemoveSeries(series));
         true
+    }
+
+    /// Leaving the replay start selection drops the trim cursor unless a live pointer still
+    /// holds it, in which case it becomes that pointer's crosshair.
+    pub(crate) fn clear_unheld_trim_cursor(&mut self) {
+        if self.input.pointer.is_none() && self.input.touch_tracking.is_none() {
+            self.clear_pointer_hover();
+        }
     }
 
     fn clear_pointer_hover(&mut self) {
@@ -5241,7 +5263,7 @@ mod tests {
         );
 
         chart.input_pointer_move(at(ax, ay), false);
-        assert_eq!(chart.input_cursor(), ChartCursor::Move);
+        assert_eq!(chart.input_cursor(), ChartCursor::Pointer);
         assert!(
             chart.trading_state.feedback_hover.is_none(),
             "the handle, not the order line, owns the hover"
@@ -5838,6 +5860,47 @@ mod tests {
         chart.input_pointer_up(touch(3, x + 30.0, 710.0));
         assert_eq!(chart.crosshair, None);
         assert!(chart.take_input_events().is_empty());
+    }
+
+    #[test]
+    fn platform_long_press_menu_keeps_touch_tracking() {
+        let mut chart = chart();
+        let (x, y) = empty_pane_point(&chart);
+        let touch = |id, timestamp_ms| PointerInput {
+            id,
+            device: InputDevice::Touch,
+            x,
+            y,
+            timestamp_ms,
+            ..PointerInput::default()
+        };
+        chart.input_pointer_down(touch(1, 100.0), 1);
+        // Android raises its native context menu under a held finger after the engine's long
+        // press: the engine declines it so tracking and the crosshair survive.
+        assert!(!chart.input_context_menu(x, y), "before the long press");
+        assert!(chart.input_tick(100.0 + TOUCH_LONG_PRESS_MS));
+        assert!(!chart.input_context_menu(x, y), "under the tracking finger");
+        assert_eq!(chart.crosshair, Some((x, y)));
+        chart.input_pointer_up(touch(1, 700.0));
+        assert_eq!(
+            chart.crosshair,
+            Some((x, y)),
+            "the crosshair stays after lifting"
+        );
+        assert!(
+            !chart
+                .take_input_events()
+                .iter()
+                .any(|event| matches!(event, ChartInputEvent::ContextMenu(_)))
+        );
+        // A mouse secondary click is still a context menu.
+        assert!(chart.input_context_menu(x, y));
+        assert!(
+            chart
+                .take_input_events()
+                .iter()
+                .any(|event| matches!(event, ChartInputEvent::ContextMenu(_)))
+        );
     }
 
     #[test]

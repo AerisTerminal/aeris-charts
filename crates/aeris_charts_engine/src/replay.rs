@@ -107,6 +107,9 @@ pub(crate) struct ReplayState {
     /// Host-clock time of the next playback step. The engine owns no clock, so playback starts
     /// without one and the first tick anchors it.
     next_step_ms: Option<f64>,
+    /// Whether the trim cursor was set up for the current selection, so leaving it clears a
+    /// cursor that no pointer holds.
+    trim_cursor_armed: bool,
 }
 
 impl Default for ReplayState {
@@ -118,6 +121,7 @@ impl Default for ReplayState {
             speed: 1.0,
             step: ReplayStep::Bar,
             next_step_ms: None,
+            trim_cursor_armed: false,
         }
     }
 }
@@ -499,11 +503,32 @@ impl ChartEngine {
 
     fn note_replay_changed(&mut self) {
         self.push_input_event(ChartInputEvent::ReplayChanged);
+        self.sync_replay_trim_cursor();
         // The trading layer owns the host-clock replay marker, which bar replay hides.
         self.invalidate_frame_trading();
         self.invalidate_frame_overlay();
         self.invalidate_frame_axis();
         self.refresh_input_cursor();
+    }
+
+    /// The trim cursor is the only way to aim the cut, and a finger has no hover. Entering the
+    /// selection without a pointer over the chart (a touch host, or a toolbar click) therefore
+    /// shows the trim line at the center of the main pane at once, so the first tap cuts where
+    /// the user can already see. Leaving the selection drops a cursor no live pointer holds.
+    fn sync_replay_trim_cursor(&mut self) {
+        if self.replay_selecting() {
+            if !self.replay.trim_cursor_armed {
+                self.replay.trim_cursor_armed = true;
+                if self.crosshair.is_none()
+                    && let Some(pane) = self.panes.first()
+                {
+                    let (x, y) = (self.pane_w * 0.5, pane.top + pane.height * 0.5);
+                    self.set_crosshair_at(x, y);
+                }
+            }
+        } else if std::mem::take(&mut self.replay.trim_cursor_armed) {
+            self.clear_unheld_trim_cursor();
+        }
     }
 
     fn replay_step_target(&self, clock: i64, forward: bool) -> Option<i64> {
@@ -665,8 +690,8 @@ mod tests {
     use super::*;
     use crate::{
         AggressorSide, ChartCursor, ChartKey, FootprintAggregationOptions, FootprintBarAggregation,
-        FootprintTrade, InputModifiers, PointerInput, ResampleBoundary, ResampleOptions,
-        SeriesKind,
+        FootprintTrade, InputDevice, InputModifiers, PointerInput, ResampleBoundary,
+        ResampleOptions, SeriesKind,
     };
     use aeris_charts_render::draw_list::{LineStyle, Prim};
 
@@ -767,6 +792,11 @@ mod tests {
         assert_ne!(time_labels[0].color, trim_lines[0]);
         assert_eq!(count(&trim_frame, |p| matches!(p, Prim::Image { .. })), 1);
         assert_eq!(
+            count(&trim_frame, |p| matches!(p, Prim::Circle { .. })),
+            0,
+            "the scissors sit directly on the trim line, without a badge"
+        );
+        assert_eq!(
             count(
                 &trim_frame,
                 |p| matches!(p, Prim::Rect { color, .. } if color.a() == REPLAY_DIM_ALPHA)
@@ -818,6 +848,65 @@ mod tests {
         assert_ne!(chart.scroll_position(), before);
         assert_eq!(chart.replay_state().phase, ReplayPhase::Selecting);
         assert_eq!(bars(&chart), BARS as usize);
+    }
+
+    #[test]
+    fn touch_selection_shows_the_trim_line_before_the_first_tap_and_keeps_it_after_a_pan() {
+        let touch = |x: f64, timestamp_ms: f64| PointerInput {
+            device: InputDevice::Touch,
+            timestamp_ms,
+            ..at(x, 200.0)
+        };
+        let trim_lines = |chart: &mut ChartEngine| {
+            let frame = chart.build_frame();
+            count(&frame, |p| {
+                matches!(
+                    p,
+                    Prim::VLine {
+                        width: 2,
+                        style: LineStyle::Solid,
+                        ..
+                    }
+                )
+            })
+        };
+        let mut chart = chart();
+        chart.input_pointer_down(touch(400.0, 0.0), 1);
+        chart.input_pointer_up(touch(400.0, 10.0));
+        assert_eq!(chart.crosshair, None, "a finger has no hover");
+
+        // Entering the selection shows the trim line at once, centered in the main pane.
+        chart.replay_select_start().unwrap();
+        let pane = &chart.panes[0];
+        assert_eq!(
+            chart.crosshair,
+            Some((chart.pane_w * 0.5, pane.top + pane.height * 0.5))
+        );
+        assert_eq!(trim_lines(&mut chart), 1);
+
+        // Panning to the start bar leaves the line where the finger lifted.
+        let before = chart.scroll_position();
+        chart.input_pointer_down(touch(400.0, 100.0), 1);
+        for step in 1..=4 {
+            chart.input_pointer_move(touch(400.0 + 30.0 * f64::from(step), 100.0), true);
+        }
+        chart.input_pointer_up(touch(520.0, 200.0));
+        assert_ne!(chart.scroll_position(), before);
+        assert_eq!(chart.replay_state().phase, ReplayPhase::Selecting);
+        assert_eq!(chart.crosshair, Some((520.0, 200.0)));
+        assert_eq!(trim_lines(&mut chart), 1);
+
+        // The next tap cuts and the touch cursor goes away with the selection.
+        chart.input_pointer_down(touch(300.0, 400.0), 1);
+        chart.input_pointer_up(touch(300.0, 410.0));
+        assert_eq!(chart.replay_state().phase, ReplayPhase::Paused);
+        assert_eq!(chart.crosshair, None);
+
+        // Cancelling a selection no pointer holds drops its parked line too.
+        chart.replay_select_start().unwrap();
+        assert!(chart.crosshair.is_some());
+        assert!(chart.replay_cancel_selection());
+        assert_eq!(chart.crosshair, None);
     }
 
     #[test]

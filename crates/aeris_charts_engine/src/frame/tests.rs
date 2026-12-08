@@ -13961,6 +13961,72 @@ fn trading_objects_suppress_the_visual_crosshair_without_clearing_its_position()
     assert!(chart.cancel_trading_drag());
     assert_eq!(visual_crosshair_presence(&mut chart), (true, true));
 }
+#[test]
+fn hover_previews_thin_drawing_handles_and_selection_focuses_them() {
+    use crate::drawings::{DrawingKind, DrawingPoint};
+
+    let handle_rings = |chart: &mut ChartEngine| -> Vec<(f32, f32)> {
+        let frame = chart.build_frame();
+        frame.panes[0]
+            .main
+            .iter()
+            .filter_map(|prim| match *prim {
+                Prim::RoundRect {
+                    w,
+                    border_width,
+                    border_color,
+                    ..
+                } if border_color == super::ACCENT => Some((w, border_width)),
+                _ => None,
+            })
+            .collect()
+    };
+    for (dpr, side, hover, focus) in [
+        (1.0, 10.0, 1.0, 2.0),
+        (1.5, 15.0, 1.0, 2.0),
+        (2.0, 20.0, 2.0, 3.0),
+        (3.0, 30.0, 3.0, 4.0),
+    ] {
+        let mut chart = countdown_chart();
+        chart.dpr = dpr;
+        let id = chart
+            .add_drawing(
+                DrawingKind::TrendLine,
+                0,
+                vec![
+                    DrawingPoint {
+                        logical: 1.0,
+                        price: 10.5,
+                    },
+                    DrawingPoint {
+                        logical: 2.0,
+                        price: 12.0,
+                    },
+                ],
+                None,
+            )
+            .unwrap();
+        assert!(handle_rings(&mut chart).is_empty());
+        chart.set_hovered_drawing(Some(id));
+        assert_eq!(
+            handle_rings(&mut chart),
+            vec![(side, hover); 2],
+            "dpr {dpr}"
+        );
+        chart.set_selected_drawing(Some(id));
+        assert_eq!(
+            handle_rings(&mut chart),
+            vec![(side, focus); 2],
+            "dpr {dpr}"
+        );
+        chart.set_selected_drawing(None);
+        assert!(chart.set_drawing_locked(id, true));
+        assert!(
+            handle_rings(&mut chart).is_empty(),
+            "a locked drawing offers nothing to grab"
+        );
+    }
+}
 
 #[test]
 fn drawing_hover_and_drag_suppress_the_visual_crosshair_but_creation_keeps_it() {
@@ -16264,7 +16330,11 @@ fn position_square_controls_have_one_rounded_fill_and_inside_border() {
                     } if *border_width > 0.0 && *border_color == super::ACCENT => {
                         assert_eq!(*actual_fill, fill);
                         assert_eq!(*border_color, super::ACCENT);
-                        assert_eq!(*border_width, (2.0_f64 * dpr).round().max(1.0) as f32);
+                        let hover = dpr.floor().max(1.0);
+                        assert_eq!(
+                            *border_width,
+                            (1.5_f64 * dpr).floor().max(hover + 1.0) as f32
+                        );
                         assert_eq!(*w, *h);
                         assert_eq!(x.fract(), 0.0);
                         assert_eq!(y.fract(), 0.0);
@@ -16321,8 +16391,18 @@ fn position_progress_darkens_the_run_and_keeps_labels_above_the_gray_trend() {
     let frame = chart.build_frame();
     let reward = Color::rgb(0x55, 0xb8, 0x91);
     let risk = Color::rgb(0xb9, 0x5d, 0x6f);
-    let progress_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
-    let risk_progress_fill = Color::rgba(risk.r(), risk.g(), risk.b(), 96);
+    let progress_fill = Color::rgba(
+        reward.r(),
+        reward.g(),
+        reward.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
+    let risk_progress_fill = Color::rgba(
+        risk.r(),
+        risk.g(),
+        risk.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
     let progress_rect = frame.panes[0]
         .main
         .iter()
@@ -16557,8 +16637,18 @@ fn position_run_stays_pending_until_entry_is_reached() {
     let frame = chart.build_frame();
     let reward = Color::rgb(0x55, 0xb8, 0x91);
     let risk = Color::rgb(0xb9, 0x5d, 0x6f);
-    let reward_progress = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
-    let risk_progress = Color::rgba(risk.r(), risk.g(), risk.b(), 96);
+    let reward_progress = Color::rgba(
+        reward.r(),
+        reward.g(),
+        reward.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
+    let risk_progress = Color::rgba(
+        risk.r(),
+        risk.g(),
+        risk.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
     assert!(!frame.panes[0].main.iter().any(|prim| {
         matches!(prim, Prim::Rect { color, .. } if *color == reward_progress || *color == risk_progress)
     }));
@@ -16610,10 +16700,20 @@ fn position_progress_overlay_covers_only_the_traveled_price_slice() {
     let frame = chart.build_frame();
     let reward = Color::rgb(0x55, 0xb8, 0x91);
     let base_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 70);
-    let progress_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
+    let progress_fill = Color::rgba(
+        reward.r(),
+        reward.g(),
+        reward.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
+    // The overlay paints over the zone, so their alphas composite. It reads as a slight lift:
+    // brighter than the zone, but well short of doubling it.
+    let composite = 1.0
+        - (1.0 - f64::from(base_fill.a()) / 255.0) * (1.0 - f64::from(progress_fill.a()) / 255.0);
+    let base = f64::from(base_fill.a()) / 255.0;
     assert!(
-        progress_fill.a() > base_fill.a(),
-        "the traveled reward slice must be intrinsically more opaque than the untouched zone"
+        composite > base * 1.2 && composite < base * 1.5,
+        "the traveled reward slice must read slightly brighter than the untouched zone"
     );
     let base = frame.panes[0]
         .main
@@ -16888,12 +16988,27 @@ fn stop_first_progress_darkens_only_the_traveled_loss_slice() {
     let frame = chart.build_frame();
     let reward = Color::rgb(0x55, 0xb8, 0x91);
     let risk = Color::rgb(0xb9, 0x5d, 0x6f);
-    let reward_progress = Color::rgba(reward.r(), reward.g(), reward.b(), 96);
+    let reward_progress = Color::rgba(
+        reward.r(),
+        reward.g(),
+        reward.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
     let risk_base = Color::rgba(risk.r(), risk.g(), risk.b(), 70);
-    let risk_progress = Color::rgba(risk.r(), risk.g(), risk.b(), 96);
+    let risk_progress = Color::rgba(
+        risk.r(),
+        risk.g(),
+        risk.b(),
+        super::drawings::POSITION_PROGRESS_ALPHA,
+    );
+    // The overlay paints over the zone, so their alphas composite. It reads as a slight lift:
+    // brighter than the zone, but well short of doubling it.
+    let composite = 1.0
+        - (1.0 - f64::from(risk_base.a()) / 255.0) * (1.0 - f64::from(risk_progress.a()) / 255.0);
+    let base = f64::from(risk_base.a()) / 255.0;
     assert!(
-        risk_progress.a() > risk_base.a(),
-        "the traveled stop-loss slice must be intrinsically more opaque than the untouched zone"
+        composite > base * 1.2 && composite < base * 1.5,
+        "the traveled stop-loss slice must read slightly brighter than the untouched zone"
     );
     assert!(
         frame.panes[0]
@@ -22004,13 +22119,23 @@ fn position_stats_have_opaque_rounded_borderless_fills() {
                         fill,
                         border_width,
                         radii,
+                        h,
                         ..
-                    } if fill.r() == 0x55 || fill.r() == 0xb9 => Some((fill, border_width, radii)),
+                    } if fill.r() == 0x55 || fill.r() == 0xb9 => {
+                        Some((fill, border_width, radii, *h))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(stats.len(), 3, "target, stop and two-line PnL block");
-            for (fill, width, radii) in stats {
+            // Compact cards: an 11 px glyph at the 12 px default with 2 px vertical padding,
+            // so a one-line card is 17 CSS px tall (the measure tools' standard card is 21).
+            let mut heights = stats.iter().map(|stat| stat.3).collect::<Vec<_>>();
+            heights.sort_by(f32::total_cmp);
+            let one_line = (17.2 * dpr).round() as f32;
+            assert_eq!(heights[..2], [one_line, one_line], "dpr {dpr}");
+            assert_eq!(heights[2], (30.4 * dpr).round() as f32, "dpr {dpr}");
+            for (fill, width, radii, _) in stats {
                 assert_eq!(fill.a(), 255);
                 // The solid fill under contrast text needs no outline on any background.
                 assert_eq!(*width, 0.0);

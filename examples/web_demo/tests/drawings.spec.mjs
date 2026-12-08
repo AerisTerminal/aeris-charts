@@ -502,12 +502,16 @@ test("click selects with anchor handles and part cursors; empty click deselects"
   await page.mouse.move(body.x, body.y);
   const id = (await drawings(page))[0].id;
   expect(await page.evaluate(() => window.__hits[window.__hits.length - 1])).toBe(`drawing:${id}`);
-  expect(await overlay_cursor(page)).toBe("move");
+  expect(await overlay_cursor(page)).toBe("pointer");
   await settle_frames(page);
   expect(count_color(await capture(page), [255, 0, 255]), "drawing hover suppresses crosshair chrome").toBe(0);
 
   // Click selects: anchor handles (blue discs) appear at both defining points.
-  await page.mouse.click(body.x, body.y);
+  // Holding the drawing grabs it; the release returns to the hover pointer.
+  await page.mouse.down();
+  expect(await overlay_cursor(page)).toBe("grabbing");
+  await page.mouse.up();
+  expect(await overlay_cursor(page)).toBe("pointer");
   await settle_frames(page);
   expect(await page.evaluate(() => window.__chart.selected_drawing()?.id ?? null)).toBe(id);
   const selected = await capture(page);

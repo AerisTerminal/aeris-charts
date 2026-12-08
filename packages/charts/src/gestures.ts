@@ -56,7 +56,7 @@ export function install_gestures(chart: chart_impl): { detach: () => void; sync:
     "crosshair", "default", "pointer", "text", "move", "grabbing", "grab", "grabbing",
     "ns-resize", "ew-resize", "nwse-resize", "nesw-resize", "row-resize",
     // 13 defers to the host primitive's cursor. 14 is the replay trim cursor, which the engine
-    // paints as its line and scissors badge.
+    // paints as its line with the scissors on it.
     "crosshair", "none",
   ] as const;
   const HOST_PRIMITIVE_CURSOR = 13;
@@ -305,9 +305,11 @@ export function install_gestures(chart: chart_impl): { detach: () => void; sync:
     const position = local_xy(event);
     // A secondary click while a drawing tool is armed only disarms it.
     const handled = chart.has_chart_context_subscribers() || chart.active_drawing_tool() !== null;
-    wasm.controller_context_menu(position.x, position.y);
+    // The engine declines the platform long-press menu under a held finger: that press is
+    // crosshair tracking, so the native menu must not open either.
+    const accepted = wasm.controller_context_menu(position.x, position.y);
     sync_controller_pointer();
-    if (handled) event.preventDefault();
+    if (handled || !accepted) event.preventDefault();
   };
   const on_mousedown = (event: MouseEvent) => {
     if (event.button === 1) event.preventDefault();

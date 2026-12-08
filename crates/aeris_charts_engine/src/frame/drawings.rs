@@ -28,13 +28,23 @@ use crate::text as catalog;
 use aeris_charts_core::model::plot_list::PlotValueIndex;
 
 /// Drawing handles (`push_handle`): a theme-derived fill inside a primary-token border, round or
-/// square. The fill radius plus border makes a 12 px handle, larger than the series selection
-/// anchors (series_geometry.rs) since these are drag targets. The 2 px ring rounds to whole device
-/// pixels so it reads as a solid outline at every density: 2 px at 1x, 3 px at 1.5x, 4 px at 2x.
-const ANCHOR_RADIUS: f64 = 4.0;
-const ANCHOR_BORDER_WIDTH: f64 = 2.0;
-/// Square handles keep slightly rounded corners.
-const ANCHOR_SQUARE_RADIUS: f64 = 2.0;
+/// square, 10 CSS px across. Hovering an unselected drawing previews its handles with a hairline
+/// ring; selecting it focuses them with a heavier ring. Both rings round to whole device pixels
+/// (`handle_border_px`): hover 1 px and focus 2 px at 1x and 1.5x, 2/3 px at 2x, 3/4 px at 3x.
+/// Touch hit targets come from `HitProfile`, not from this visual size.
+const ANCHOR_SIZE: f64 = 10.0;
+const ANCHOR_HOVER_BORDER_WIDTH: f64 = 1.0;
+const ANCHOR_FOCUS_BORDER_WIDTH: f64 = 1.5;
+/// Square handles keep visibly rounded corners.
+const ANCHOR_SQUARE_RADIUS: f64 = 3.0;
+
+/// How one set of drawing handles paints: the theme fill and whether the drawing is focused
+/// (selected or being created) rather than only hovered.
+#[derive(Clone, Copy)]
+struct HandleStyle {
+    fill: Color,
+    focused: bool,
+}
 const ANCHOR_BORDER: Color = ACCENT;
 const MARQUEE_FILL: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x1F);
 const MARQUEE_EDGE: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0xB3);
@@ -42,10 +52,10 @@ const MARQUEE_EDGE: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0xB3);
 const PROFILE_FRAME_ALPHA: u8 = 80;
 const POSITION_ENTRY_WIDTH_CSS: f64 = 0.5;
 const POSITION_ZONE_ALPHA: u8 = 70;
-/// Progress must read as the emphasized portion of either semantic side on its own. Keep this
-/// above the base-zone alpha instead of relying on a second lower-alpha pass to become visible
-/// only through accidental compositing.
-const POSITION_PROGRESS_ALPHA: u8 = 96;
+/// The filled-travel overlay paints over the base zone, so the two alphas composite: 70 then 32
+/// gives about 37% coverage against the zone's 27%, a slight lift that marks the travelled area
+/// without outshining the rest of the zone (96 composited to 55%, twice the zone).
+pub(crate) const POSITION_PROGRESS_ALPHA: u8 = 32;
 /// The hover ring's dimmed variant of the focus border (the public reference shows the same border at
 /// roughly half strength until the drawing is actually selected).
 const HOVER_BORDER: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0x73);
@@ -635,14 +645,14 @@ impl ChartEngine {
                         // the public reference shows all bounds anchors while the shape is being
                         // drawn (committed corner + live preview corner), not only after
                         // the commit.
-                        build_rectangle_handles(&px, handles, vpr, self.anchor_fill(), out);
+                        build_rectangle_handles(&px, handles, vpr, self.handle_style(true), out);
                     } else {
                         let committed = pending.drawing.points.len();
                         let handles = self.drawing_anchor_handles(&preview_drawing, &px, hpr, vpr);
                         build_anchor_handles(
                             &handles[..committed.min(handles.len())],
                             vpr,
-                            self.anchor_fill(),
+                            self.handle_style(true),
                             out,
                         );
                     }
@@ -678,7 +688,7 @@ impl ChartEngine {
                         });
                     }
                     let committed = drawing.points.len().min(px.len());
-                    build_anchor_handles(&px[..committed], vpr, self.anchor_fill(), out);
+                    build_anchor_handles(&px[..committed], vpr, self.handle_style(true), out);
                 }
             } else if anchors.len() == 1 {
                 // A one-anchor kind awaiting its click, or a two-anchor kind before the
@@ -686,7 +696,7 @@ impl ChartEngine {
                 if let Some((x, y)) =
                     self.drawing_to_px_for(pane_index, pending.drawing.price_scale, anchors[0])
                 {
-                    build_anchor_handles(&[(x * hpr, y * vpr)], vpr, self.anchor_fill(), out);
+                    build_anchor_handles(&[(x * hpr, y * vpr)], vpr, self.handle_style(true), out);
                 }
             }
         }
@@ -739,6 +749,8 @@ impl ChartEngine {
         out: &mut Vec<Prim>,
         points: &mut Vec<[f32; 2]>,
     ) {
+        // Hover previews paint first, so a focused handle always covers a hovered one.
+        self.build_hovered_drawing_handles_frame(pane_index, hpr, vpr, out);
         // The primary paints last, so its handles sit above overlapping selected drawings.
         let primary = self.selected_drawing;
         for &id in self
@@ -749,6 +761,38 @@ impl ChartEngine {
         {
             self.build_drawing_selection_frame(pane_index, id, pane_w_px, hpr, vpr, out, points);
         }
+    }
+
+    /// Hovering an unselected, unlocked drawing previews the handles a press would grab, with
+    /// the hairline hover ring. Text keeps its own hover border instead, and nothing previews
+    /// while a tool, a creation, or a drag owns the pointer.
+    fn build_hovered_drawing_handles_frame(
+        &self,
+        pane_index: usize,
+        hpr: f64,
+        vpr: f64,
+        out: &mut Vec<Prim>,
+    ) {
+        let Some(id) = self.hovered_drawing else {
+            return;
+        };
+        if self.is_drawing_selected(id)
+            || self.drawing_drag.is_some()
+            || self.active_drawing_tool().is_some()
+            || self.pending_drawing().is_some()
+        {
+            return;
+        }
+        let Some(drawing) = self.drawing(id) else {
+            return;
+        };
+        if drawing.locked || matches!(drawing.kind, DrawingKind::Text | DrawingKind::AnchoredText) {
+            return;
+        }
+        let Some(px) = self.overlay_drawing_px(pane_index, id, hpr, vpr) else {
+            return;
+        };
+        self.build_drawing_handles(drawing, &px, hpr, vpr, self.handle_style(false), out);
     }
 
     /// The Ctrl/Cmd selection box while it is being dragged: a translucent fill with a crisp
@@ -1157,25 +1201,39 @@ impl ChartEngine {
             let color = Color::parse_css(&drawing.color).unwrap_or(ACCENT);
             push_dashed_outline(px[0], px[1], color, vpr, out);
         }
+        self.build_drawing_handles(drawing, &px, hpr, vpr, self.handle_style(true), out);
+    }
+
+    /// The drag handles of one drawing in `style`: focused for the selection, thin-ringed for
+    /// the hover preview of an unselected drawing.
+    fn build_drawing_handles(
+        &self,
+        drawing: &Drawing,
+        px: &[(f64, f64)],
+        hpr: f64,
+        vpr: f64,
+        style: HandleStyle,
+        out: &mut Vec<Prim>,
+    ) {
         match drawing.kind.spec().handles {
             DrawingHandleMode::None => {}
             mode @ (DrawingHandleMode::RectangleBounds | DrawingHandleMode::BoundsEdges)
                 if px.len() == 2 =>
             {
-                build_rectangle_handles(&px, mode, vpr, self.anchor_fill(), out);
+                build_rectangle_handles(px, mode, vpr, style, out);
             }
             DrawingHandleMode::Position if px.len() == 3 => {
-                build_position_handles(&px, vpr, self.anchor_fill(), out);
+                build_position_handles(px, vpr, style, out);
             }
             DrawingHandleMode::Endpoints if !px.is_empty() => {
-                build_anchor_handles(&[px[0], px[px.len() - 1]], vpr, self.anchor_fill(), out);
+                build_anchor_handles(&[px[0], px[px.len() - 1]], vpr, style, out);
             }
             DrawingHandleMode::Anchors | DrawingHandleMode::Endpoints => {
-                let handles = self.drawing_anchor_handles(drawing, &px, hpr, vpr);
-                build_anchor_handles(&handles, vpr, self.anchor_fill(), out);
+                let handles = self.drawing_anchor_handles(drawing, px, hpr, vpr);
+                build_anchor_handles(&handles, vpr, style, out);
             }
             DrawingHandleMode::IconBox => {
-                if let Some(icon) = self.icon_box(drawing, &px, vpr) {
+                if let Some(icon) = self.icon_box(drawing, px, vpr) {
                     // A crisp 1 px frame on the icon's whole-pixel square, handles on its corners.
                     let edge = icon.1.round().max(1.0);
                     let (left, top) = (
@@ -1195,13 +1253,13 @@ impl ChartEngine {
                     for corner in
                         ChartEngine::icon_box_corners(((left + edge / 2.0, top + edge / 2.0), edge))
                     {
-                        push_handle(corner, false, vpr, self.anchor_fill(), out);
+                        push_handle(corner, false, vpr, style, out);
                     }
                 }
             }
             DrawingHandleMode::OneAnchor { index, square } => {
                 if let Some(&center) = px.get(usize::from(index)) {
-                    push_handle(center, square, vpr, self.anchor_fill(), out);
+                    push_handle(center, square, vpr, style, out);
                 }
             }
             DrawingHandleMode::RectangleBounds
@@ -4343,7 +4401,14 @@ impl ChartEngine {
         } else {
             measure.bottom() + gap + half_height
         };
-        self.push_stat_label_block(out, (center_x, center_y), &lines, (color, None), vpr);
+        self.push_stat_label_block(
+            out,
+            (center_x, center_y),
+            &lines,
+            (color, None),
+            vpr,
+            StatLabelMetrics::STANDARD,
+        );
     }
 
     /// A price-valued drawing statistic in the bound scale's price format.
@@ -4500,7 +4565,11 @@ impl ChartEngine {
             ),
         ];
         let center_x = (position.left + position.right) / 2.0;
-        let label_offset = 14.0 * vpr;
+        // Target and stop cards sit just outside their levels: half a one-line compact card
+        // plus a 3 px gap from the line.
+        let label_offset =
+            (StatLabelMetrics::COMPACT.height(self.options.get().layout.font_size, 1) / 2.0 + 3.0)
+                * vpr;
         let target_label_y = if position.target_y < position.entry_y {
             position.target_y - label_offset
         } else {
@@ -4517,6 +4586,7 @@ impl ChartEngine {
             &[target_text],
             (reward, ink),
             vpr,
+            StatLabelMetrics::COMPACT,
         );
         self.push_stat_label_block(
             out,
@@ -4524,6 +4594,7 @@ impl ChartEngine {
             &[stop_text],
             (risk, ink),
             vpr,
+            StatLabelMetrics::COMPACT,
         );
         let pnl_color = if pnl.is_some_and(|value| value < 0.0) {
             risk
@@ -4536,6 +4607,7 @@ impl ChartEngine {
             &middle,
             (pnl_color, ink),
             vpr,
+            StatLabelMetrics::COMPACT,
         );
     }
 
@@ -4945,21 +5017,22 @@ impl ChartEngine {
         lines: &[String],
         (background, ink): (Color, Option<Color>),
         vpr: f64,
+        metrics: StatLabelMetrics,
     ) {
         let (x, y) = center;
         if lines.is_empty() {
             return;
         }
         let layout = &self.options.get().layout;
-        let size = stat_label_size(layout.font_size) * vpr;
-        let line_height = size * 1.25;
-        let pad_x = 6.0 * vpr;
+        let size = metrics.size(layout.font_size) * vpr;
+        let line_height = size * metrics.line_height;
+        let pad_x = metrics.pad_x * vpr;
         let width = lines
             .iter()
             .map(|line| self.measure_text_run(line, size, &layout.font_family, 400, false))
             .fold(0.0_f64, f64::max)
             + 2.0 * pad_x;
-        let height = stat_label_height(layout.font_size, lines.len()) * vpr;
+        let height = metrics.height(layout.font_size, lines.len()) * vpr;
         let rect = IRect {
             x: (x - width / 2.0).round() as i32,
             y: (y - height / 2.0).round() as i32,
@@ -4973,7 +5046,7 @@ impl ChartEngine {
             y: rect.y as f32,
             w: rect.w as f32,
             h: rect.h as f32,
-            radii: [(3.0 * vpr).round().max(1.0) as f32; 4],
+            radii: [(metrics.radius * vpr).round().max(1.0) as f32; 4],
             fill: background.solid(),
             border_width: 0.0,
             border_color: background.solid(),
@@ -4995,13 +5068,14 @@ impl ChartEngine {
         }
     }
 
-    /// The anchor-handle fill for the current theme (white on light backgrounds, black on dark —
-    /// the series selection anchors' luminance rule, series_geometry.rs).
-    fn anchor_fill(&self) -> Color {
-        match self.surface_theme() {
+    /// The handle style for the current theme: white fill on light backgrounds, black on dark
+    /// (the series selection anchors' luminance rule, series_geometry.rs).
+    fn handle_style(&self, focused: bool) -> HandleStyle {
+        let fill = match self.surface_theme() {
             crate::ChartTheme::Light => Color::rgb(0xff, 0xff, 0xff),
             crate::ChartTheme::Dark => Color::rgb(0, 0, 0),
-        }
+        };
+        HandleStyle { fill, focused }
     }
 
     /// The token theme matching the painted chart background, so in-chart chrome follows the
@@ -5261,9 +5335,49 @@ pub(crate) fn stat_label_size(layout_font_size: f64) -> f64 {
 
 /// Statistic label container height in CSS px: `lines` line boxes plus 3 px padding per side.
 pub(crate) fn stat_label_height(layout_font_size: f64, lines: usize) -> f64 {
-    lines as f64 * stat_label_size(layout_font_size) * 1.25 + 6.0
+    StatLabelMetrics::STANDARD.height(layout_font_size, lines)
 }
 
+/// The box and type of one statistic card. Measure tools use the standard card; the position
+/// tools' three cards sit inside their zones and use the compact card, so they cover less of
+/// the price action they describe.
+#[derive(Clone, Copy)]
+struct StatLabelMetrics {
+    /// CSS px subtracted from the standard glyph size.
+    size_reduction: f64,
+    /// Line box as a multiple of the glyph size.
+    line_height: f64,
+    pad_x: f64,
+    pad_y: f64,
+    radius: f64,
+}
+
+impl StatLabelMetrics {
+    const STANDARD: Self = Self {
+        size_reduction: 0.0,
+        line_height: 1.25,
+        pad_x: 6.0,
+        pad_y: 3.0,
+        radius: 3.0,
+    };
+    const COMPACT: Self = Self {
+        size_reduction: 1.0,
+        line_height: 1.2,
+        pad_x: 5.0,
+        pad_y: 2.0,
+        radius: 2.0,
+    };
+
+    /// Glyph size in CSS px; the compact card never drops below 10 px.
+    fn size(self, layout_font_size: f64) -> f64 {
+        (stat_label_size(layout_font_size) - self.size_reduction).max(10.0)
+    }
+
+    /// Container height in CSS px for `lines` lines.
+    fn height(self, layout_font_size: f64, lines: usize) -> f64 {
+        lines as f64 * self.size(layout_font_size) * self.line_height + 2.0 * self.pad_y
+    }
+}
 /// A pattern's vertex label ink: its `text_color`, else its stroke.
 fn vertex_label_color(drawing: &Drawing, stroke: Color) -> Color {
     drawing
@@ -5324,7 +5438,7 @@ fn push_position_zone_with_alpha(out: &mut Vec<Prim>, zone: PositionZone, color:
 /// Gap between a point label's text box and the point it names, in CSS px.
 const POINT_LABEL_GAP_CSS: f64 = 4.0;
 /// Vertices carry selection handles, so their labels clear the handle as well.
-const VERTEX_LABEL_GAP_CSS: f64 = ANCHOR_RADIUS + ANCHOR_BORDER_WIDTH + POINT_LABEL_GAP_CSS;
+const VERTEX_LABEL_GAP_CSS: f64 = ANCHOR_SIZE / 2.0 + POINT_LABEL_GAP_CSS;
 
 /// The center of a `width` x `height` text box naming `point`, placed so it never sits on the
 /// strokes that leave the point toward `toward` (their far ends or any point along them): in the
@@ -5421,10 +5535,14 @@ fn segment_crosses_box(a: (f64, f64), b: (f64, f64), [left, top, right, bottom]:
 /// Every drawing handle, round or square: one pixel-aligned shape that owns both its fill and
 /// its inside border, so the ring is the same whole-device-pixel width on every side, tool, and
 /// backend (separately rounded fill and border shapes drifted apart at fractional positions).
-fn push_handle(center: (f64, f64), square: bool, vpr: f64, fill: Color, out: &mut Vec<Prim>) {
-    let side = (2.0 * (ANCHOR_RADIUS + ANCHOR_BORDER_WIDTH) * vpr)
-        .round()
-        .max(3.0);
+fn push_handle(
+    center: (f64, f64),
+    square: bool,
+    vpr: f64,
+    style: HandleStyle,
+    out: &mut Vec<Prim>,
+) {
+    let side = (ANCHOR_SIZE * vpr).round().max(3.0);
     let radius = if square {
         (ANCHOR_SQUARE_RADIUS * vpr).round().max(1.0)
     } else {
@@ -5436,22 +5554,34 @@ fn push_handle(center: (f64, f64), square: bool, vpr: f64, fill: Color, out: &mu
         w: side as f32,
         h: side as f32,
         radii: [radius as f32; 4],
-        fill,
-        border_width: (ANCHOR_BORDER_WIDTH * vpr).round().max(1.0) as f32,
+        fill: style.fill,
+        border_width: handle_border_px(style.focused, vpr) as f32,
         border_color: ANCHOR_BORDER,
     });
 }
 
+/// The handle ring in whole device pixels. The focused ring is always at least one device pixel
+/// heavier than the hover ring, so the two states stay distinct at every density. Both floor so
+/// fractional densities never round a ring up; only that separation lifts the 1x focus ring.
+fn handle_border_px(focused: bool, vpr: f64) -> f64 {
+    let hover = (ANCHOR_HOVER_BORDER_WIDTH * vpr).floor().max(1.0);
+    if focused {
+        (ANCHOR_FOCUS_BORDER_WIDTH * vpr).floor().max(hover + 1.0)
+    } else {
+        hover
+    }
+}
+
 /// One round handle per anchor.
-fn build_anchor_handles(px: &[(f64, f64)], vpr: f64, fill: Color, out: &mut Vec<Prim>) {
+fn build_anchor_handles(px: &[(f64, f64)], vpr: f64, style: HandleStyle, out: &mut Vec<Prim>) {
     for &center in px {
-        push_handle(center, false, vpr, fill, out);
+        push_handle(center, false, vpr, style, out);
     }
 }
 
 /// Long/Short Position selection controls: target, entry/pivot (round), horizontal extent, and
 /// stop. They are intentionally not generic drawing-point anchors.
-fn build_position_handles(px: &[(f64, f64)], vpr: f64, fill: Color, out: &mut Vec<Prim>) {
+fn build_position_handles(px: &[(f64, f64)], vpr: f64, style: HandleStyle, out: &mut Vec<Prim>) {
     let &[entry, target, stop] = px else {
         return;
     };
@@ -5461,7 +5591,7 @@ fn build_position_handles(px: &[(f64, f64)], vpr: f64, fill: Color, out: &mut Ve
         ((target.0, entry.1), false),
         ((entry.0, stop.1), false),
     ] {
-        push_handle(center, !round, vpr, fill, out);
+        push_handle(center, !round, vpr, style, out);
     }
 }
 
@@ -5471,12 +5601,12 @@ fn build_rectangle_handles(
     px: &[(f64, f64)],
     mode: DrawingHandleMode,
     vpr: f64,
-    fill: Color,
+    style: HandleStyle,
     out: &mut Vec<Prim>,
 ) {
     let anchors = ChartEngine::rectangle_anchors(px);
     for &index in mode.bounds_slots().unwrap_or_default() {
-        push_handle(anchors[index], index % 2 == 1, vpr, fill, out);
+        push_handle(anchors[index], index % 2 == 1, vpr, style, out);
     }
 }
 

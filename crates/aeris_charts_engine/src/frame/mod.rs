@@ -58,6 +58,8 @@ mod tests;
 mod tpo_geometry;
 mod trading_geometry;
 
+#[cfg(test)]
+pub(crate) use drawings::POSITION_PROGRESS_ALPHA;
 pub(crate) use drawings::stat_label_height;
 #[cfg(test)]
 pub(crate) use footprint_geometry::PLACEHOLDER_TEXT_ALPHA;

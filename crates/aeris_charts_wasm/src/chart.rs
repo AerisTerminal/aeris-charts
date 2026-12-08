@@ -4891,8 +4891,8 @@ impl AerisChart {
         self.inner.borrow_mut().engine.input_cancel_pointer(id);
     }
 
-    pub fn controller_context_menu(&mut self, x: f64, y: f64) {
-        self.inner.borrow_mut().engine.input_context_menu(x, y);
+    pub fn controller_context_menu(&mut self, x: f64, y: f64) -> bool {
+        self.inner.borrow_mut().engine.input_context_menu(x, y)
     }
 
     pub fn controller_input_cursor(&self) -> u8 {

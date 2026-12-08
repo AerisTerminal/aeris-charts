@@ -6228,7 +6228,7 @@ impl ChartEngine {
                     let stop = px[2];
                     let handles = [
                         (entry.0, target.1, "ns-resize"),
-                        (entry.0, entry.1, "move"),
+                        (entry.0, entry.1, "pointer"),
                         (target.0, entry.1, "ew-resize"),
                         (entry.0, stop.1, "ns-resize"),
                     ];
@@ -6302,7 +6302,7 @@ impl ChartEngine {
                     return Some(DrawingHit {
                         id: drawing.id,
                         part: DrawingDragPart::Body,
-                        cursor: "move",
+                        cursor: "pointer",
                     });
                 }
             }
@@ -6335,7 +6335,7 @@ impl ChartEngine {
                     hit = Some(DrawingHit {
                         id,
                         part: DrawingDragPart::Body,
-                        cursor: "move",
+                        cursor: "pointer",
                     });
                     break;
                 }

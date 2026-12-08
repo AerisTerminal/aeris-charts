@@ -84,6 +84,8 @@
   #replay_bar select { height: 36px; padding: 0 6px; color: var(--text-default); background: var(--surface-secondary); border: 1px solid var(--border-secondary); border-radius: var(--radius-df); font-size: 12px; font-variant-numeric: tabular-nums; }
   #replay_bar .replay-sep { width: 1px; height: 24px; margin: 0 2px; background: var(--border-primary); }
   #replay_hint { padding: 0 8px; color: var(--text-secondary); }
+  #replay_hint .replay-hint-touch { display: none; }
+  @media (pointer: coarse) { #replay_hint .replay-hint-fine { display: none; } #replay_hint .replay-hint-touch { display: inline; } }
   #replay_clock { min-width: 128px; padding: 0 6px; color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: center; }
   #replay_realtime { font-weight: 600; color: var(--text-default) !important; }
   #replay_bar[data-phase="selecting"] [data-replay-active],
@@ -831,7 +833,7 @@
       <div id="chart_container"></div>
       <div id="legend">O — H — L — C —</div>
       <div id="replay_bar" role="toolbar" aria-label="Bar replay" data-phase="off" hidden>
-        <span id="replay_hint">Click a candle to start replay · Esc cancels</span>
+        <span id="replay_hint"><span class="replay-hint-fine">Click a candle to start replay · Esc cancels</span><span class="replay-hint-touch">Tap a candle to start replay</span></span>
         <button id="replay_reselect" type="button" data-replay-active aria-label="Select a new start bar" title="Select a new start bar"><span data-icon="scissors"></span></button>
         <span class="replay-sep" data-replay-active></span>
         <button id="replay_back" type="button" data-replay-active aria-label="Step back" title="Step back (Shift+←)"><span data-icon="previous"></span></button>

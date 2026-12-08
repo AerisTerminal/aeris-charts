@@ -93,6 +93,11 @@ export async function create_chart(
   }
   plugin_canvas.style.pointerEvents = "none";
   overlay.style.cursor = "crosshair";
+  // A held finger is the chart's crosshair gesture: iOS must not raise its callout or select
+  // page text under it.
+  overlay.style.userSelect = "none";
+  overlay.style.setProperty("-webkit-user-select", "none");
+  overlay.style.setProperty("-webkit-touch-callout", "none");
   container.appendChild(gpu_pane);
   container.appendChild(fallback_pane);
   container.appendChild(plugin_canvas);

@@ -440,6 +440,44 @@ test("Touch Events use the controller long-press deadline and next-tap exit", as
   expect(Number.isNaN(result.afterTap[0])).toBe(true);
 });
 
+test("the platform long-press context menu keeps touch crosshair tracking", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Firefox lacks Touch constructors and WebKit forbids synthetic construction");
+  await open_chart(page);
+  const result = await page.evaluate(async () => {
+    const chart = window.__chart;
+    const overlay = chart.chart_element().querySelector("canvas:last-of-type");
+    const rect = chart.chart_element().getBoundingClientRect();
+    const x = rect.left + chart.wasm.pane_left() + chart.wasm.time_scale_width() / 2;
+    const y = rect.top + chart.wasm.pane_height(0) / 2;
+    const touch = new Touch({
+      identifier: 51, target: overlay, clientX: x, clientY: y, pageX: x, pageY: y,
+      screenX: x, screenY: y, radiusX: 1, radiusY: 1, rotationAngle: 0, force: 0.5,
+    });
+    const send = (type, touches, changedTouches) => overlay.dispatchEvent(new TouchEvent(type, {
+      touches, targetTouches: touches, changedTouches, bubbles: true, cancelable: true,
+    }));
+    const crosshair = () => {
+      const point = new Float64Array(2);
+      chart.wasm.controller_crosshair_into(point);
+      return Array.from(point);
+    };
+    send("touchstart", [touch], [touch]);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Android Chrome raises its long-press menu under the held finger.
+    const menu = new PointerEvent("contextmenu", {
+      clientX: x, clientY: y, pointerType: "touch", bubbles: true, cancelable: true,
+    });
+    overlay.dispatchEvent(menu);
+    const held = crosshair();
+    send("touchend", [], [touch]);
+    return { held, afterEnd: crosshair(), suppressed: menu.defaultPrevented,
+      localX: x - rect.left - chart.wasm.pane_left() };
+  });
+  expect(result.suppressed).toBe(true);
+  expect(result.held[0]).toBeCloseTo(result.localX, 5);
+  expect(result.afterEnd[0]).toBeCloseTo(result.localX, 5);
+});
+
 test("vertical page-scroll arbitration releases the controller touch press", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Firefox lacks Touch constructors and WebKit forbids synthetic construction");
   await open_chart(page);

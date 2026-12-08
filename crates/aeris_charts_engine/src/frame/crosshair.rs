@@ -5,10 +5,8 @@ use crate::HorizontalDomain;
 
 /// CSS px width of the bar replay trim line.
 const REPLAY_TRIM_LINE_WIDTH: f64 = 2.0;
-/// CSS px radius of the scissors badge at the pointer.
-const REPLAY_TRIM_BADGE_RADIUS: f64 = 13.0;
-/// CSS px edge of the scissors icon inside the badge.
-const REPLAY_TRIM_ICON_SIZE: f64 = 16.0;
+/// CSS px edge of the scissors icon painted on the trim line at the pointer.
+const REPLAY_TRIM_ICON_SIZE: f64 = 20.0;
 /// CSS px radius of the touch drawing reticle's center dot, and of the canvas ring around it.
 const TOUCH_RETICLE_DOT_RADIUS: f64 = 4.0;
 const TOUCH_RETICLE_RING_WIDTH: f64 = 1.5;
@@ -236,8 +234,8 @@ impl ChartEngine {
     }
 
     /// The bar replay trim cursor replaces the crosshair: a solid primary line through the bar it
-    /// would cut, the future to its right dimmed, and a scissors badge at the pointer. It shows
-    /// whatever the crosshair mode, because it is the selection gesture's only feedback.
+    /// would cut, the future to its right dimmed, and the scissors on that line at the pointer.
+    /// It shows whatever the crosshair mode, because it is the selection gesture's only feedback.
     fn build_replay_trim_frame(
         &self,
         pane_index: usize,
@@ -254,7 +252,7 @@ impl ChartEngine {
             return;
         };
         let pane = &self.panes[pane_index];
-        let (primary, foreground) = self.theme_primary_colors();
+        let primary = self.theme_primary_colors().0;
         let background = css_color(
             &self.options.get().layout.background.color,
             Color::rgb(0xff, 0xff, 0xff),
@@ -292,20 +290,13 @@ impl ChartEngine {
         }
         let cx = (x * hpr).round();
         let cy = (y_css * vpr).round();
-        out.push(Prim::Circle {
-            cx: cx as f32,
-            cy: cy as f32,
-            radius: (REPLAY_TRIM_BADGE_RADIUS * vpr) as f32,
-            fill: primary,
-            stroke_width: 0.0,
-            stroke: primary,
-        });
+        // The scissors sit directly on the line, pivot on the cut, with no badge behind them.
         // A whole-device-px square keeps the raster 1:1 on every executor.
         let edge = (REPLAY_TRIM_ICON_SIZE * vpr).round().max(1.0);
         let image = self.icon_rasters.borrow_mut().raster(
             &crate::drawings::SCISSORS_ICON,
             edge as u32,
-            foreground,
+            primary,
         );
         out.push(Prim::Image {
             rect: [
