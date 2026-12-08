@@ -806,6 +806,29 @@ impl TimeScaleCore {
         );
     }
 
+    /// Shows exactly this fractional logical window, without rounding to whole bars: the
+    /// inverse of [`Self::visible_logical_range`]. Linked charts use it so a receiving chart
+    /// keeps the source's partial edge bars and its whitespace past the newest bar. Offset
+    /// limits still apply. Before the width is known the rounded window waits as a pending
+    /// range, like [`Self::set_logical_range`].
+    pub fn set_logical_range_exact(&mut self, range: LogicalRange) {
+        let count = range.right() - range.left() + 1.0;
+        if !count.is_finite() || count <= 0.0 {
+            return;
+        }
+        if self.width <= 0.0 {
+            self.set_logical_range(range);
+            return;
+        }
+        let before = (self.bar_spacing, self.right_offset);
+        self.set_bar_spacing_internal(self.width / count);
+        self.right_offset = range.right() - self.base_index() as f64;
+        self.correct_offset();
+        if before != (self.bar_spacing, self.right_offset) {
+            self.changed();
+        }
+    }
+
     pub fn restore_default(&mut self) {
         self.set_bar_spacing(self.options.bar_spacing);
         let new_offset = match self.options.right_offset_pixels {
@@ -927,6 +950,20 @@ mod tests {
         let strict = r.to_strict();
         assert_eq!(strict.left(), 31);
         assert_eq!(strict.right(), 50);
+    }
+
+    #[test]
+    fn exact_logical_range_keeps_fractional_edges_and_future_whitespace() {
+        let mut s = scale(400.0, 6.0, 0.0, 100, 99);
+        // The newest bar is 99; the window runs 7.25 bars into the whitespace past it.
+        s.set_logical_range_exact(LogicalRange::new(40.5, 106.25));
+        let r = s.visible_logical_range().unwrap();
+        assert!((r.left() - 40.5).abs() < 1e-9, "{r:?}");
+        assert!((r.right() - 106.25).abs() < 1e-9, "{r:?}");
+        assert!((s.right_offset() - 7.25).abs() < 1e-9);
+        // The rounding setter loses both the partial bars and part of the offset.
+        s.set_logical_range(LogicalRange::new(40.5, 106.25));
+        assert_ne!(s.right_offset(), 7.25);
     }
 
     #[test]

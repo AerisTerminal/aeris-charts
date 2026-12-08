@@ -156,10 +156,10 @@ for (const theme of ["light", "dark"]) {
     });
 
     console.log(`[g8-contrast ${theme}] ${JSON.stringify(report)}`);
-    // The design system's light `--text-secondary` (#707776) on `--surface-secondary` (#f0f2f4)
-    // is 4.08:1, an accepted design-system decision (the Rust WCAG token test documents the same
+    // The design system's light `--text-secondary` (#707776) on `--surface-secondary` (#eeeeee)
+    // is 3.94:1, an accepted design-system decision (the Rust WCAG token test documents the same
     // pair). That one label keeps a floor just under its design value so any regression still fails.
-    const LIGHT_SECONDARY_ON_SECONDARY = 4.05;
+    const LIGHT_SECONDARY_ON_SECONDARY = 3.9;
     for (const [name, pair] of [
       ["legend visible", report.legend_visible],
       ["legend hidden", report.legend_hidden],

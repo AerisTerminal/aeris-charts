@@ -2792,8 +2792,10 @@ impl ChartEngine {
         } else {
             self.axis_label_text_color(label.color)
         };
+        // The countdown row reads as secondary at 70% ink, raised only as far as it needs to stay
+        // legible on the chip it paints on.
         let countdown_text_color =
-            Color::rgba(text_color.r(), text_color.g(), text_color.b(), 0xb3);
+            text_color.secondary_ink_over(fill.composite_over(self.chart_surface_color()), 0xb3);
         // The title chip shares the main label color by default (matching the price and
         // countdown chips).
         let chip_color = fill;

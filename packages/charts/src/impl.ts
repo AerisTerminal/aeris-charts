@@ -8061,6 +8061,10 @@ export class chart_impl implements chart_api {
     return JSON.parse(this.wasm.take_sync_events_json()) as chart_sync_event[];
   }
 
+  publish_visible_time_range(): boolean {
+    return this.wasm.publish_visible_time_range();
+  }
+
   apply_external_sync_event(event: chart_sync_event): boolean {
     const changed = this.wasm.apply_external_sync_event_json(JSON.stringify(event));
     if (changed) this.repaint();

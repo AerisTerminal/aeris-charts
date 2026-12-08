@@ -99,12 +99,46 @@ impl Color {
     }
 
     /// Contrast text color for a label on this background — black on light, white on dark.
-    /// The reference's `generateContrastColors` rule.
+    /// The reference's `generateContrastColors` rule picks the ink, so saturated greens and reds
+    /// keep their white text. Where that ink would fall below [`Self::MIN_LABEL_CONTRAST`]
+    /// against this fill (white on orange or amber), the other ink is used. Alpha is ignored;
+    /// translucent fills go through [`Self::contrast_text_over`].
     pub fn contrast_text(&self) -> Color {
-        if self.luminance() > 160.0 {
-            Color::rgb(0, 0, 0)
+        const BLACK: Color = Color::rgb(0, 0, 0);
+        const WHITE: Color = Color::rgb(0xFF, 0xFF, 0xFF);
+        // One luminance evaluation yields both ratios: white is 1.05/(L+.05), black (L+.05)/.05.
+        let shade = self.relative_luminance() + 0.05;
+        let (on_white, on_black) = (1.05 / shade, shade / 0.05);
+        let (ink, ratio, other, other_ratio) = if self.luminance() > 160.0 {
+            (BLACK, on_black, WHITE, on_white)
         } else {
-            Color::rgb(0xFF, 0xFF, 0xFF)
+            (WHITE, on_white, BLACK, on_black)
+        };
+        if ratio < Self::MIN_LABEL_CONTRAST && other_ratio > ratio {
+            other
+        } else {
+            ink
+        }
+    }
+
+    /// Lowest WCAG ratio [`Self::contrast_text`] accepts before switching ink: the WCAG 2
+    /// threshold for large text and user-interface components.
+    pub const MIN_LABEL_CONTRAST: f64 = 3.0;
+
+    /// Secondary text (such as a countdown under a price) in this ink dimmed to `alpha` over an
+    /// opaque `fill`. The alpha rises in steps only as far as needed for the composited ink to
+    /// keep [`Self::MIN_LABEL_CONTRAST`] against the fill; an ink that cannot reach it even
+    /// when opaque is returned opaque.
+    pub fn secondary_ink_over(&self, fill: Color, alpha: u8) -> Color {
+        let mut alpha = alpha;
+        loop {
+            let ink = Color::rgba(self.r(), self.g(), self.b(), alpha);
+            if alpha == u8::MAX
+                || ink.composite_over(fill).contrast_ratio(fill) >= Self::MIN_LABEL_CONTRAST
+            {
+                return ink;
+            }
+            alpha = alpha.saturating_add(0x10);
         }
     }
 
@@ -304,10 +338,10 @@ mod tests {
 
     #[test]
     fn contrast_and_hex() {
-        // dark teal -> white text; light gray -> black text
+        // reference teal -> black text (white reads just under 3:1); light gray -> black text
         assert_eq!(
             Color::rgb(0x26, 0xa6, 0x9a).contrast_text(),
-            Color::rgb(0xFF, 0xFF, 0xFF)
+            Color::rgb(0, 0, 0)
         );
         assert_eq!(
             Color::rgb(0xe0, 0xe3, 0xeb).contrast_text(),
@@ -325,13 +359,79 @@ mod tests {
             (Color::rgb(0x45, 0xb8, 0xf2), black),
             (Color::rgb(0xff, 0xab, 0x00), black),
             (Color::rgb(0x33, 0x5c, 0xff), white),
-            (Color::rgb(0x26, 0xa6, 0x9a), white),
+            (Color::rgb(0x26, 0xa6, 0x9a), black), // white is 2.999:1
             (Color::rgb(0xef, 0x53, 0x50), white),
             (Color::rgb(0x08, 0x99, 0x81), white),
             (Color::rgb(0xf2, 0x36, 0x45), white),
         ] {
             assert_eq!(color.contrast_text(), expected, "{}", color.to_hex());
         }
+    }
+
+    #[test]
+    fn contrast_text_switches_ink_that_would_fall_below_three_to_one() {
+        let black = Color::rgb(0, 0, 0);
+        let white = Color::rgb(255, 255, 255);
+        // The reference rule picks white on these, which reads at 2.0:1 to 2.8:1.
+        for color in [
+            Color::rgb(0xff, 0x98, 0x00),
+            Color::rgb(0xff, 0x6d, 0x00),
+            Color::rgb(0xf5, 0x7c, 0x00),
+        ] {
+            assert!(white.contrast_ratio(color) < 3.0, "{}", color.to_hex());
+            assert_eq!(color.contrast_text(), black, "{}", color.to_hex());
+        }
+        // Bright, mid and dark fills from the verification palette: every chosen ink keeps
+        // at least 3:1; saturated TradingView-style greens and reds keep their white text.
+        for (color, expected) in [
+            (Color::rgb(0xff, 0xff, 0x00), black),
+            (Color::rgb(0x00, 0xf0, 0xff), black),
+            (Color::rgb(0xff, 0xff, 0xff), black),
+            (Color::rgb(0xf4, 0x8f, 0xb1), black),
+            (Color::rgb(0x64, 0xb5, 0xf6), black),
+            // Aeris default up and down fills.
+            (Color::rgb(0x55, 0xb8, 0x91), black),
+            (Color::rgb(0xb9, 0x5d, 0x6f), white),
+            (Color::rgb(0x1e, 0x3a, 0x8a), white),
+            (Color::rgb(0x11, 0x11, 0x11), white),
+            (Color::rgb(0x08, 0x99, 0x81), white),
+            (Color::rgb(0xf2, 0x36, 0x45), white),
+            (Color::rgb(0x29, 0x62, 0xff), white),
+        ] {
+            let ink = color.contrast_text();
+            assert_eq!(ink, expected, "{}", color.to_hex());
+            assert!(ink.contrast_ratio(color) >= 3.0, "{}", color.to_hex());
+        }
+        // Translucent fills choose against what is painted.
+        let pink = Color::rgba(0xff, 0x40, 0x81, 0x80);
+        for surface in [Color::rgb(0x13, 0x17, 0x22), Color::rgb(0xff, 0xff, 0xff)] {
+            let painted = pink.composite_over(surface);
+            let ink = pink.contrast_text_over(surface);
+            assert!(ink.contrast_ratio(painted) >= 3.0, "{}", surface.to_hex());
+        }
+    }
+
+    #[test]
+    fn secondary_ink_dims_only_while_it_stays_legible() {
+        let white = Color::rgb(255, 255, 255);
+        let navy = Color::rgb(0x1e, 0x3a, 0x8a);
+        assert_eq!(white.secondary_ink_over(navy, 0xb3).a(), 0xb3);
+        for fill in [Color::rgb(0x08, 0x99, 0x81), Color::rgb(0xf2, 0x36, 0x45)] {
+            let ink = fill.contrast_text().secondary_ink_over(fill, 0xb3);
+            assert!(ink.a() > 0xb3, "{}", fill.to_hex());
+            assert!(
+                ink.composite_over(fill).contrast_ratio(fill) >= 3.0,
+                "{}",
+                fill.to_hex()
+            );
+        }
+        // An ink that cannot reach 3:1 even opaque ends opaque instead of looping.
+        let gray = Color::rgb(0x80, 0x80, 0x80);
+        assert_eq!(
+            gray.secondary_ink_over(Color::rgb(0x88, 0x88, 0x88), 0xb3)
+                .a(),
+            0xff
+        );
     }
 
     #[test]

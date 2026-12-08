@@ -163,7 +163,7 @@ test("demo chrome and controls follow the chart theme", async ({ page }) => {
     axis_border: "#333333",
     grid: "#222222",
     border_control: "#333333",
-    crosshair_control: "#444444",
+    crosshair_control: "#494949",
     crosshair_label_control: "#2e2e2e",
     bullish: "#55b891",
     bearish: "#b95d6f",
@@ -179,10 +179,10 @@ test("demo chrome and controls follow the chart theme", async ({ page }) => {
     header: "rgb(255, 255, 255)",
     chart: "#ffffff",
     axis_text: "#262521",
-    axis_border: "#e5e6e8",
+    axis_border: "#c3c3c3",
     grid: "#dddddd",
-    border_control: "#e5e6e8",
-    crosshair_control: "#cfd3d6",
+    border_control: "#c3c3c3",
+    crosshair_control: "#a8a8a8",
     crosshair_label_control: "#0b110d",
     bullish: "#55b891",
     bearish: "#b95d6f",
@@ -240,8 +240,8 @@ test("portable design tokens and disabled controls match the brand contract", as
   const light = await tokens();
   expect(Object.values(light).every(Boolean)).toBe(true);
   expect(light).toMatchObject({
-    "surface-primary": "#ffffff", "surface-secondary": "#f0f2f4", "surface-backdrop": "#e5e5e5",
-    "border-primary": "#e5e6e8", "border-secondary": "#e4e7e9", "border-divider": "#dddddd",
+    "surface-primary": "#ffffff", "surface-secondary": "#eeeeee", "surface-backdrop": "#e5e5e5",
+    "border-primary": "#c3c3c3", "border-secondary": "#c3c3c3", "border-divider": "#dddddd",
     "hover-bg": "#f2f2f2", "active-bg": "#ebebeb", "border-width": "1px",
     "text-primary": "#262521", "text-default": "#262521", "text-secondary": "#707776", "text-tertiary": "#999999",
     "text-positive": "#1f8a5e", "text-negative": "#f23645", accent: "#0066ff", "accent-active": "#0050b2",
@@ -584,7 +584,7 @@ test("split dividers follow the axis border token (theme and explicit changes)",
   await page.selectOption("#theme_select", "light");
   await wait_grid(page);
   const light_border = await border_hex();
-  expect(light_border.toLowerCase()).toBe("#e5e6e8");
+  expect(light_border.toLowerCase()).toBe("#c3c3c3");
   expect(await divider_rgb()).toBe(to_rgb(light_border));
 
   // An explicit axis border change re-resolves the divider too.

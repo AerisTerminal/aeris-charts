@@ -2134,7 +2134,7 @@ impl ChartEngine {
                     .text_color
                     .as_deref()
                     .and_then(Color::parse_css)
-                    .unwrap_or_else(|| color.contrast_text());
+                    .unwrap_or_else(|| color.contrast_text_over(self.chart_surface_color()));
                 let lines = TextBlock::unmeasured(
                     &label.text,
                     label.size,
@@ -4060,7 +4060,7 @@ impl ChartEngine {
             ),
             _ => {
                 let fill = box_fill.unwrap_or(color);
-                let ink = fill.contrast_text();
+                let ink = fill.contrast_text_over(self.chart_surface_color());
                 (
                     fill,
                     box_border,

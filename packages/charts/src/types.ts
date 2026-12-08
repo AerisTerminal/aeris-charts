@@ -4782,6 +4782,12 @@ export interface chart_api {
   set_sync_price_key(key: string | null): void;
   /** Drain bounded semantic synchronization events; callers route them with source/revision. */
   take_sync_events(): chart_sync_event[];
+  /**
+   * Queue this chart's current window, including whitespace past the newest bar, as a
+   * `visible_time_range` event. Call once when time sync turns on or a linked layout loads so
+   * the other charts adopt it immediately. Returns false when the chart has no window yet.
+   */
+  publish_visible_time_range(): boolean;
   /** Apply a routed semantic event without emitting an echo. */
   apply_external_sync_event(event: chart_sync_event): boolean;
   /** Fire on every crosshair move (and once with `point: null` when the cursor leaves). */

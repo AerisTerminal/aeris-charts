@@ -5736,13 +5736,157 @@ impl ChartEngine {
     /// Publishes the visible time range when user input moved it since `before`. Only input
     /// publishes: a range the host set, a data load or a linked chart's range never does.
     pub(crate) fn publish_user_time_range(&mut self, before: Option<(f64, f64)>) {
-        if self.visible_logical_range() != before
-            && let Some((from, to)) = self.visible_time_range()
-        {
-            self.queue_sync_event(ChartSyncEventKind::VisibleTimeRange {
-                range: VisibleTimeRangeSync { from, to },
-            });
+        if self.visible_logical_range() != before {
+            self.publish_visible_time_range();
         }
+    }
+
+    /// Queues this chart's current window as a linked time-range event, including partial
+    /// edge bars and whitespace past either end of the data. Hosts call it once when time
+    /// sync turns on or a linked layout loads, so the other charts adopt this chart's window
+    /// immediately instead of waiting for the next pan. Returns whether an event was queued.
+    pub fn publish_visible_time_range(&mut self) -> bool {
+        let Some(range) = self.visible_time_range_sync() else {
+            return false;
+        };
+        self.queue_sync_event(ChartSyncEventKind::VisibleTimeRange { range });
+        true
+    }
+
+    /// The visible window as continuous UTC seconds for linked charts. Unlike
+    /// [`Self::visible_time_range`], which reports the bars at the window edges, both edges keep
+    /// their fractional position, and an edge in the whitespace past the data extends by the
+    /// bar cadence. A chart with the same bars reproduces the window exactly; a chart on another
+    /// timeframe keeps the same span of time, including the same future whitespace.
+    #[must_use]
+    pub fn visible_time_range_sync(&self) -> Option<VisibleTimeRangeSync> {
+        let (left, right) = self.visible_logical_range()?;
+        let from = self.continuous_time_at_logical(left)?;
+        let to = self.continuous_time_at_logical(right)?;
+        (from.is_finite() && to.is_finite() && from <= to)
+            .then_some(VisibleTimeRangeSync { from, to })
+    }
+
+    /// Shows a linked chart's continuous window (see [`Self::visible_time_range_sync`]) without
+    /// rounding to whole bars or clamping to the data, so its whitespace and partial bars
+    /// survive. Never publishes.
+    fn apply_linked_time_range(&mut self, range: VisibleTimeRangeSync) -> bool {
+        if !range.from.is_finite() || !range.to.is_finite() || range.from > range.to {
+            return false;
+        }
+        let (Some(left), Some(right)) = (
+            self.continuous_logical_at_time(range.from),
+            self.continuous_logical_at_time(range.to),
+        ) else {
+            return false;
+        };
+        if !left.is_finite() || !right.is_finite() || left > right {
+            return false;
+        }
+        let before = self.visible_logical_range();
+        self.time_scale
+            .set_logical_range_exact(LogicalRange::new(left, right));
+        let changed = before != self.visible_logical_range();
+        if changed {
+            self.invalidate_frame_scene();
+        }
+        changed
+    }
+
+    /// Bar open times in seconds by logical index, from the bar sequence when one is installed.
+    fn continuous_time_points(&self) -> (usize, impl Fn(usize) -> f64 + '_) {
+        let points = self.sequence_points();
+        let times = self.data.merged_times();
+        let len = points.map_or(times.len(), <[BarSequencePoint]>::len);
+        let at = move |index: usize| match points {
+            Some(points) => points[index].open_timestamp_micros as f64 / 1_000_000.0,
+            None => times[index] as f64,
+        };
+        (len, at)
+    }
+
+    /// Seconds per bar used past the data: the configured projection cadence when there is one,
+    /// otherwise the spacing of the two bars at that end. `None` with a single bar and no
+    /// projection, in which case edges past the data clamp to that bar.
+    fn continuous_edge_cadence(&self, future: bool) -> Option<f64> {
+        let projection = if future {
+            self.future_time_projection
+        } else {
+            self.past_time_projection
+        };
+        if let Some((step, _)) = projection.filter(|(step, _)| *step > 0) {
+            return Some(step as f64);
+        }
+        let (len, at) = self.continuous_time_points();
+        if len < 2 {
+            return None;
+        }
+        let step = if future {
+            at(len - 1) - at(len - 2)
+        } else {
+            at(1) - at(0)
+        };
+        (step > 0.0).then_some(step)
+    }
+
+    /// Continuous seconds at a fractional logical index: interpolated between neighboring bars,
+    /// extrapolated by the edge cadence past either end of the data.
+    fn continuous_time_at_logical(&self, logical: f64) -> Option<f64> {
+        let (len, at) = self.continuous_time_points();
+        if len == 0 || !logical.is_finite() {
+            return None;
+        }
+        let last = (len - 1) as f64;
+        if logical >= last {
+            let step = self.continuous_edge_cadence(true).unwrap_or(0.0);
+            return Some(at(len - 1) + (logical - last) * step);
+        }
+        if logical <= 0.0 {
+            let step = self.continuous_edge_cadence(false).unwrap_or(0.0);
+            return Some(at(0) + logical * step);
+        }
+        let index = logical.floor() as usize;
+        let fraction = logical - index as f64;
+        Some(at(index) + fraction * (at(index + 1) - at(index)))
+    }
+
+    /// Fractional logical index at continuous seconds; the inverse of
+    /// [`Self::continuous_time_at_logical`].
+    fn continuous_logical_at_time(&self, time: f64) -> Option<f64> {
+        let (len, at) = self.continuous_time_points();
+        if len == 0 || !time.is_finite() {
+            return None;
+        }
+        let last = len - 1;
+        if time >= at(last) {
+            let ahead = self
+                .continuous_edge_cadence(true)
+                .map_or(0.0, |step| (time - at(last)) / step);
+            return Some(last as f64 + ahead);
+        }
+        if time <= at(0) {
+            let behind = self
+                .continuous_edge_cadence(false)
+                .map_or(0.0, |step| (time - at(0)) / step);
+            return Some(behind);
+        }
+        // The bar holding `time`: the last one opening at or before it.
+        let (mut low, mut high) = (0, last);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if at(mid) <= time {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        let span = at(low + 1) - at(low);
+        let fraction = if span > 0.0 {
+            (time - at(low)) / span
+        } else {
+            0.0
+        };
+        Some(low as f64 + fraction)
     }
 
     /// The bar a linked chart's time lands on. With the nearest policy that is the bar holding
@@ -5837,9 +5981,7 @@ impl ChartEngine {
                 self.apply_external_crosshair(Some(position.clone()))
             }
             ChartSyncEventKind::ClearCrosshair => self.apply_external_crosshair(None),
-            ChartSyncEventKind::VisibleTimeRange { range } => {
-                self.set_visible_time_range_impl(range.from, range.to, false)
-            }
+            ChartSyncEventKind::VisibleTimeRange { range } => self.apply_linked_time_range(*range),
             ChartSyncEventKind::GeneralAxisView { axis_id, domain } => {
                 self.apply_external_general_axis_view(axis_id, domain.as_ref())
             }
@@ -6404,10 +6546,10 @@ impl ChartEngine {
 
     /// Set the visible window to the points bracketing a UTC-seconds range.
     pub fn set_visible_time_range(&mut self, from: f64, to: f64) {
-        let _ = self.set_visible_time_range_impl(from, to, true);
+        let _ = self.set_visible_time_range_impl(from, to);
     }
 
-    fn set_visible_time_range_impl(&mut self, from: f64, to: f64, publish: bool) -> bool {
+    fn set_visible_time_range_impl(&mut self, from: f64, to: f64) -> bool {
         if !from.is_finite() || !to.is_finite() || from > to {
             return false;
         }
@@ -6442,11 +6584,9 @@ impl ChartEngine {
             .set_visible_range(StrictRange::new(left, right), false);
         let changed = before != self.visible_logical_range();
         if changed {
-            if publish {
-                self.queue_sync_event(ChartSyncEventKind::VisibleTimeRange {
-                    range: VisibleTimeRangeSync { from, to },
-                });
-            }
+            self.queue_sync_event(ChartSyncEventKind::VisibleTimeRange {
+                range: VisibleTimeRangeSync { from, to },
+            });
             self.invalidate_frame_scene();
         }
         changed

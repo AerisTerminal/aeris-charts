@@ -3797,12 +3797,10 @@ mod tests {
         chart.input_pointer_move(at(x - 30.0, y), true);
         chart.input_pointer_move(at(x - 60.0, y), true);
         chart.input_pointer_up(at(x - 60.0, y));
-        let (from, to) = chart.visible_time_range().unwrap();
+        let range = chart.visible_time_range_sync().unwrap();
         let kinds = sync_kinds(&mut chart);
         assert!(
-            kinds.contains(&ChartSyncEventKind::VisibleTimeRange {
-                range: VisibleTimeRangeSync { from, to }
-            }),
+            kinds.contains(&ChartSyncEventKind::VisibleTimeRange { range }),
             "{kinds:?}"
         );
         assert!(chart.input_wheel(WheelSample {
@@ -3815,6 +3813,106 @@ mod tests {
             sync_kinds(&mut chart)
                 .iter()
                 .any(|kind| matches!(kind, ChartSyncEventKind::VisibleTimeRange { .. }))
+        );
+    }
+
+    /// The time-sync bug: a source panned into the whitespace past its newest bar published bar
+    /// times clamped to that bar, and the linked chart pulled its newest candle against the
+    /// price scale. The linked chart must keep the exact window, whitespace included.
+    #[test]
+    fn a_linked_time_range_keeps_the_source_whitespace_and_partial_bars() {
+        let mut source = chart();
+        let mut target = chart();
+        source.set_visible_logical_range(30.0, 58.0);
+        let _ = sync_kinds(&mut source);
+        let (x, y) = empty_pane_point(&source);
+        source.input_pointer_down(at(x, y), 1);
+        source.input_pointer_move(at(x - 60.0, y), true);
+        source.input_pointer_move(at(x - 137.0, y), true);
+        source.input_pointer_up(at(x - 137.0, y));
+        let (left, right) = source.visible_logical_range().unwrap();
+        let newest = (BARS - 1) as f64;
+        assert!(right > newest + 1.0, "the pan reaches whitespace: {right}");
+        assert_ne!(right.fract(), 0.0, "the pan leaves a partial bar");
+
+        let kinds = sync_kinds(&mut source);
+        let range = kinds
+            .iter()
+            .find_map(|kind| match kind {
+                ChartSyncEventKind::VisibleTimeRange { range } => Some(*range),
+                _ => None,
+            })
+            .expect("the pan publishes its range");
+        assert!(range.to > 1_000.0 + newest * 60.0, "{range:?}");
+        assert!(target.apply_external_sync_event(&ChartSyncEventKind::VisibleTimeRange { range }));
+        let (target_left, target_right) = target.visible_logical_range().unwrap();
+        assert!((target_left - left).abs() < 1e-6, "{target_left} vs {left}");
+        assert!(
+            (target_right - right).abs() < 1e-6,
+            "{target_right} vs {right}"
+        );
+        assert!((target.bar_spacing() - source.bar_spacing()).abs() < 1e-9);
+        assert!((target.time_scale.right_offset() - source.time_scale.right_offset()).abs() < 1e-6);
+        assert!(
+            sync_kinds(&mut target).is_empty(),
+            "applied ranges never echo"
+        );
+        assert!(
+            !target.apply_external_sync_event(&ChartSyncEventKind::VisibleTimeRange { range }),
+            "reapplying the same window changes nothing"
+        );
+
+        // Turning sync on publishes the current window once, whitespace included.
+        assert!(target.publish_visible_time_range());
+        assert_eq!(
+            sync_kinds(&mut target),
+            vec![ChartSyncEventKind::VisibleTimeRange {
+                range: target.visible_time_range_sync().unwrap()
+            }]
+        );
+    }
+
+    /// Across timeframes the linked chart keeps the same span of time, so a 3-minute chart
+    /// shows the same future whitespace as the 1-minute source, in its own bars.
+    #[test]
+    fn a_linked_time_range_projects_whitespace_across_timeframes() {
+        let mut source = chart();
+        let mut target = ChartEngine::new(800.0, 500.0, 1.0);
+        let bars = BARS / 3;
+        let times: Vec<f64> = (0..bars).map(|i| 1_000.0 + i as f64 * 180.0).collect();
+        let values: Vec<f64> = (0..bars).map(|i| 100.0 + (i % 7) as f64).collect();
+        target
+            .set_series_data(0, &times, &values, &values, &values, &values)
+            .unwrap();
+        relayout(&mut target);
+        target.fit_content();
+
+        let newest = (BARS - 1) as f64;
+        source.set_visible_logical_range(newest - 59.0, newest + 12.0);
+        let range = source.visible_time_range_sync().unwrap();
+        let source_last = 1_000.0 + newest * 60.0;
+        assert!(
+            (range.to - (source_last + 12.0 * 60.0)).abs() < 1e-6,
+            "{range:?}"
+        );
+
+        assert!(target.apply_external_sync_event(&ChartSyncEventKind::VisibleTimeRange { range }));
+        let (left, right) = target.visible_logical_range().unwrap();
+        let target_last = *times.last().unwrap();
+        let target_newest = (bars - 1) as f64;
+        let expected_right = target_newest + (range.to - target_last) / 180.0;
+        let expected_left = (range.from - 1_000.0) / 180.0;
+        assert!(
+            right > target_newest,
+            "the target keeps future whitespace: {right}"
+        );
+        assert!(
+            (right - expected_right).abs() < 1e-6,
+            "{right} vs {expected_right}"
+        );
+        assert!(
+            (left - expected_left).abs() < 1e-6,
+            "{left} vs {expected_left}"
         );
     }
 

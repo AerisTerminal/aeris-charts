@@ -5928,6 +5928,10 @@ impl AerisChart {
             .unwrap_or_else(|_| "[]".to_string())
     }
 
+    pub fn publish_visible_time_range(&mut self) -> bool {
+        self.inner.borrow_mut().engine.publish_visible_time_range()
+    }
+
     pub fn apply_external_sync_event_json(&mut self, event_json: &str) -> bool {
         let Ok(event) = serde_json::from_str::<aeris_charts_engine::ChartSyncEvent>(event_json)
         else {

@@ -35,7 +35,7 @@ export interface chart_theme {
   border_divider: string;
   border_divider_strong: string;
   ring_primary: string;
-  /** Crosshair line: the stronger rule (`--border-divider-strong`). */
+  /** Crosshair line: the dedicated `--crosshair` token. */
   crosshair_line: string;
   /** Crosshair label fill: `--button-inverse-bg` in light, `--active-bg` in dark. */
   crosshair_label: string;
@@ -65,7 +65,7 @@ function palette_from(tokens: theme_tokens, crosshair_label: string): chart_them
     border_divider: tokens.border_divider,
     border_divider_strong: tokens.border_divider_strong,
     ring_primary: tokens.ring_primary,
-    crosshair_line: tokens.border_divider_strong,
+    crosshair_line: tokens.crosshair,
     crosshair_label,
     positive: tokens.positive,
     negative: tokens.negative,

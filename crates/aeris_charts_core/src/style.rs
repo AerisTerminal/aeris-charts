@@ -41,13 +41,13 @@ mod tests {
 
         let light = [
             (LIGHT_SURFACE_PRIMARY_CSS, "#ffffff"),
-            (LIGHT_SURFACE_SECONDARY_CSS, "#f0f2f4"),
+            (LIGHT_SURFACE_SECONDARY_CSS, "#eeeeee"),
             (LIGHT_SURFACE_CONTROL_CSS, "#f5f6f7"),
-            (LIGHT_BORDER_PRIMARY_CSS, "#e5e6e8"),
-            (LIGHT_BORDER_PRIMARY_HOVER_CSS, "#cfd3d6"),
-            (LIGHT_BORDER_SECONDARY_CSS, "#e4e7e9"),
+            (LIGHT_BORDER_PRIMARY_CSS, "#c3c3c3"),
+            (LIGHT_BORDER_PRIMARY_HOVER_CSS, "#9b9b9b"),
+            (LIGHT_BORDER_SECONDARY_CSS, "#c3c3c3"),
             (LIGHT_BORDER_DIVIDER_CSS, "#dddddd"),
-            (LIGHT_BORDER_DIVIDER_STRONG_CSS, "#cfd3d6"),
+            (LIGHT_BORDER_DIVIDER_STRONG_CSS, "#c3c3c3"),
             (LIGHT_TEXT_PRIMARY_CSS, "#262521"),
             (LIGHT_TEXT_SECONDARY_CSS, "#707776"),
             (LIGHT_TEXT_TERTIARY_CSS, "#999999"),
@@ -69,6 +69,7 @@ mod tests {
             (LIGHT_NEGATIVE_SUBTLE_CSS, "#f6e3e7"),
             // The order-book ask colour is its own light value and `negative` in dark.
             (LIGHT_ORDER_BOOK_NEGATIVE_CSS, "#ffacbf"),
+            (LIGHT_CROSSHAIR_CSS, "#a8a8a8"),
         ];
         let dark = [
             (DARK_SURFACE_PRIMARY_CSS, "#000000"),
@@ -99,6 +100,7 @@ mod tests {
             (DARK_NEGATIVE_CSS, "#b95d6f"),
             (DARK_NEGATIVE_SUBTLE_CSS, "#2e171c"),
             (DARK_ORDER_BOOK_NEGATIVE_CSS, DARK_NEGATIVE_CSS),
+            (DARK_CROSSHAIR_CSS, "#494949"),
         ];
         for (actual, expected) in light.into_iter().chain(dark) {
             assert_eq!(actual, expected);
@@ -130,8 +132,6 @@ mod tests {
         // Chart roles are aliases of design-system tokens.
         assert_eq!(LIGHT_AXIS_TEXT_CSS, LIGHT_TEXT_DEFAULT_CSS);
         assert_eq!(DARK_AXIS_TEXT_CSS, DARK_TEXT_DEFAULT_CSS);
-        assert_eq!(LIGHT_CROSSHAIR_CSS, LIGHT_BORDER_DIVIDER_STRONG_CSS);
-        assert_eq!(DARK_CROSSHAIR_CSS, DARK_BORDER_DIVIDER_STRONG_CSS);
         assert_eq!(LIGHT_CROSSHAIR_LABEL_CSS, LIGHT_BUTTON_INVERSE_BG_CSS);
         assert_eq!(DARK_CROSSHAIR_LABEL_CSS, DARK_ACTIVE_BG_CSS);
         assert_eq!(LIGHT_SEPARATOR_HOVER_CSS, LIGHT_BORDER_PRIMARY_HOVER_CSS);
@@ -163,7 +163,7 @@ mod tests {
     /// WCAG 2.2 AA ratio: 4.5:1 for normal-size text (1.4.3) and 3:1 for the focus/selection ring
     /// (1.4.11). Surfaces are the chart pane (`--surface-primary`) and `--surface-secondary`, which
     /// is also the tooltip fill. Text also sits on `--hover-bg` (drawing note placeholders). The
-    /// design system's light `--text-secondary` (#707776) measures 4.08:1 on the light
+    /// design system's light `--text-secondary` (#707776) measures 3.94:1 on the light
     /// `--surface-secondary` and 4.09:1 on `--hover-bg`, an accepted design-system decision,
     /// so only the dark theme gates secondary text on those tones. Content fills are covered where
     /// labels pick black or white per fill.

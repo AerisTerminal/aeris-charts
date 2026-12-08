@@ -766,7 +766,7 @@ impl ChartEngine {
             left + size / 2.0,
             y,
             size * 0.52,
-            color.contrast_text(),
+            color.contrast_text_over(self.chart_surface_color()),
             hpr,
             vpr,
         );

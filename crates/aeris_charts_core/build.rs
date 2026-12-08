@@ -157,7 +157,6 @@ fn main() {
     // Chart roles that the design system names by use rather than by token. Each is an alias so
     // every backend and host stays attached to the design-system tokens:
     // - axis text is app content text (`text-default`);
-    // - crosshair lines are a stronger rule (`border-divider-strong`);
     // - crosshair labels are the inverse fill in light and the pressed fill in dark;
     // - a pane separator's hover state is its border's hover token.
     for (prefix, label) in [
@@ -166,7 +165,6 @@ fn main() {
     ] {
         for (role, token) in [
             ("AXIS_TEXT", format!("{prefix}_TEXT_DEFAULT")),
-            ("CROSSHAIR", format!("{prefix}_BORDER_DIVIDER_STRONG")),
             ("CROSSHAIR_LABEL", label.to_owned()),
             ("SEPARATOR_HOVER", format!("{prefix}_BORDER_PRIMARY_HOVER")),
         ] {
@@ -178,12 +176,7 @@ fn main() {
             ));
         }
     }
-    for role in [
-        "AXIS_TEXT",
-        "CROSSHAIR",
-        "CROSSHAIR_LABEL",
-        "SEPARATOR_HOVER",
-    ] {
+    for role in ["AXIS_TEXT", "CROSSHAIR_LABEL", "SEPARATOR_HOVER"] {
         output.push_str(&format!(
             "pub const DEFAULT_{role}_CSS: &str = {default_prefix}_{role}_CSS;\n"
         ));

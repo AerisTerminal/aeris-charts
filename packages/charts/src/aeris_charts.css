@@ -20,19 +20,19 @@
 
   /* Surfaces */
   --surface-primary: #ffffff;
-  --surface-secondary: #f0f2f4;
+  --surface-secondary: #eeeeee;
   --surface-control: #f5f6f7;
   --surface-backdrop: #e5e5e5;
 
   /* Borders */
   --border-width: 1px;
-  --border-primary: #e5e6e8;
-  --border-primary-hover: #cfd3d6;
-  --border-secondary: #e4e7e9;
-  --border-secondary-hover: #c4c9cc;
+  --border-primary: #c3c3c3;
+  --border-primary-hover: #9b9b9b;
+  --border-secondary: #c3c3c3;
+  --border-secondary-hover: #8a8a8a;
   --border-divider: #dddddd;
-  --border-divider-hover: #c4c9cc;
-  --border-divider-strong: #cfd3d6;
+  --border-divider-hover: #b8b8b8;
+  --border-divider-strong: #c3c3c3;
 
   /* Text */
   --text-primary: #262521;
@@ -50,8 +50,8 @@
   --hover-bg: #f2f2f2;
   --active-bg: #ebebeb;
   --hover-bg-subtle: color-mix(in srgb, var(--hover-bg) 50%, var(--surface-primary));
-  --hover-bg-secondary: #ededed;
-  --active-bg-secondary: #e6e6e6;
+  --hover-bg-secondary: #dcdcdc;
+  --active-bg-secondary: #d0d0d0;
   --disabled-bg: #f7f7f7;
 
   /* Accent and focus */
@@ -84,6 +84,9 @@
   --positive-subtle: #e5f8ef;
   --negative: #b95d6f;
   --negative-subtle: #f6e3e7;
+
+  /* Chart */
+  --crosshair: #a8a8a8;
 
   /* Color choices */
   --swatch-gray: #6b7280;
@@ -140,8 +143,8 @@
   /* Interaction fills */
   --hover-bg: #272727;
   --active-bg: #2e2e2e;
-  --hover-bg-secondary: #424242;
-  --active-bg-secondary: #484848;
+  --hover-bg-secondary: #262626;
+  --active-bg-secondary: #303030;
   --disabled-bg: #161616;
 
   /* Accent and focus */
@@ -164,6 +167,9 @@
   /* Positive and negative */
   --positive-subtle: #142a21;
   --negative-subtle: #2e171c;
+
+  /* Chart */
+  --crosshair: #494949;
 }
 
 *,

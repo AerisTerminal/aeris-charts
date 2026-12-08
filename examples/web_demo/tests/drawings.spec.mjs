@@ -1469,7 +1469,7 @@ test("Ctrl magnets the crosshair to the hovered bar's OHLC", async ({ page }) =>
   await page.evaluate(() => window.__chart.apply_options({
     crosshair: { vertLine: { style: 0 }, horzLine: { style: 0 } },
   }));
-  const CROSS = [207, 211, 214]; // light crosshair #cfd3d6 (light `--border-divider-strong`) over the white pane
+  const CROSS = [168, 168, 168]; // light crosshair #a8a8a8 (light `--crosshair`) over the white pane
   const crosshair_row = async () => {
     const png = await capture(page);
     const pane_bottom = Math.round((fixture.css_height - fixture.time_axis_height) * PR);

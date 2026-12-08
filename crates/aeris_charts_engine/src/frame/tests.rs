@@ -17,7 +17,6 @@ use aeris_charts_core::model::data_layer::DataLayer;
 use aeris_charts_core::model::plot_list::{PlotList, PlotValues};
 
 const LIVE_TEXT: Color = Color::rgb(0xff, 0xff, 0xff);
-const LIVE_COUNTDOWN: Color = Color::rgba(0xff, 0xff, 0xff, 0xb3);
 
 #[test]
 fn off_viewport_working_order_line_keeps_gpui_stroke_coordinates_safe() {
@@ -18877,10 +18876,20 @@ fn last_value_cluster_rows_toggle_independently() {
     assert_eq!(cd_h, 10.0 + 2.0 * 2.0);
     assert_eq!(price.font_scale, 11.0 / 12.0);
     assert_eq!(countdown.font_scale, 10.0 / 12.0);
-    // This dark live background selects white; countdown uses the same RGB at reduced opacity.
+    // This mid-blue live background selects white. The countdown keeps that RGB but may not dim
+    // below 3:1: white reaches only 3.1:1 here, so the countdown stays opaque.
     assert_eq!(chip.color, LIVE_TEXT);
     assert_eq!(price.color, LIVE_TEXT);
-    assert_eq!(countdown.color, LIVE_COUNTDOWN);
+    assert_eq!(
+        (
+            countdown.color.r(),
+            countdown.color.g(),
+            countdown.color.b()
+        ),
+        (0xff, 0xff, 0xff)
+    );
+    assert!(countdown.color.composite_over(LINE).contrast_ratio(LINE) >= 3.0);
+    assert_eq!(countdown.color, LIVE_TEXT);
 
     // Price off, title + countdown on: only the outside title chip and the inside countdown
     // chip render — no empty price box, and the title chip ATTACHES to the countdown row

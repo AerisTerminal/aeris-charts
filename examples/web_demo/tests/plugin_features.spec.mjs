@@ -725,7 +725,8 @@ test("tooltip presents themed OHLC market data with explicit volume", async ({ p
     const api = await import("/dist/aeris_charts_financial.js");
     window.__chart.apply_options(api.theme_options("light"));
   });
-  await expect.poll(() => page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(240, 242, 244)");
+  // Light `--surface-secondary` (#eeeeee).
+  await expect.poll(() => page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(238, 238, 238)");
   expect(await page.locator(".aeris_charts-tooltip").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(38, 37, 33)");
 
   const after = await page.screenshot();
