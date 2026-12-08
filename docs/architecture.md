@@ -1349,7 +1349,8 @@ path. Its phases are off, selecting, paused, and playing. Selecting arms the inp
 `ChartCursor::Trim`: the pane claims every press, an unmoved release trims at the bar under the
 pointer, a drag still pans, hover promotion is suspended, and Escape returns to the previous phase.
 The crosshair layer then paints only the trim cursor: a 2 px solid vertical line in the theme
-primary at the snapped bar, the Remix Icon scissors in the same primary centered on that line at the
+primary at the snapped bar, the Remix Icon scissors in the same primary, turned so the rings sit on top
+and the blades point down the line, centered on that line at the
 pointer with no badge behind them, and a
 background wash over the bars right of that bar. The horizontal crosshair line and price label are
 not drawn, and the time label names the addressed bar on the same primary background. Entering the

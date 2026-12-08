@@ -42,6 +42,8 @@ pub(crate) struct BuiltinIcon {
     pub(crate) name: &'static str,
     /// The square design grid `d` is drawn on, in icon units.
     viewbox: f64,
+    /// Paint the path a quarter turn clockwise, so an upstream outline keeps its exact source.
+    quarter_turn: bool,
     d: &'static str,
 }
 
@@ -49,12 +51,13 @@ pub(crate) fn builtin_icon(name: &str) -> Option<&'static BuiltinIcon> {
     BUILTIN_ICONS.iter().find(|icon| icon.name == name)
 }
 
-/// The bar replay trim cursor's scissors (Remix Icon `scissors-fill`): ring handles on the left,
-/// blades opening to the right, pivoting at the grid center so the icon sits centered on the
-/// trim line. Not offered as a stamp. Ring holes wind against their rims.
+/// The bar replay trim cursor's scissors (Remix Icon `scissors-fill`, verbatim) turned a quarter
+/// turn clockwise: ring handles on top, blades pointing down along the trim line, pivoting at the
+/// grid center on the line. Not offered as a stamp. Ring holes wind against their rims.
 pub(crate) const SCISSORS_ICON: BuiltinIcon = BuiltinIcon {
     name: "remix-scissors-fill",
     viewbox: 24.0,
+    quarter_turn: true,
     d: "M9.68347 7.55885L12 9.87538L18.3744 3.50102C19.1554 2.71997 20.4217 2.71997 21.2028 \
         3.50102L21.9099 4.20812L9.68347 16.4346C9.88726 16.9145 10 17.4424 10 17.9967C10 \
         20.2058 8.20914 21.9967 6 21.9967C3.79086 21.9967 2 20.2058 2 17.9967C2 15.7876 3.79086 \
@@ -83,19 +86,33 @@ pub(crate) fn arrow_marker_icon(kind: DrawingKind) -> Option<(&'static str, (f64
 
 impl BuiltinIcon {
     /// Standalone inline SVG (`currentColor` fill) for host icon pickers, from the same path
-    /// the engine paints.
+    /// the engine paints, turned the same way.
     pub(crate) fn svg(&self) -> String {
+        let turn = if self.quarter_turn {
+            format!(" transform=\"rotate(90 {c} {c})\"", c = self.viewbox / 2.0)
+        } else {
+            String::new()
+        };
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {v} {v}\" \
-             fill=\"currentColor\"><path d=\"{d}\"/></svg>",
+             fill=\"currentColor\"><path{turn} d=\"{d}\"/></svg>",
             v = self.viewbox,
             d = self.d
         )
     }
 
-    /// The outline as closed polygons, mapping icon units through `scale` px per unit.
+    /// The outline as closed polygons, mapping icon units through `scale` px per unit. A quarter
+    /// turn maps `(x, y)` to `(edge - y, x)` on the y-down grid: a rotation, so every contour
+    /// keeps its winding and the nonzero fill is unchanged.
     pub(crate) fn contours(&self, scale: f64) -> Vec<Vec<(f64, f64)>> {
-        flatten_path(self.d, scale)
+        let mut contours = flatten_path(self.d, scale);
+        if self.quarter_turn {
+            let edge = self.viewbox * scale;
+            for point in contours.iter_mut().flatten() {
+                *point = (edge - point.1, point.0);
+            }
+        }
+        contours
     }
 
     /// Straight-alpha RGBA8 pixels of the icon filled in `color` on a `size`-px square
@@ -503,296 +520,355 @@ pub(crate) const BUILTIN_ICONS: &[BuiltinIcon] = &[
     BuiltinIcon {
         name: "arrow-fat-up",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M231.39,123.06A8,8,0,0,1,224,128H184v80a16,16,0,0,1-16,16H88a16,16,0,0,1-16-16V128H32a8,8,0,0,1-5.66-13.66l96-96a8,8,0,0,1,11.32,0l96,96A8,8,0,0,1,231.39,123.06Z",
     },
     BuiltinIcon {
         name: "arrow-fat-down",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M229.66,141.66l-96,96a8,8,0,0,1-11.32,0l-96-96A8,8,0,0,1,32,128H72V48A16,16,0,0,1,88,32h80a16,16,0,0,1,16,16v80h40a8,8,0,0,1,5.66,13.66Z",
     },
     BuiltinIcon {
         name: "arrow-fat-left",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M224,88v80a16,16,0,0,1-16,16H128v40a8,8,0,0,1-13.66,5.66l-96-96a8,8,0,0,1,0-11.32l96-96A8,8,0,0,1,128,32V72h80A16,16,0,0,1,224,88Z",
     },
     BuiltinIcon {
         name: "arrow-fat-right",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M237.66,133.66l-96,96A8,8,0,0,1,128,224V184H48a16,16,0,0,1-16-16V88A16,16,0,0,1,48,72h80V32a8,8,0,0,1,13.66-5.66l96,96A8,8,0,0,1,237.66,133.66Z",
     },
     BuiltinIcon {
         name: "arrow-up-right",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M200,64V168a8,8,0,0,1-13.66,5.66L140,127.31,69.66,197.66a8,8,0,0,1-11.32-11.32L128.69,116,82.34,69.66A8,8,0,0,1,88,56H192A8,8,0,0,1,200,64Z",
     },
     BuiltinIcon {
         name: "arrow-up-left",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M197.66,197.66a8,8,0,0,1-11.32,0L116,127.31,69.66,173.66A8,8,0,0,1,56,168V64a8,8,0,0,1,8-8H168a8,8,0,0,1,5.66,13.66L127.31,116l70.35,70.34A8,8,0,0,1,197.66,197.66Z",
     },
     BuiltinIcon {
         name: "arrow-down-right",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M200,88V192a8,8,0,0,1-8,8H88a8,8,0,0,1-5.66-13.66L128.69,140,58.34,69.66A8,8,0,0,1,69.66,58.34L140,128.69l46.34-46.35A8,8,0,0,1,200,88Z",
     },
     BuiltinIcon {
         name: "arrow-down-left",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M197.66,69.66,127.31,140l46.35,46.34A8,8,0,0,1,168,200H64a8,8,0,0,1-8-8V88a8,8,0,0,1,13.66-5.66L116,128.69l70.34-70.35a8,8,0,0,1,11.32,11.32Z",
     },
     BuiltinIcon {
         name: "trend-up",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M240,56v64a8,8,0,0,1-13.66,5.66L200,99.31l-58.34,58.35a8,8,0,0,1-11.32,0L96,123.31,29.66,189.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0L136,140.69,188.69,88,162.34,61.66A8,8,0,0,1,168,48h64A8,8,0,0,1,240,56Z",
     },
     BuiltinIcon {
         name: "trend-down",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M240,128v64a8,8,0,0,1-8,8H168a8,8,0,0,1-5.66-13.66L188.69,160,136,107.31l-34.34,34.35a8,8,0,0,1-11.32,0l-72-72A8,8,0,0,1,29.66,58.34L96,124.69l34.34-34.35a8,8,0,0,1,11.32,0L200,148.69l26.34-26.35A8,8,0,0,1,240,128Z",
     },
     BuiltinIcon {
         name: "chart-line-up",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM200,192H56a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v76.69l34.34-34.35a8,8,0,0,1,11.32,0L128,132.69,172.69,88H144a8,8,0,0,1,0-16h48a8,8,0,0,1,8,8v48a8,8,0,0,1-16,0V99.31l-50.34,50.35a8,8,0,0,1-11.32,0L104,131.31l-40,40V176H200a8,8,0,0,1,0,16Z",
     },
     BuiltinIcon {
         name: "check-circle",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm45.66,85.66-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32Z",
     },
     BuiltinIcon {
         name: "x-circle",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm37.66,130.34a8,8,0,0,1-11.32,11.32L128,139.31l-26.34,26.35a8,8,0,0,1-11.32-11.32L116.69,128,90.34,101.66a8,8,0,0,1,11.32-11.32L128,116.69l26.34-26.35a8,8,0,0,1,11.32,11.32L139.31,128Z",
     },
     BuiltinIcon {
         name: "warning",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM120,104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,88a12,12,0,1,1,12-12A12,12,0,0,1,128,192Z",
     },
     BuiltinIcon {
         name: "warning-circle",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm-8,56a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm8,104a12,12,0,1,1,12-12A12,12,0,0,1,128,184Z",
     },
     BuiltinIcon {
         name: "info",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm-4,48a12,12,0,1,1-12,12A12,12,0,0,1,124,72Zm12,112a16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40a8,8,0,0,1,0,16Z",
     },
     BuiltinIcon {
         name: "question",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,168a12,12,0,1,1,12-12A12,12,0,0,1,128,192Zm8-48.72V144a8,8,0,0,1-16,0v-8a8,8,0,0,1,8-8c13.23,0,24-9,24-20s-10.77-20-24-20-24,9-24,20v4a8,8,0,0,1-16,0v-4c0-19.85,17.94-36,40-36s40,16.15,40,36C168,125.38,154.24,139.93,136,143.28Z",
     },
     BuiltinIcon {
         name: "flag",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M232,56V176a8,8,0,0,1-2.76,6c-15.28,13.23-29.89,18-43.82,18-18.91,0-36.57-8.74-53-16.85C105.87,170,82.79,158.61,56,179.77V224a8,8,0,0,1-16,0V56a8,8,0,0,1,2.77-6h0c36-31.18,68.31-15.21,96.79-1.12C167,62.46,190.79,74.2,218.76,50A8,8,0,0,1,232,56Z",
     },
     BuiltinIcon {
         name: "flag-pennant",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M248,104a8,8,0,0,1-5.37,7.56L64,173.69V216a8,8,0,0,1-16,0V40a8,8,0,0,1,10.63-7.56l184,64A8,8,0,0,1,248,104Z",
     },
     BuiltinIcon {
         name: "flag-checkered",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M227.32,48.75A8,8,0,0,0,218.76,50c-28,24.22-51.72,12.48-79.21-1.13C111.07,34.76,78.78,18.79,42.76,50h0A8,8,0,0,0,40,56V224a8,8,0,0,0,16,0V179.77c26.79-21.16,49.87-9.75,76.45,3.41,16.4,8.11,34.06,16.85,53,16.85,13.93,0,28.54-4.75,43.82-18a8,8,0,0,0,2.76-6V56A8,8,0,0,0,227.32,48.75ZM56,160.44V109.88c16.85-11.28,32.64-11.59,48-7.34v51.74C88.87,150.47,72.87,150.71,56,160.44ZM104,50.87c9.25,2.83,18.61,7.45,28.45,12.32,11.26,5.57,23.11,11.43,35.55,14.56v51.74c15.35,4.25,31.14,3.94,48-7.35v50.11c-16.87,13.32-32.27,13.72-48,8.91V129.49c-21.62-6-42.38-21-64-26.95Z",
     },
     BuiltinIcon {
         name: "currency-dollar",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M160,152a16,16,0,0,1-16,16h-8V136h8A16,16,0,0,1,160,152Zm72-24A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-56,24a32,32,0,0,0-32-32h-8V88h4a16,16,0,0,1,16,16,8,8,0,0,0,16,0,32,32,0,0,0-32-32h-4V64a8,8,0,0,0-16,0v8h-4a32,32,0,0,0,0,64h4v32h-8a16,16,0,0,1-16-16,8,8,0,0,0-16,0,32,32,0,0,0,32,32h8v8a8,8,0,0,0,16,0v-8h8A32,32,0,0,0,176,152Zm-76-48a16,16,0,0,0,16,16h4V88h-4A16,16,0,0,0,100,104Z",
     },
     BuiltinIcon {
         name: "currency-circle-dollar",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm12,152h-4v8a8,8,0,0,1-16,0v-8H104a8,8,0,0,1,0-16h36a12,12,0,0,0,0-24H116a28,28,0,0,1,0-56h4V72a8,8,0,0,1,16,0v8h16a8,8,0,0,1,0,16H116a12,12,0,0,0,0,24h24a28,28,0,0,1,0,56Z",
     },
     BuiltinIcon {
         name: "currency-eur",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,80a8,8,0,0,1,0,16H88v16h24a8,8,0,0,1,0,16H88.81a40,40,0,0,0,65.86,21.82,8,8,0,1,1,10.66,11.92A56,56,0,0,1,72.58,152H64a8,8,0,0,1,0-16h8V120H64a8,8,0,0,1,0-16h8.58a56,56,0,0,1,92.75-33.74,8,8,0,1,1-10.66,11.92A40,40,0,0,0,88.81,104Z",
     },
     BuiltinIcon {
         name: "currency-gbp",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm40,160H88a8,8,0,0,1,0-16,16,16,0,0,0,16-16V136H88a8,8,0,0,1,0-16h16V96a40,40,0,0,1,60-34.64,8,8,0,0,1-8,13.85A24,24,0,0,0,120,96v24h16a8,8,0,0,1,0,16H120v16a31.71,31.71,0,0,1-4.31,16H168a8,8,0,0,1,0,16Z",
     },
     BuiltinIcon {
         name: "currency-jpy",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm54.4,52.8L144,128h16a8,8,0,0,1,0,16H136v16h24a8,8,0,0,1,0,16H136v16a8,8,0,0,1-16,0V176H96a8,8,0,0,1,0-16h24V144H96a8,8,0,0,1,0-16h16L73.6,76.8a8,8,0,1,1,12.8-9.6L128,122.67,169.6,67.2a8,8,0,0,1,12.8,9.6Z",
     },
     BuiltinIcon {
         name: "currency-btc",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M176,152a16,16,0,0,1-16,16H112V136h48A16,16,0,0,1,176,152Zm64-24A104,104,0,1,1,136,24,104.11,104.11,0,0,1,240,128Zm-48,24a32,32,0,0,0-15.51-27.42A32,32,0,0,0,160,73V64a8,8,0,0,0-16,0v8H128V64a8,8,0,0,0-16,0v8H96a8,8,0,0,0,0,16v80a8,8,0,0,0,0,16h16v8a8,8,0,0,0,16,0v-8h16v8a8,8,0,0,0,16,0v-8A32,32,0,0,0,192,152Zm-24-48a16,16,0,0,0-16-16H112v32h40A16,16,0,0,0,168,104Z",
     },
     BuiltinIcon {
         name: "currency-eth",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M222.29,123.06l-88-112a8,8,0,0,0-12.58,0l-88,112a8,8,0,0,0,0,9.88l88,112a8,8,0,0,0,12.58,0l88-112A8,8,0,0,0,222.29,123.06ZM136,155.58V39.13l67.42,85.8Zm-16,0L52.58,124.93,120,39.13Zm0,17.57v43.72l-53.43-68Z",
     },
     BuiltinIcon {
         name: "coins",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M184,89.57V84c0-25.08-37.83-44-88-44S8,58.92,8,84v40c0,20.89,26.25,37.49,64,42.46V172c0,25.08,37.83,44,88,44s88-18.92,88-44V132C248,111.3,222.58,94.68,184,89.57ZM56,146.87C36.41,141.4,24,132.39,24,124V109.93c8.16,5.78,19.09,10.44,32,13.57Zm80-23.37c12.91-3.13,23.84-7.79,32-13.57V124c0,8.39-12.41,17.4-32,22.87Zm-16,71.37C100.41,189.4,88,180.39,88,172v-4.17c2.63.1,5.29.17,8,.17,3.88,0,7.67-.13,11.39-.35A121.92,121.92,0,0,0,120,171.41Zm0-44.62A163,163,0,0,1,96,152a163,163,0,0,1-24-1.75V126.46A183.74,183.74,0,0,0,96,128a183.74,183.74,0,0,0,24-1.54Zm64,48a165.45,165.45,0,0,1-48,0V174.4a179.48,179.48,0,0,0,24,1.6,183.74,183.74,0,0,0,24-1.54ZM232,172c0,8.39-12.41,17.4-32,22.87V171.5c12.91-3.13,23.84-7.79,32-13.57Z",
     },
     BuiltinIcon {
         name: "money",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M168,128a40,40,0,1,1-40-40A40,40,0,0,1,168,128Zm80-64V192a8,8,0,0,1-8,8H16a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H240A8,8,0,0,1,248,64Zm-16,46.35A56.78,56.78,0,0,1,193.65,72H62.35A56.78,56.78,0,0,1,24,110.35v35.3A56.78,56.78,0,0,1,62.35,184h131.3A56.78,56.78,0,0,1,232,145.65Z",
     },
     BuiltinIcon {
         name: "target",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32L167.6,99.71h0l-37.71,37.71-23.95,23.95a40,40,0,0,0,62-35.67,8,8,0,1,1,16-.9,56,56,0,0,1-95.5,42.79h0a56,56,0,0,1,73.13-84.43L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z",
     },
     BuiltinIcon {
         name: "rocket-launch",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M101.85,191.14C97.34,201,82.29,224,40,224a8,8,0,0,1-8-8c0-42.29,23-57.34,32.86-61.85a8,8,0,0,1,6.64,14.56c-6.43,2.93-20.62,12.36-23.12,38.91,26.55-2.5,36-16.69,38.91-23.12a8,8,0,1,1,14.56,6.64Zm122-144a16,16,0,0,0-15-15c-12.58-.75-44.73.4-71.4,27.07h0L88,108.7A8,8,0,0,1,76.67,97.39l26.56-26.57A4,4,0,0,0,100.41,64H74.35A15.9,15.9,0,0,0,63,68.68L28.7,103a16,16,0,0,0,9.07,27.16l38.47,5.37,44.21,44.21,5.37,38.49a15.94,15.94,0,0,0,10.78,12.92,16.11,16.11,0,0,0,5.1.83A15.91,15.91,0,0,0,153,227.3L187.32,193A16,16,0,0,0,192,181.65V155.59a4,4,0,0,0-6.83-2.82l-26.57,26.56a8,8,0,0,1-11.71-.42,8.2,8.2,0,0,1,.6-11.1l49.27-49.27h0C223.45,91.86,224.6,59.71,223.85,47.12Z",
     },
     BuiltinIcon {
         name: "fire",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M143.38,17.85a8,8,0,0,0-12.63,3.41l-22,60.41L84.59,58.26a8,8,0,0,0-11.93.89C51,87.53,40,116.08,40,144a88,88,0,0,0,176,0C216,84.55,165.21,36,143.38,17.85Zm40.51,135.49a57.6,57.6,0,0,1-46.56,46.55A7.65,7.65,0,0,1,136,200a8,8,0,0,1-1.32-15.89c16.57-2.79,30.63-16.85,33.44-33.45a8,8,0,0,1,15.78,2.68Z",
     },
     BuiltinIcon {
         name: "lightning",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M213.85,125.46l-112,120a8,8,0,0,1-13.69-7l14.66-73.33L45.19,143.49a8,8,0,0,1-3-13l112-120a8,8,0,0,1,13.69,7L153.18,90.9l57.63,21.61a8,8,0,0,1,3,12.95Z",
     },
     BuiltinIcon {
         name: "lightbulb",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M176,232a8,8,0,0,1-8,8H88a8,8,0,0,1,0-16h80A8,8,0,0,1,176,232Zm40-128a87.55,87.55,0,0,1-33.64,69.21A16.24,16.24,0,0,0,176,186v6a16,16,0,0,1-16,16H96a16,16,0,0,1-16-16v-6a16,16,0,0,0-6.23-12.66A87.59,87.59,0,0,1,40,104.49C39.74,56.83,78.26,17.14,125.88,16A88,88,0,0,1,216,104Zm-32.11-9.34a57.6,57.6,0,0,0-46.56-46.55,8,8,0,0,0-2.66,15.78c16.57,2.79,30.63,16.85,33.44,33.45A8,8,0,0,0,176,104a9,9,0,0,0,1.35-.11A8,8,0,0,0,183.89,94.66Z",
     },
     BuiltinIcon {
         name: "bell",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216Z",
     },
     BuiltinIcon {
         name: "lock",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80Zm-80,84a12,12,0,1,1,12-12A12,12,0,0,1,128,164Zm32-84H96V56a32,32,0,0,1,64,0Z",
     },
     BuiltinIcon {
         name: "clock",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm56,112H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48a8,8,0,0,1,0,16Z",
     },
     BuiltinIcon {
         name: "calendar",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM112,184a8,8,0,0,1-16,0V132.94l-4.42,2.22a8,8,0,0,1-7.16-14.32l16-8A8,8,0,0,1,112,120Zm56-8a8,8,0,0,1,0,16H136a8,8,0,0,1-6.4-12.8l28.78-38.37A8,8,0,1,0,145.07,132a8,8,0,1,1-13.85-8A24,24,0,0,1,176,136a23.76,23.76,0,0,1-4.84,14.45L152,176ZM48,80V48H72v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80Z",
     },
     BuiltinIcon {
         name: "push-pin",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M235.33,104l-53.47,53.65c4.56,12.67,6.45,33.89-13.19,60A15.93,15.93,0,0,1,157,224c-.38,0-.75,0-1.13,0a16,16,0,0,1-11.32-4.69L96.29,171,53.66,213.66a8,8,0,0,1-11.32-11.32L85,159.71l-48.3-48.3A16,16,0,0,1,38,87.63c25.42-20.51,49.75-16.48,60.4-13.14L152,20.7a16,16,0,0,1,22.63,0l60.69,60.68A16,16,0,0,1,235.33,104Z",
     },
     BuiltinIcon {
         name: "map-pin",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,16a88.1,88.1,0,0,0-88,88c0,75.3,80,132.17,83.41,134.55a8,8,0,0,0,9.18,0C136,236.17,216,179.3,216,104A88.1,88.1,0,0,0,128,16Zm0,56a32,32,0,1,1-32,32A32,32,0,0,1,128,72Z",
     },
     BuiltinIcon {
         name: "newspaper",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M216,48H56A16,16,0,0,0,40,64V184a8,8,0,0,1-16,0V88A8,8,0,0,0,8,88v96.11A24,24,0,0,0,32,208H208a24,24,0,0,0,24-24V64A16,16,0,0,0,216,48ZM176,152H96a8,8,0,0,1,0-16h80a8,8,0,0,1,0,16Zm0-32H96a8,8,0,0,1,0-16h80a8,8,0,0,1,0,16Z",
     },
     BuiltinIcon {
         name: "megaphone",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M200,72H160.2c-2.91-.17-53.62-3.74-101.91-44.24A16,16,0,0,0,32,40V200a16,16,0,0,0,26.29,12.25c37.77-31.68,77-40.76,93.71-43.3v31.72A16,16,0,0,0,159.12,214l11,7.33A16,16,0,0,0,194.5,212l11.77-44.36A48,48,0,0,0,200,72ZM179,207.89l0,.11-11-7.33V168h21.6ZM200,152H168V88h32a32,32,0,1,1,0,64Z",
     },
     BuiltinIcon {
         name: "crown",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M248,80a28,28,0,1,0-51.12,15.77l-26.79,33L146,73.4a28,28,0,1,0-36.06,0L85.91,128.74l-26.79-33a28,28,0,1,0-26.6,12L47,194.63A16,16,0,0,0,62.78,208H193.22A16,16,0,0,0,209,194.63l14.47-86.85A28,28,0,0,0,248,80ZM128,40a12,12,0,1,1-12,12A12,12,0,0,1,128,40ZM24,80A12,12,0,1,1,36,92,12,12,0,0,1,24,80ZM220,92a12,12,0,1,1,12-12A12,12,0,0,1,220,92Z",
     },
     BuiltinIcon {
         name: "trophy",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M232,64H208V48a8,8,0,0,0-8-8H56a8,8,0,0,0-8,8V64H24A16,16,0,0,0,8,80V96a40,40,0,0,0,40,40h3.65A80.13,80.13,0,0,0,120,191.61V216H96a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16H136V191.58c31.94-3.23,58.44-25.64,68.08-55.58H208a40,40,0,0,0,40-40V80A16,16,0,0,0,232,64ZM48,120A24,24,0,0,1,24,96V80H48v32q0,4,.39,8ZM232,96a24,24,0,0,1-24,24h-.5a81.81,81.81,0,0,0,.5-8.9V80h24Z",
     },
     BuiltinIcon {
         name: "thumbs-up",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32Z",
     },
     BuiltinIcon {
         name: "thumbs-down",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M239.82,157l-12-96A24,24,0,0,0,204,40H32A16,16,0,0,0,16,56v88a16,16,0,0,0,16,16H75.06l37.78,75.58A8,8,0,0,0,120,240a40,40,0,0,0,40-40V184h56a24,24,0,0,0,23.82-27ZM72,144H32V56H72Z",
     },
     BuiltinIcon {
         name: "smiley",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM92,96a12,12,0,1,1-12,12A12,12,0,0,1,92,96Zm82.92,60c-10.29,17.79-27.39,28-46.92,28s-36.63-10.2-46.92-28a8,8,0,1,1,13.84-8c7.47,12.91,19.21,20,33.08,20s25.61-7.1,33.08-20a8,8,0,1,1,13.84,8ZM164,120a12,12,0,1,1,12-12A12,12,0,0,1,164,120Z",
     },
     BuiltinIcon {
         name: "smiley-sad",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM92,96a12,12,0,1,1-12,12A12,12,0,0,1,92,96Zm80,86.92A8,8,0,0,1,161.08,180c-7.47-12.91-19.21-20-33.08-20s-25.61,7.1-33.08,20a8,8,0,1,1-13.84-8c10.29-17.79,27.39-28,46.92-28s36.63,10.2,46.92,28A8,8,0,0,1,172,182.92ZM164,120a12,12,0,1,1,12-12A12,12,0,0,1,164,120Z",
     },
     BuiltinIcon {
         name: "smiley-angry",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM80,140a12,12,0,1,1,12,12A12,12,0,0,1,80,140Zm78.66,48.43a8,8,0,0,1-11.09,2.23C141.07,186.34,136,184,128,184s-13.07,2.34-19.57,6.66a8,8,0,0,1-8.86-13.32C108,171.73,116.06,168,128,168s20,3.73,28.43,9.34A8,8,0,0,1,158.66,188.43ZM164,152a12,12,0,1,1,12-12A12,12,0,0,1,164,152Zm16.44-57.34-48,32a8,8,0,0,1-8.88,0l-48-32a8,8,0,1,1,8.88-13.32L128,110.39l43.56-29a8,8,0,0,1,8.88,13.32Z",
     },
     BuiltinIcon {
         name: "sun",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm8,24a64,64,0,1,0,64,64A64.07,64.07,0,0,0,128,64ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z",
     },
     BuiltinIcon {
         name: "moon",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M235.54,150.21a104.84,104.84,0,0,1-37,52.91A104,104,0,0,1,32,120,103.09,103.09,0,0,1,52.88,57.48a104.84,104.84,0,0,1,52.91-37,8,8,0,0,1,10,10,88.08,88.08,0,0,0,109.8,109.8,8,8,0,0,1,10,10Z",
     },
     BuiltinIcon {
         name: "cloud",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M160.06,40A88.1,88.1,0,0,0,81.29,88.67h0A87.48,87.48,0,0,0,72,127.73,8.18,8.18,0,0,1,64.57,136,8,8,0,0,1,56,128a103.66,103.66,0,0,1,5.34-32.92,4,4,0,0,0-4.75-5.18A64.09,64.09,0,0,0,8,152c0,35.19,29.75,64,65,64H160a88.09,88.09,0,0,0,87.93-91.48C246.11,77.54,207.07,40,160.06,40Z",
     },
     BuiltinIcon {
         name: "umbrella",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M240,126.63A112.21,112.21,0,0,0,128,24h0A112.21,112.21,0,0,0,16.05,126.63,16,16,0,0,0,32,144h88v56a32,32,0,0,0,64,0,8,8,0,0,0-16,0,16,16,0,0,1-32,0V144h88a16,16,0,0,0,16-17.37ZM32,128a96.15,96.15,0,0,1,76.2-85.89C96.48,58,81.85,86.11,80.17,128H32Zm143.83,0c-1.68-41.89-16.31-70-28-85.94A96.07,96.07,0,0,1,224,128Z",
     },
     BuiltinIcon {
         name: "star",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z",
     },
     BuiltinIcon {
         name: "circle",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M232,128A104,104,0,1,1,128,24,104.13,104.13,0,0,1,232,128Z",
     },
     BuiltinIcon {
         name: "square",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M224,48V208a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32H208A16,16,0,0,1,224,48Z",
     },
     BuiltinIcon {
         name: "triangle",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M236.78,211.81A24.34,24.34,0,0,1,215.45,224H40.55a24.34,24.34,0,0,1-21.33-12.19,23.51,23.51,0,0,1,0-23.72L106.65,36.22a24.76,24.76,0,0,1,42.7,0L236.8,188.09A23.51,23.51,0,0,1,236.78,211.81Z",
     },
     BuiltinIcon {
         name: "diamond",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M240,128a15.85,15.85,0,0,1-4.67,11.28l-96.05,96.06a16,16,0,0,1-22.56,0h0l-96-96.06a16,16,0,0,1,0-22.56l96.05-96.06a16,16,0,0,1,22.56,0l96.05,96.06A15.85,15.85,0,0,1,240,128Z",
     },
     BuiltinIcon {
         name: "heart",
         viewbox: ICON_VIEWBOX,
+        quarter_turn: false,
         d: "M240,102c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,228.66,16,172,16,102A62.07,62.07,0,0,1,78,40c20.65,0,38.73,8.88,50,23.89C139.27,48.88,157.35,40,178,40A62.07,62.07,0,0,1,240,102Z",
     },
 ];
@@ -894,18 +970,21 @@ mod tests {
         // 240 px renders the 24-unit grid at 10 px per unit.
         let alpha = |x: usize, y: usize, pixels: &[u8]| pixels[(y * 240 + x) * 4 + 3];
         let pixels = SCISSORS_ICON.rasterize(240, Color::rgb(255, 255, 255));
-        // Ring rims ink and ring centers stay open.
+        // The ring handles sit side by side along the top: rims ink and centers stay open.
         for center in [60, 180] {
-            assert_eq!(alpha(60, center, &pixels), 0);
-            assert_eq!(alpha(60, center - 31, &pixels), 255);
+            assert_eq!(alpha(center, 60, &pixels), 0);
+            assert_eq!(alpha(center + 31, 60, &pixels), 255);
         }
-        // The blades cross at the grid center, which sits on the trim line, and open rightward.
+        // The blades cross at the grid center, which sits on the trim line, and open downward:
+        // each blade inks below the pivot while the line between them stays clear.
         assert_eq!(alpha(120, 120, &pixels), 255);
-        assert_eq!(alpha(170, 78, &pixels), 255);
-        assert_eq!(alpha(200, 120, &pixels), 0);
+        assert_eq!(alpha(162, 170, &pixels), 255);
+        assert_eq!(alpha(78, 170, &pixels), 255);
+        assert_eq!(alpha(120, 200, &pixels), 0);
         for &(x, y) in SCISSORS_ICON.contours(1.0).iter().flatten() {
             assert!((0.0..=24.0).contains(&x) && (0.0..=24.0).contains(&y));
         }
+        assert!(SCISSORS_ICON.svg().contains("rotate(90 12 12)"));
     }
 
     #[test]

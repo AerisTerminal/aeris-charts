@@ -3638,7 +3638,7 @@ mod tests {
         probe
             .engine
             .input_pointer_move(pointer(inside.0, inside.1), false);
-        assert_eq!(probe.engine.input_cursor(), ChartCursor::Move);
+        assert_eq!(probe.engine.input_cursor(), ChartCursor::Pointer);
 
         // A Shift-press on empty space starts the live measure, which then follows the pointer.
         let shift = PointerInput {
