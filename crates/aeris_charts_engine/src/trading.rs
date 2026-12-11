@@ -592,6 +592,7 @@ pub(crate) enum TradingRollback {
     MovedOrder {
         id: OrderId,
         price: f64,
+        stop_price: Option<f64>,
     },
 }
 
@@ -1469,8 +1470,10 @@ impl ChartEngine {
     }
 
     fn trading_order_drag_preview(&self, order: &WorkingOrder) -> Option<TradingPreview> {
+        let single_price = order.kind == OrderKind::Limit
+            || (order.kind == OrderKind::StopLimit && order.stop_price == Some(order.price));
         if !self.trading_order_actionable(order.status)
-            || (order.role == OrderRole::Working && order.kind != OrderKind::Limit)
+            || (order.role == OrderRole::Working && !single_price)
         {
             return None;
         }
@@ -1665,7 +1668,11 @@ impl ChartEngine {
                     let rollback = TradingRollback::MovedOrder {
                         id: order.id.clone(),
                         price: order.price,
+                        stop_price: order.stop_price,
                     };
+                    if order.role == OrderRole::Working && order.kind == OrderKind::StopLimit {
+                        order.stop_price = Some(preview.price);
+                    }
                     order.price = preview.price;
                     (
                         TradingIntentAction::ModifyOrder,
@@ -2309,7 +2316,11 @@ impl ChartEngine {
                         self.trading_state.positions.insert(index, *position);
                     }
                 }
-                TradingRollback::MovedOrder { id, price } => {
+                TradingRollback::MovedOrder {
+                    id,
+                    price,
+                    stop_price,
+                } => {
                     if let Some(order) = self
                         .trading_state
                         .orders
@@ -2317,6 +2328,7 @@ impl ChartEngine {
                         .find(|order| order.id == id)
                     {
                         order.price = price;
+                        order.stop_price = stop_price;
                     }
                 }
                 TradingRollback::CreatedBracketOrder | TradingRollback::CreatedProtection => {}
@@ -4400,13 +4412,23 @@ mod tests {
 
     #[test]
     fn a_working_limit_line_can_be_amended_after_each_acknowledgement() {
+        check_entry_amendments(OrderKind::Limit);
+        check_entry_amendments(OrderKind::StopLimit);
+    }
+
+    fn check_entry_amendments(kind: OrderKind) {
         let mut chart = chart_with_market();
         let mut limit = order("entry", OrderRole::Working, 103.0);
-        limit.kind = OrderKind::Limit;
+        limit.kind = kind;
+        if kind == OrderKind::StopLimit {
+            limit.stop_price = Some(104.0);
+            assert!(chart.trading_order_drag_preview(&limit).is_none());
+            limit.stop_price = Some(limit.price);
+        }
         limit.position_id = None;
         chart.update_working_order(limit.clone()).unwrap();
 
-        for target in [102.0, 101.0] {
+        for (target, accepted) in [(102.0, false), (102.0, true), (101.0, true)] {
             chart.build_frame();
             let start_y = chart
                 .trading_price_coordinate(0, TradingPriceScale::Right, limit.price)
@@ -4426,9 +4448,19 @@ mod tests {
             assert_eq!(intent.price, Some(target));
             assert_eq!(intent.base_revision, limit.revision);
             assert_eq!(chart.take_trading_intents(), vec![intent.clone()]);
-            assert!(chart.resolve_trading_intent(intent.sequence, true));
+            if kind == OrderKind::StopLimit {
+                assert_eq!(intent.stop_price, Some(target));
+            }
+            assert!(chart.resolve_trading_intent(intent.sequence, accepted));
+            if !accepted {
+                assert_eq!(chart.trading_snapshot().orders[0], limit);
+                continue;
+            }
 
             limit.price = target;
+            if kind == OrderKind::StopLimit {
+                limit.stop_price = Some(target);
+            }
             limit.revision += 1;
             chart.update_working_order(limit.clone()).unwrap();
         }
