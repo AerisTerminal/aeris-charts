@@ -826,6 +826,7 @@ struct TradingHitRank {
     on_marker: bool,
     actionable: bool,
     distance: f64,
+    protective_line: bool,
 }
 
 impl TradingHitRank {
@@ -836,6 +837,7 @@ impl TradingHitRank {
             return class > other_class;
         }
         self.distance < other.distance
+            || (self.distance == other.distance && self.protective_line && !other.protective_line)
     }
 }
 
@@ -1242,6 +1244,9 @@ impl ChartEngine {
                 on_marker,
                 actionable: self.trading_hit_cursor(&hit).is_some(),
                 distance,
+                // Keep a protective leg reachable when it coincides with its limit entry.
+                protective_line: kind == TradingHitKind::OrderLine
+                    && matches!(item, TradingPaintItem::Order(order) if order.role != OrderRole::Working),
             };
             if best.as_ref().is_none_or(|(_, current)| rank.beats(current)) {
                 best = Some((hit, rank));
@@ -1286,8 +1291,7 @@ impl ChartEngine {
         self.trading_hit_cursor(&self.trading_hit_at_with_profile(x_css, y_css, profile)?)
     }
 
-    /// The affordance a hit answers with; `None` marks a hit a press cannot act on, such as a
-    /// working entry's own line.
+    /// The affordance a hit answers with. A hit with no action has no trading cursor.
     fn trading_hit_cursor(&self, hit: &TradingHit) -> Option<TradingCursor> {
         match (&hit.object, hit.kind) {
             // An execution arrow is clickable detail: it reveals the exact fill on its bar.
@@ -1465,7 +1469,9 @@ impl ChartEngine {
     }
 
     fn trading_order_drag_preview(&self, order: &WorkingOrder) -> Option<TradingPreview> {
-        if order.role == OrderRole::Working || !self.trading_order_actionable(order.status) {
+        if !self.trading_order_actionable(order.status)
+            || (order.role == OrderRole::Working && order.kind != OrderKind::Limit)
+        {
             return None;
         }
         Some(TradingPreview {
@@ -1636,9 +1642,9 @@ impl ChartEngine {
         }
     }
 
-    /// Commit a dragged protection line as a modification, or a dragged entry as a new protection
-    /// request. Existing lines move immediately with a rollback; creation remains host-owned
-    /// because the broker supplies the new order identity.
+    /// Commit a dragged order line as a modification or a dragged protection button as a new
+    /// protection request. Existing lines move immediately with a rollback; the host supplies
+    /// the identity of a newly created order.
     fn commit_trading_preview(&mut self) -> Option<TradingIntent> {
         let preview = self.trading_state.interaction.preview()?.clone();
         if !matches!(
@@ -4390,6 +4396,42 @@ mod tests {
         assert_eq!(first.trading_snapshot().positions.len(), 1);
         assert!(second.trading_snapshot().positions.is_empty());
         assert!(!first.export_state_json().unwrap().contains("position-1"));
+    }
+
+    #[test]
+    fn a_working_limit_line_can_be_amended_after_each_acknowledgement() {
+        let mut chart = chart_with_market();
+        let mut limit = order("entry", OrderRole::Working, 103.0);
+        limit.kind = OrderKind::Limit;
+        limit.position_id = None;
+        chart.update_working_order(limit.clone()).unwrap();
+
+        for target in [102.0, 101.0] {
+            chart.build_frame();
+            let start_y = chart
+                .trading_price_coordinate(0, TradingPriceScale::Right, limit.price)
+                .unwrap();
+            let target_y = chart
+                .trading_price_coordinate(0, TradingPriceScale::Right, target)
+                .unwrap();
+            let x = (0..chart.pane_w as u32)
+                .map(f64::from)
+                .find(|&x| chart.trading_cursor_at(x, start_y) == Some(TradingCursor::Grab))
+                .expect("the working limit line has a drag handle");
+            assert!(chart.trading_drag_start_at(x, start_y));
+            assert!(chart.trading_drag_to(target_y));
+            let intent = chart.trading_drag_end().expect("one limit amendment");
+            assert_eq!(intent.action, TradingIntentAction::ModifyOrder);
+            assert_eq!(intent.order_id.as_ref(), Some(&limit.id));
+            assert_eq!(intent.price, Some(target));
+            assert_eq!(intent.base_revision, limit.revision);
+            assert_eq!(chart.take_trading_intents(), vec![intent.clone()]);
+            assert!(chart.resolve_trading_intent(intent.sequence, true));
+
+            limit.price = target;
+            limit.revision += 1;
+            chart.update_working_order(limit.clone()).unwrap();
+        }
     }
 
     #[test]
