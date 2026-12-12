@@ -215,7 +215,7 @@ tradeoff and update the central ceiling; it must not bypass the evaluator.
 
 ## CI and limitations
 
-PR smoke runs harness tests, production artifact sizes, and a short browser workload on shared CI. Nightly runs broader non-authoritative scenarios. The release workflow targets a future self-hosted Windows runner labeled `benchmark` and produces raw JSON, a readable report, and the public summary. Credentials and runner provisioning are deliberately outside this repository.
+PR smoke runs harness tests, production artifact sizes, and a short browser workload on shared CI. Nightly runs broader non-authoritative scenarios. The release workflow requires the controlled Windows runner `official-win-gpu-01` with labels `self-hosted`, `benchmark`, and `windows`. Once it is online, manually dispatch **Benchmark release** from Actions to verify the runner and generate raw JSON, a readable report, and the public summary. Set the repository Actions variable `ENABLE_RELEASE_BENCHMARKS` to `true` to run on future version tags. Remove the variable before taking the runner offline so tag pushes skip the job without waiting for a runner. Credentials and runner provisioning are deliberately outside this repository.
 
 The `native` command writes a separate result for headless Rust ingestion, retained frame construction, and current-candle replacement. Native diagnostics are never mixed with browser product results or public summaries.
 
