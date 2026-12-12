@@ -5776,19 +5776,19 @@ mod tests {
         };
         assert_eq!(
             marker(&mut chart, 100.5, "Buy Limit"),
-            (style.buy, style.label, chart.primary_text_color())
+            (style.buy, style.label, style.buy)
         );
         assert_eq!(
             marker(&mut chart, 99.25, "Sell Limit"),
-            (style.sell, style.label, chart.primary_text_color())
+            (style.sell, style.label, style.sell)
         );
         assert_eq!(
             marker(&mut chart, 103.0, "Sell Stop Limit"),
-            (style.sell, style.label, chart.primary_text_color())
+            (style.sell, style.label, style.sell)
         );
         assert_eq!(
             marker(&mut chart, 101.5, "Buy Stop"),
-            (style.buy, style.label, chart.primary_text_color()),
+            (style.buy, style.label, style.buy),
             "a stop (market on trigger) stays solid"
         );
 
@@ -5844,8 +5844,14 @@ mod tests {
         assert_eq!(tag("103.50").color, style.sell);
 
         chart.set_theme(crate::ChartTheme::Light);
-        assert_eq!(marker(&mut chart, 100.5, "Buy Limit").0, style.buy);
-        assert_eq!(marker(&mut chart, 99.25, "Sell Limit").0, style.sell);
+        assert_eq!(
+            marker(&mut chart, 100.5, "Buy Limit"),
+            (style.buy, style.label, style.buy)
+        );
+        assert_eq!(
+            marker(&mut chart, 99.25, "Sell Limit"),
+            (style.sell, style.label, style.sell)
+        );
         assert_eq!(style.take_profit, style.buy);
         assert_eq!(style.stop_loss, style.sell);
     }

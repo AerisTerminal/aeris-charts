@@ -702,14 +702,14 @@ impl ChartEngine {
     fn trading_order_detail(
         &self,
         order: &crate::WorkingOrder,
-    ) -> (TradingControlSegmentKind, String, Color) {
+    ) -> (TradingControlSegmentKind, String, Option<Color>) {
         if order.status == OrderStatus::Inactive {
             return (
                 TradingControlSegmentKind::OrderType,
                 crate::text::trading::INACTIVE
                     .text(self.language)
                     .to_string(),
-                self.trading_style().inactive,
+                None,
             );
         }
         if order.role != OrderRole::Working {
@@ -721,7 +721,7 @@ impl ChartEngine {
             let (text, color) = self
                 .trading_protection_pnl(order, self.trading_effective_order_price(order))
                 .unwrap_or_else(|| (role.to_string(), self.primary_text_color()));
-            return (TradingControlSegmentKind::Pnl, text, color);
+            return (TradingControlSegmentKind::Pnl, text, Some(color));
         }
         let kind = match order.kind {
             crate::OrderKind::Market => crate::text::trading::MARKET,
@@ -735,11 +735,7 @@ impl ChartEngine {
         } else {
             format!("{} {kind}", self.trading_side_label(order.side))
         };
-        (
-            TradingControlSegmentKind::OrderType,
-            text,
-            self.primary_text_color(),
-        )
+        (TradingControlSegmentKind::OrderType, text, None)
     }
 
     fn trading_position_detail(&self, position: &crate::TradingPosition) -> (String, Color) {
@@ -2111,13 +2107,9 @@ impl ChartEngine {
                     let pressed_segment =
                         pressed.and_then(|hit| Self::trading_control_kind(hit.kind));
                     let (detail_kind, detail_text, detail_color) = self.trading_order_detail(order);
-                    // The hollow value cell stays on the chart surface, but a resting limit's
-                    // order-type text uses the same strong side token as its quantity and close.
-                    let detail_color = if limit_color.is_some() {
-                        base_color
-                    } else {
-                        detail_color
-                    };
+                    // Order names follow the strong side/status color even with a subtle fill.
+                    // Protection P&L keeps its own sign color.
+                    let detail_color = detail_color.unwrap_or(base_color);
                     let segments = [
                         TradingControlSegment {
                             kind: TradingControlSegmentKind::Quantity,

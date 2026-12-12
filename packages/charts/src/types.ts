@@ -4296,9 +4296,9 @@ export interface trading_style_options {
   working_order: string;
   buy: string;
   sell: string;
-  /** Marker and line color of a resting buy or sell limit (and stop-limit). Defaults follow
-   * the painted surface's `--accent-subtle` / `--negative-subtle`; text and hollow axis tags
-   * keep the strong `buy` / `sell` color. */
+  /** Optional marker and line overrides for working limit and stop-limit orders.
+   * Each defaults to its side color. Text and outlined axis tags keep the
+   * side color even when the marker fill is overridden. */
   buy_limit: string;
   sell_limit: string;
   profit: string;

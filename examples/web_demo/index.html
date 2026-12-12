@@ -1141,6 +1141,16 @@ window.__demo_catalogs = install_demo_catalogs({
   live_source: () => live_market?.source() ?? null,
 });
 if (requested_feature === "trading") window.__demo_catalogs.lab.activate("trading-bracket");
+if (requested_feature === "limits") {
+  const center = data[Math.floor(data.length * 0.62)].close;
+  chart.trading().apply_snapshot({
+    instrument: { tick_size: 0.01, price_precision: 2 },
+    orders: ["buy", "sell"].map((side) => ({
+      id: "demo-limit-" + side, side, kind: "limit", status: "working", quantity: 2,
+      price: Number((center + (side === "buy" ? -1.1 : 1.1)).toFixed(2)),
+    })),
+  });
+}
 if (query.get("tradingLines") === "marker") window.__demo_catalogs.lab.activate("trading-lines-from-marker");
 if (requested_feature === "executions") window.__demo_catalogs.lab.activate("execution-marks");
 if (requested_feature === "footprint") window.__demo_catalogs.series.activate("footprint");

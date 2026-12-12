@@ -255,8 +255,14 @@ test("trading lines use dedicated hits and render semantic colors through the sh
   const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
   // Accent blue appears only in trading chrome (buy and take-profit orders).
   expect(count_near(image, [0, 102, 255]), "take-profit pixels").toBeGreaterThan(100);
-  // The resting limit uses the subtle token in the marker, not the axis label.
-  expect(count_near(image, [0x00, 0x16, 0x38], 4), "--accent-subtle buy limit").toBeGreaterThan(100);
+  // A resting limit defaults to its side color. Only an explicit override uses the subtle fill.
+  expect(count_near(image, [0x00, 0x16, 0x38], 4), "no implicit subtle buy limit").toBeLessThan(100);
+  const overridden = await page.evaluate(() => {
+    window.__chart.trading().apply_options({ buy_limit: "#001638" });
+    return window.__chart.take_screenshot().toDataURL("image/png");
+  });
+  expect(count_near(PNG.sync.read(Buffer.from(overridden.split(",")[1], "base64")),
+    [0x00, 0x16, 0x38], 4), "explicit subtle buy limit").toBeGreaterThan(100);
   // Read the stop-loss `--negative` from the stop line's own row: the rule spans the pane, which
   // bearish candles in the same color crossing that row cannot fake.
   const pane_px = Math.round(probe.chart_width * probe.dpr);
@@ -275,7 +281,7 @@ test("trading lines use dedicated hits and render semantic colors through the sh
 });
 
 for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
-  test(`resting limit lines use subtle tokens while stops use strong tokens (${backend}, ${theme})`, async ({ page }) => {
+  test(`limit lines use side colors by default and accept separate fills without changing stops (${backend}, ${theme})`, async ({ page }) => {
     await open_trading_demo(page, backend, `&theme=${theme}`);
     const probe = await page.evaluate(() => {
       const chart = window.__chart;
@@ -293,42 +299,57 @@ for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
         orders: cases.map((order) => ({ ...order, status: "working", quantity: 2 })),
       });
       return {
-        rows: cases.map((order) => ({ id: order.id, y: main.price_to_coordinate(order.price) })),
+        rows: cases.map((order) => {
+          const y = main.price_to_coordinate(order.price);
+          return { id: order.id, y, close: window.__close_span(order.id, y) };
+        }),
         dpr: window.devicePixelRatio,
         pane: chart.time_scale().width(),
       };
     });
-    const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
-    const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
-    const colors = theme === "light"
-      ? [[224, 237, 255], [0, 102, 255], [185, 93, 111], [246, 227, 231]]
-      : [[0, 22, 56], [0, 102, 255], [185, 93, 111], [46, 23, 28]];
-    for (const [index, { id, y }] of probe.rows.entries()) {
-      expect(y, `${id} must be visible`).toBeGreaterThan(5);
-      expect(y).toBeLessThan(image.height / probe.dpr - 5);
-      const row = Math.round(y * probe.dpr);
-      const expected = colors[index];
-      let pixels = 0;
-      for (let x = 40 * probe.dpr; x < Math.min(220 * probe.dpr, probe.pane * probe.dpr); x += 1) {
-        for (let dy = -1; dy <= 1; dy += 1) {
-          const offset = ((row + dy) * image.width + x) * 4;
-          if (expected.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 8)) pixels++;
-        }
+    for (const override of [false, true]) {
+      if (override) {
+        await page.evaluate((light) => window.__chart.trading().apply_options(light
+          ? { buy_limit: "#e0edff", sell_limit: "#f6e3e7" }
+          : { buy_limit: "#001638", sell_limit: "#2e171c" }), theme === "light");
       }
-      expect(pixels, `${id} line uses its exact token`).toBeGreaterThan(30);
-      if (id.startsWith("limit-")) {
-        const strong = colors[index === 0 ? 1 : 2];
-        const start = (probe.pane - 304) * probe.dpr;
-        let middle_text_pixels = 0;
-        for (let x = Math.round(start + 34 * probe.dpr); x < start + 88 * probe.dpr; x += 1) {
-          for (let dy = -7 * probe.dpr; dy <= 7 * probe.dpr; dy += 1) {
-            const offset = ((row + Math.round(dy)) * image.width + x) * 4;
-            if (strong.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 8)) {
-              middle_text_pixels++;
-            }
+      const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
+      const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
+      const buy = [0, 102, 255];
+      const sell = [185, 93, 111];
+      const [buy_fill, sell_fill] = theme === "light"
+        ? [[224, 237, 255], [246, 227, 231]]
+        : [[0, 22, 56], [46, 23, 28]];
+      const colors = [override ? buy_fill : buy, buy, sell, override ? sell_fill : sell];
+      for (const [index, { id, y, close }] of probe.rows.entries()) {
+        expect(y, `${id} must be visible`).toBeGreaterThan(5);
+        expect(y).toBeLessThan(image.height / probe.dpr - 5);
+        const row = Math.round(y * probe.dpr);
+        const expected = colors[index];
+        let pixels = 0;
+        for (let x = 40 * probe.dpr; x < Math.min(220 * probe.dpr, probe.pane * probe.dpr); x += 1) {
+          for (let dy = -1; dy <= 1; dy += 1) {
+            const offset = ((row + dy) * image.width + x) * 4;
+            if (expected.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 8)) pixels++;
           }
         }
-        expect(middle_text_pixels, `${id} middle text matches its quantity color`).toBeGreaterThan(5);
+        expect(pixels, `${id} line uses its exact token`).toBeGreaterThan(30);
+        if (id.startsWith("limit-")) {
+          const text = id.endsWith("-buy") ? buy : sell;
+          // The order type occupies the hollow cell immediately left of the close button.
+          expect(close).not.toBeNull();
+          const right = close.first * probe.dpr;
+          let middle_text_pixels = 0;
+          for (let x = Math.round(right - 70 * probe.dpr); x < right - 6 * probe.dpr; x += 1) {
+            for (let dy = -7 * probe.dpr; dy <= 7 * probe.dpr; dy += 1) {
+              const offset = ((row + Math.round(dy)) * image.width + x) * 4;
+              if (text.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 8)) {
+                middle_text_pixels++;
+              }
+            }
+          }
+          expect(middle_text_pixels, `${id} order type uses its expected text color (override=${override})`).toBeGreaterThan(5);
+        }
       }
     }
   });

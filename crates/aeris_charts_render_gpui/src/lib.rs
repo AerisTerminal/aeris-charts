@@ -24,35 +24,40 @@
 //!    to a [`ScenePlan`] — the exact list of draw calls GPUI can make, in device px. All the
 //!    interesting behavior (paint order, clipping, snapping, dash phase, gradient extents,
 //!    tessellation, text placement) lives here and is unit-tested without a GPU.
-//! 2. **Painting** (`gpui-backend` only): [`backend`] walks that plan and issues
-//!    `paint_quad` / `paint_path` / text calls.
+//! 2. **Painting** (`gpui-backend` only) submits the plan to GPUI. Cached views
+//!    replay stable dense geometry in place among the live operations.
 //!
-//! # Calling this from a GPUI element (the Aeris Terminal boundary)
+//! # Hosting an interactive chart
 //!
-//! Hold one [`GpuiChartRenderer`] per chart — it owns the cross-frame caches — and call
-//! [`GpuiChartRenderer::paint_frame`] from your element's `paint` phase:
+//! Keep one [`GpuiChartRenderer`] per chart. In canvas prepaint, prepare the engine
+//! frame at the current window scale and return the prepaint result. Consume it
+//! in the same canvas’s paint closure. The token owns the lowered plan between
+//! phases, so the engine borrow ends before paint. See the `gpui_probe` example.
 //!
-//! ```ignore
-//! impl Element for Aeris TerminalChart {
-//!     fn paint(&mut self, _id: Option<&GlobalElementId>, bounds: Bounds<Pixels>,
-//!              _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
-//!         // The frame is prepared BEFORE paint: no model, layout, or indicator work here.
-//!         let prepared = self.chart.prepared_frame();
-//!         let viewport = AerisViewport::from_bounds(
-//!             bounds.origin.x.into(), bounds.origin.y.into(),
-//!             bounds.size.width.into(), bounds.size.height.into(),
-//!         );
-//!         let metrics = self.renderer
-//!             .paint_frame(&prepared, viewport, window.scale_factor(), window, cx)
-//!             .expect("frame and window agree on DPR");
-//!         self.telemetry.record(metrics);
-//!     }
+//! ```no_run
+//! # #[cfg(feature = "gpui-backend")]
+//! # mod host {
+//! use aeris_charts_render_gpui::{
+//!     GpuiChartRenderer, GpuiFrameMetrics, GpuiRenderError, PreparedAerisFrame,
+//!     backend::PrepaintedChart,
+//! };
+//! use gpui::{App, Bounds, Pixels, Window};
+//!
+//! fn prepaint(renderer: &mut GpuiChartRenderer, frame: &PreparedAerisFrame<'_>,
+//!             bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App)
+//!             -> Result<PrepaintedChart, GpuiRenderError> {
+//!     renderer.prepaint_frame(frame, bounds, window, cx)
 //! }
+//!
+//! fn paint(renderer: &mut GpuiChartRenderer, frame: PrepaintedChart,
+//!          window: &mut Window, cx: &mut App) -> GpuiFrameMetrics {
+//!     renderer.paint_prepainted(frame, window, cx)
+//! }
+//! # }
 //! ```
 //!
-//! Build the frame *before* `paint` (`ChartEngine::build_frame_into`), then paint from the
-//! immutable result: [`PreparedAerisFrame`] borrows, so the adapter cannot mutate market data,
-//! models, indicators or layout while painting, and holds no engine lock during scene emission.
+//! Immediate hosts can still call `paint_frame` during paint. This rebuilds and
+//! submits the entire plan each time without retaining GPUI geometry views.
 
 pub mod executor;
 pub mod fixtures;
@@ -99,6 +104,21 @@ pub struct PreparedAerisFrame<'a> {
 }
 
 impl<'a> PreparedAerisFrame<'a> {
+    fn validate_scale(&self, scale_factor: f32) -> Result<(), GpuiRenderError> {
+        if !scale_factor.is_finite() || scale_factor <= 0.0 {
+            return Err(GpuiRenderError::InvalidScaleFactor(scale_factor));
+        }
+        let ratio = self.frame.pixel_ratio;
+        if !ratio.is_finite() || (ratio - scale_factor as f64).abs() > SCALE_EPSILON {
+            return Err(GpuiRenderError::ScaleFactorMismatch {
+                frame: ratio,
+                window: scale_factor,
+            });
+        }
+
+        Ok(())
+    }
+
     /// A frame with no axis layer — the pane content only.
     pub fn new(frame: &'a ChartFrame) -> Self {
         let background = aeris_charts_core::style::DEFAULT_SURFACE_PRIMARY_RGB;
@@ -223,6 +243,8 @@ pub struct GpuiChartRenderer {
     images: backend::RasterImageCache,
     #[cfg(feature = "gpui-backend")]
     quad_batcher: quad_batch::QuadBatcher,
+    #[cfg(feature = "gpui-backend")]
+    geometry: backend::GeometryCache,
     /// Reusable tessellation buffers. Held here rather than rebuilt per frame: see
     /// [`geometry::Scratch`].
     scratch: geometry::Scratch,
@@ -250,6 +272,8 @@ impl GpuiChartRenderer {
             images: backend::RasterImageCache::default(),
             #[cfg(feature = "gpui-backend")]
             quad_batcher: quad_batch::QuadBatcher::default(),
+            #[cfg(feature = "gpui-backend")]
+            geometry: backend::GeometryCache::default(),
             scratch: geometry::Scratch::default(),
         }
     }
@@ -281,7 +305,7 @@ impl GpuiChartRenderer {
         self.scratch.capacity_bytes()
     }
 
-    /// Drop cached text metrics and shaped lines. Immutable image payloads remain reusable.
+    /// Drop cached geometry, text metrics and shaped lines. Immutable image payloads remain reusable.
     ///
     /// Explicit rather than inferred so resource invalidation remains deterministic.
     /// Call when something the cache keys cannot observe changes: a registered font set, a theme
@@ -289,7 +313,10 @@ impl GpuiChartRenderer {
     pub fn invalidate_caches(&mut self) {
         self.text.invalidate();
         #[cfg(feature = "gpui-backend")]
-        self.shaped_text.invalidate();
+        {
+            self.shaped_text.invalidate();
+            self.geometry.clear();
+        }
     }
 
     /// Lower a bare `Prim` layer into the scene plan, with no frame or clip around it.
@@ -325,17 +352,7 @@ impl GpuiChartRenderer {
         prepared: &PreparedAerisFrame<'_>,
         scale_factor: f32,
     ) -> Result<GpuiFrameMetrics, GpuiRenderError> {
-        if !scale_factor.is_finite() || scale_factor <= 0.0 {
-            return Err(GpuiRenderError::InvalidScaleFactor(scale_factor));
-        }
-        let ratio = prepared.frame.pixel_ratio;
-        if (ratio - scale_factor as f64).abs() > SCALE_EPSILON {
-            return Err(GpuiRenderError::ScaleFactorMismatch {
-                frame: ratio,
-                window: scale_factor,
-            });
-        }
-
+        prepared.validate_scale(scale_factor)?;
         let started = std::time::Instant::now();
         let mut metrics = GpuiFrameMetrics::default();
         self.plan.clear();
@@ -543,6 +560,15 @@ mod tests {
                 "scale factor {bad} should have been rejected"
             );
         }
+    }
+
+    #[test]
+    fn invalid_frame_dpr_never_enters_the_replay_cache() {
+        let frame = frame_with(vec![], f64::NAN);
+        assert!(matches!(
+            PreparedAerisFrame::new(&frame).validate_scale(1.0),
+            Err(GpuiRenderError::ScaleFactorMismatch { .. })
+        ));
     }
 
     #[test]

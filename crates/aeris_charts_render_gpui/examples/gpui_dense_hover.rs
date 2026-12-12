@@ -11,6 +11,8 @@
 //! ```
 //!
 //! Environment knobs:
+//! - Set `AERIS_CHARTS_DENSE_DIRECT=1` to compare immediate painting in the same build.
+//! - Set `AERIS_CHARTS_DENSE_PAN=1` with more bars than visible for a moving viewport.
 //! - `AERIS_CHARTS_DENSE_BARS` — loaded bars (default 4000).
 //! - `AERIS_CHARTS_DENSE_FRAMES` — measured frames after warm-up (default 240).
 //! - `AERIS_CHARTS_DENSE_VISIBLE` — visible bars at the right edge (default: all).
@@ -23,8 +25,8 @@ use std::time::Instant;
 use aeris_charts_engine::{ChartEngine, ChartFrame, FinancialFrameRequest, PointerInput};
 use aeris_charts_render::draw_list::Prim;
 use aeris_charts_render_gpui::{
-    AerisViewport, GpuiChartRenderer, PreparedAerisFrame, backend::measure_text,
-    fixtures::dense_indicator_chart, input::install_text_metrics,
+    AerisViewport, GpuiChartRenderer, PreparedAerisFrame, backend::PrepaintedChart,
+    backend::measure_text, fixtures::dense_indicator_chart, input::install_text_metrics,
 };
 use gpui::{
     App, Bounds, Context, Render, Window, WindowBounds, WindowOptions, canvas, div, prelude::*, px,
@@ -57,7 +59,11 @@ struct DenseHover {
     engine_ns: u64,
     last_paint: Option<Instant>,
     samples: Vec<Sample>,
-    vertices: u32,
+    direct: bool,
+    pan: bool,
+    commands: u32,
+    paints: u32,
+    replays: u32,
     ops: u32,
 }
 
@@ -87,7 +93,11 @@ impl DenseHover {
             engine_ns: 0,
             last_paint: None,
             samples: Vec::with_capacity(budget),
-            vertices: 0,
+            direct: env_usize("AERIS_CHARTS_DENSE_DIRECT") == Some(1),
+            pan: env_usize("AERIS_CHARTS_DENSE_PAN") == Some(1),
+            commands: 0,
+            paints: 0,
+            replays: 0,
             ops: 0,
         }
     }
@@ -100,6 +110,12 @@ impl DenseHover {
         install_text_metrics(&mut self.engine, window);
         let started = Instant::now();
         if !resized {
+            if self.pan && self.bars > self.visible {
+                let step = (self.tick as usize) % (self.bars - self.visible + 1);
+                let right = (self.bars - 1 - step) as f64;
+                self.engine
+                    .set_visible_logical_range(right - (self.visible - 1) as f64, right);
+            }
             let x = 40.0 + f64::from(self.tick % 200) / 200.0 * (self.engine.pane_w - 80.0);
             let y = self.engine.pane_h * (0.3 + 0.1 * f64::from(self.tick % 5));
             self.engine.input_pointer_move(
@@ -159,34 +175,38 @@ impl DenseHover {
         self.engine_ns = started.elapsed().as_nanos() as u64;
     }
 
-    fn paint(&mut self, bounds: Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App) {
-        let viewport = AerisViewport::from_bounds(
-            bounds.origin.x.into(),
-            bounds.origin.y.into(),
-            bounds.size.width.into(),
-            bounds.size.height.into(),
-        );
-        let prepared =
-            PreparedAerisFrame::from_engine(&self.frame, &self.engine).with_axis(&self.axis, &[]);
-        let metrics =
-            match self
-                .renderer
+    fn paint(
+        &mut self,
+        bounds: Bounds<gpui::Pixels>,
+        frame: Option<PrepaintedChart>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let metrics = if let Some(frame) = frame {
+            self.renderer.paint_prepainted(frame, window, cx)
+        } else {
+            let viewport = AerisViewport::from_bounds(
+                bounds.origin.x.into(),
+                bounds.origin.y.into(),
+                bounds.size.width.into(),
+                bounds.size.height.into(),
+            );
+            let prepared = PreparedAerisFrame::from_engine(&self.frame, &self.engine)
+                .with_axis(&self.axis, &[]);
+            self.renderer
                 .paint_frame(&prepared, viewport, window.scale_factor(), window, cx)
-            {
-                Ok(metrics) => metrics,
-                Err(error) => {
-                    eprintln!("frame skipped: {error}");
-                    return;
-                }
-            };
+                .expect("valid frame")
+        };
         let now = Instant::now();
         let interval_ns = self
             .last_paint
             .map_or(0, |last| now.duration_since(last).as_nanos() as u64);
         self.last_paint = Some(now);
-        self.vertices = metrics.path_commands;
+        self.commands = metrics.path_commands;
         self.ops = metrics.ops;
         if self.tick as usize > WARM_UP_FRAMES {
+            self.replays += metrics.geometry_replays;
+            self.paints += metrics.geometry_paints;
             self.samples.push(Sample {
                 engine_ns: self.engine_ns,
                 plan_ns: metrics.plan_nanos,
@@ -213,12 +233,16 @@ impl DenseHover {
             )
         };
         println!(
-            "dense hover: {} bars, {} visible, {} frames, {} ops, {} mesh vertices",
+            "dense hover: {} bars, {} visible, {} frames, {} ops, {} path commands",
             self.bars,
             self.visible,
             self.samples.len(),
             self.ops,
-            self.vertices
+            self.commands
+        );
+        println!(
+            "  direct={} pan={} geometry paints={} replays={}",
+            self.direct, self.pan, self.paints, self.replays
         );
         println!("  engine frame   {}", column(|s| s.engine_ns));
         println!("  gpui lowering  {}", column(|s| s.plan_ns));
@@ -240,14 +264,24 @@ impl Render for DenseHover {
         div().size_full().child(
             canvas(
                 move |bounds, window, cx| {
-                    prepaint.update(cx, |bench: &mut DenseHover, _| {
-                        bench.prepare(bounds, window)
-                    });
-                    bounds
+                    prepaint.update(cx, |bench: &mut DenseHover, cx| {
+                        bench.prepare(bounds, window);
+                        if bench.direct {
+                            return None;
+                        }
+                        let prepared = PreparedAerisFrame::from_engine(&bench.frame, &bench.engine)
+                            .with_axis(&bench.axis, &[]);
+                        Some(
+                            bench
+                                .renderer
+                                .prepaint_frame(&prepared, bounds, window, cx)
+                                .expect("valid frame"),
+                        )
+                    })
                 },
-                move |_, bounds, window, cx| {
+                move |bounds, frame, window, cx| {
                     paint.update(cx, |bench: &mut DenseHover, cx| {
-                        bench.paint(bounds, window, cx)
+                        bench.paint(bounds, frame, window, cx)
                     });
                 },
             )

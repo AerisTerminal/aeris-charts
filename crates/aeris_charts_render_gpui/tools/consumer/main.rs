@@ -49,63 +49,87 @@ struct Chart {
     image_ready: bool,
     renderer: GpuiChartRenderer,
     plan: Option<GpuiFrameMetrics>,
+    clipped: bool,
+    retained: bool,
+    replays: u32,
     force_clean: bool,
     input: GpuiChartInput,
 }
 impl Render for Chart {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let clip = self.clipped.then_some(gpui::ContentMask {
+            bounds: gpui::Bounds::new(gpui::point(px(31.), px(23.)), size(px(285.), px(192.))),
+        });
         let chart = cx.entity();
         let prepaint = chart.clone();
         canvas(
             move |bounds, window, cx| {
-                prepaint.update(cx, |chart: &mut Chart, _| {
-                    chart.input.set_canvas_bounds(bounds);
-                    let dpr = f64::from(window.scale_factor());
-                    if chart.frame.pixel_ratio != dpr {
-                        chart.engine.dpr = dpr;
-                        chart.overlay = fixtures::scaled_colored_image(window.scale_factor());
-                        chart.renderer.invalidate_caches();
-                        chart
-                            .engine
-                            .recompute_layout_with_measure(true, |_, _| 48., |_, _| 48.);
-                        chart.engine.fit_content();
-                        chart.plan = None;
-                        chart.force_clean = false;
-                        chart.frame = chart.engine.build_frame();
-                    }
-                });
-            },
-            move |_, _, window, cx| {
-                chart.update(cx, |chart: &mut Chart, cx| {
-                    let frame = PreparedAerisFrame::from_engine(&chart.frame, &chart.engine)
-                        .with_axis(&chart.overlay.prims, &chart.overlay.points);
-                    let area = AerisViewport::new(0., 0., 480., 300.);
-                    let scale = window.scale_factor();
-                    let metrics = if chart.force_clean {
-                        chart.renderer.paint_frame(&frame, area, scale, window, cx)
-                    } else {
-                        let plan = *chart.plan.get_or_insert_with(|| {
+                window.with_content_mask(clip, |window| {
+                    prepaint.update(cx, |chart: &mut Chart, cx| {
+                        chart.input.set_canvas_bounds(bounds);
+                        let dpr = f64::from(window.scale_factor());
+                        if chart.frame.pixel_ratio != dpr {
+                            chart.engine.dpr = dpr;
+                            chart.overlay = fixtures::scaled_colored_image(window.scale_factor());
+                            chart.renderer.invalidate_caches();
+                            chart.engine.recompute_layout_with_measure(
+                                true,
+                                |_, _| 48.,
+                                |_, _| 48.,
+                            );
+                            chart.engine.fit_content();
+                            chart.plan = None;
+                            chart.force_clean = false;
+                            chart.frame = chart.engine.build_frame();
+                        }
+                        chart.retained.then(|| {
+                            let frame =
+                                PreparedAerisFrame::from_engine(&chart.frame, &chart.engine)
+                                    .with_axis(&chart.overlay.prims, &chart.overlay.points);
                             chart
                                 .renderer
-                                .plan_frame(&frame, scale)
-                                .expect("valid frame scale")
-                        });
-                        chart
-                            .renderer
-                            .paint_planned_frame(&frame, area, scale, window, cx, plan)
-                    }
-                    .expect("paint chart");
-                    assert!(metrics.ops > 100);
-                    assert_eq!(metrics.image_paint_failures, 0);
-                    assert_eq!(metrics.image_runs_painted, 1);
-                    assert_eq!(metrics.image_cache_bytes, 16);
-                    assert_eq!(
-                        metrics.image_upload_bytes,
-                        if chart.image_ready { 0 } else { 16 }
-                    );
-                    chart.image_ready = true;
-                    assert_eq!(metrics.glyph_paint_failures, 0);
-                    assert_eq!(metrics.image_release_failures, 0);
+                                .prepaint_frame(&frame, bounds, window, cx)
+                                .unwrap()
+                        })
+                    })
+                })
+            },
+            move |_, retained, window, cx| {
+                window.with_content_mask(clip, |window| {
+                    chart.update(cx, |chart: &mut Chart, cx| {
+                        let frame = PreparedAerisFrame::from_engine(&chart.frame, &chart.engine)
+                            .with_axis(&chart.overlay.prims, &chart.overlay.points);
+                        let area = AerisViewport::new(0., 0., 480., 300.);
+                        let scale = window.scale_factor();
+                        let metrics = if let Some(retained) = retained {
+                            Ok(chart.renderer.paint_prepainted(retained, window, cx))
+                        } else if chart.force_clean {
+                            chart.renderer.paint_frame(&frame, area, scale, window, cx)
+                        } else {
+                            let plan = *chart.plan.get_or_insert_with(|| {
+                                chart
+                                    .renderer
+                                    .plan_frame(&frame, scale)
+                                    .expect("valid frame scale")
+                            });
+                            chart
+                                .renderer
+                                .paint_planned_frame(&frame, area, scale, window, cx, plan)
+                        }
+                        .expect("paint chart");
+                        chart.replays = metrics.geometry_replays;
+                        assert!(metrics.ops > 100);
+                        assert_eq!(metrics.image_paint_failures, 0);
+                        assert_eq!(metrics.image_runs_painted, 1);
+                        assert_eq!(metrics.image_cache_bytes, 16);
+                        assert_eq!(
+                            metrics.image_upload_bytes,
+                            if chart.image_ready { 0 } else { 16 }
+                        );
+                        chart.image_ready = true;
+                        assert_eq!(metrics.glyph_paint_failures, 0);
+                        assert_eq!(metrics.image_release_failures, 0);
+                    })
                 });
             },
         )
@@ -140,18 +164,26 @@ fn main() -> Result<()> {
             image_ready: false,
             renderer: GpuiChartRenderer::new(),
             plan: None,
+            clipped: false,
+            retained: false,
+            replays: 0,
             force_clean: false,
             input: GpuiChartInput::default(),
         })
     })?;
     let draw = |app: &mut HeadlessAppContext| -> Result<RgbaImage> {
         app.update_window(handle.into(), |_, window, cx| {
-            window.refresh();
             window.draw(cx).clear(cx);
         })?;
         app.capture_screenshot(handle.into())
     };
-    for (scale, width, height) in [(2.0, 960, 600), (1.25, 600, 375), (1.0, 480, 300)] {
+    for (scale, width, height) in [
+        (2.0, 960, 600),
+        (1.5, 720, 450),
+        (1.25, 600, 375),
+        (1.0, 480, 300),
+    ] {
+        handle.update(&mut app, |chart, _, _| chart.retained = false)?;
         app.simulate_window_scale_factor_change(handle.into(), scale);
         println!("DPR {scale}");
         let first = draw(&mut app)?;
@@ -169,6 +201,15 @@ fn main() -> Result<()> {
             "retained and rebuilt chart pixels differ"
         );
         handle.update(&mut app, |chart, _, _| {
+            chart.retained = true;
+        })?;
+        assert!(
+            draw(&mut app)? == clean,
+            "cached view changed initial pixels"
+        );
+        assert!(draw(&mut app)? == clean, "scene replay changed pixels");
+        handle.update(&mut app, |chart, _, _| {
+            assert!(chart.replays > 0, "must exercise native GPUI replay");
             chart.input.mouse_move(
                 &mut chart.engine,
                 &gpui::MouseMoveEvent {
@@ -178,7 +219,14 @@ fn main() -> Result<()> {
             );
             chart.frame = chart.engine.build_frame();
         })?;
-        assert!(draw(&mut app)? != clean, "crosshair must repaint");
+        let hover = draw(&mut app)?;
+        assert!(hover != clean, "crosshair must repaint");
+        handle.update(&mut app, |chart, _, _| {
+            assert!(chart.replays > 0, "hover should replay stable geometry");
+            chart.retained = false;
+        })?;
+        assert!(draw(&mut app)? == hover, "hover must match full paint");
+        handle.update(&mut app, |chart, _, _| chart.retained = true)?;
         handle.update(&mut app, |chart, _, _| {
             chart.input.hover_changed(&mut chart.engine, false);
             chart.frame = chart.engine.build_frame();
@@ -186,6 +234,23 @@ fn main() -> Result<()> {
         assert!(draw(&mut app)? == clean, "hover exit must restore chart");
     }
     let mut previous = draw(&mut app)?;
+    handle.update(&mut app, |chart, _, _| chart.clipped = true)?;
+    let clipped = draw(&mut app)?;
+    assert!(clipped != previous, "ancestor mask must clip the chart");
+    assert!(clipped == draw(&mut app)?, "cached view lost its clip");
+    handle.update(&mut app, |chart, _, _| {
+        assert!(chart.replays > 0);
+        chart.retained = false;
+    })?;
+    assert!(
+        clipped == draw(&mut app)?,
+        "clip change left stale geometry"
+    );
+    handle.update(&mut app, |chart, _, _| {
+        chart.retained = true;
+        chart.clipped = false;
+    })?;
+    assert!(previous == draw(&mut app)?);
     for (label, from, to) in [
         ("zoom", 100., 299.),
         ("pan", 200., 399.),
@@ -208,6 +273,15 @@ fn main() -> Result<()> {
         let changed = draw(&mut app)?;
         assert!(changed != previous, "{label} must update pixels");
         assert!(changed == draw(&mut app)?, "{label} replay changed pixels");
+        handle.update(&mut app, |chart, _, _| {
+            assert!(chart.replays > 0);
+            chart.retained = false;
+            chart.force_clean = true;
+        })?;
+        assert!(changed == draw(&mut app)?, "{label} stale scene");
+        handle.update(&mut app, |chart, _, _| chart.retained = true)?;
+        // Prime the GPUI cache immediately before the next mutation.
+        assert!(changed == draw(&mut app)?);
         previous = changed;
     }
     Ok(())

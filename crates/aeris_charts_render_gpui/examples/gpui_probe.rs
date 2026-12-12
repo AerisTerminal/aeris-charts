@@ -34,7 +34,7 @@ use aeris_charts_engine::{
 use aeris_charts_render::color::Color;
 use aeris_charts_render::draw_list::{IRect, LineStyle, Prim, TextAlign};
 use aeris_charts_render_gpui::{
-    AerisViewport, GpuiChartRenderer, GpuiFrameMetrics, PreparedAerisFrame,
+    GpuiChartRenderer, GpuiFrameMetrics, PreparedAerisFrame,
     backend::measure_text,
     input::{GpuiChartInput, cursor_style, install_text_metrics},
 };
@@ -1434,55 +1434,6 @@ impl Probe {
     }
 }
 
-/// Build and paint one frame. Split out so both closures can hold disjoint borrows of `Probe`.
-fn paint_probe(probe: &mut Probe, bounds: Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App) {
-    if probe
-        .frame_budget
-        .is_some_and(|budget| probe.painted >= budget)
-    {
-        return;
-    }
-    let viewport = AerisViewport::from_bounds(
-        bounds.origin.x.into(),
-        bounds.origin.y.into(),
-        bounds.size.width.into(),
-        bounds.size.height.into(),
-    );
-    let scale_factor = window.scale_factor();
-    let plan_dirty = probe.plan_dirty;
-    let mut cached_metrics = probe.last;
-    cached_metrics.plan_nanos = 0;
-
-    // Disjoint field borrows: the adapter reads `frame` while mutating `renderer`.
-    let Probe {
-        engine,
-        renderer,
-        frame,
-        axis,
-        ..
-    } = probe;
-    let prepared = PreparedAerisFrame::from_engine(frame, engine).with_axis(axis, &[]);
-    let result = if plan_dirty {
-        renderer.paint_frame(&prepared, viewport, scale_factor, window, cx)
-    } else {
-        renderer.paint_planned_frame(
-            &prepared,
-            viewport,
-            scale_factor,
-            window,
-            cx,
-            cached_metrics,
-        )
-    };
-    match result {
-        Ok(metrics) => {
-            probe.plan_dirty = false;
-            probe.record_frame_metrics(metrics);
-        }
-        Err(e) => eprintln!("aeris_charts probe: frame skipped: {e}"),
-    }
-}
-
 impl Render for Probe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.activation.get_or_insert_with(|| {
@@ -1548,24 +1499,45 @@ impl Render for Probe {
                         let h: f32 = bounds.size.height.into();
                         let scale_factor = window.scale_factor();
                         let reduced_motion = cx.reduce_motion();
-                        prepaint_entity.update(cx, |probe: &mut Probe, _| {
+                        prepaint_entity.update(cx, |probe: &mut Probe, cx| {
                             if probe
                                 .frame_budget
                                 .is_some_and(|budget| probe.painted >= budget)
                             {
-                                return;
+                                return None;
                             }
                             probe.input.set_canvas_bounds(bounds);
                             probe.dirty |= probe
                                 .input
                                 .prepare_frame_with_motion(&mut probe.engine, reduced_motion);
                             probe.rebuild(w, h, scale_factor, window);
-                        });
-                        bounds
+                            let prepared =
+                                PreparedAerisFrame::from_engine(&probe.frame, &probe.engine)
+                                    .with_axis(&probe.axis, &[]);
+                            let frame = if probe.plan_dirty {
+                                probe.renderer.prepaint_frame(&prepared, bounds, window, cx)
+                            } else {
+                                let mut metrics = probe.last;
+                                metrics.plan_nanos = 0;
+                                probe
+                                    .renderer
+                                    .prepaint_planned_frame(&prepared, bounds, window, cx, metrics)
+                            };
+                            match frame {
+                                Ok(frame) => Some(frame),
+                                Err(error) => {
+                                    eprintln!("aeris_charts probe: frame skipped: {error}");
+                                    None
+                                }
+                            }
+                        })
                     },
-                    move |_bounds: Bounds<gpui::Pixels>, prepainted, window, cx| {
+                    move |_, prepainted, window, cx| {
+                        let Some(frame) = prepainted else { return };
                         entity.update(cx, |probe: &mut Probe, cx| {
-                            paint_probe(probe, prepainted, window, cx);
+                            let metrics = probe.renderer.paint_prepainted(frame, window, cx);
+                            probe.plan_dirty = false;
+                            probe.record_frame_metrics(metrics);
                         });
                     },
                 )

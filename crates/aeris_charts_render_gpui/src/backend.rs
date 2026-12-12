@@ -21,7 +21,15 @@
 //! inside it to share one order — which would flatten the chart's z-order. Clipping therefore goes
 //! through `with_content_mask`, which affects masking only.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+mod retained;
+pub(crate) use retained::GeometryCache;
+use retained::Layer;
 
 use gpui::{
     App, Background, Bounds, ContentMask, FillOptions, FillRule, Font, FontStyle, FontWeight, Hsla,
@@ -40,6 +48,18 @@ use crate::quad_batch::{QUAD_BATCH_THRESHOLD, QuadBatcher, plain_quad_run};
 use crate::scene::{DeviceRect, Paint, PathCommand, PathStyleSpec, SceneOp, ScenePlan, TextRun};
 use crate::text;
 use crate::{AerisViewport, GpuiChartRenderer, GpuiRenderError, PreparedAerisFrame};
+
+/// GPUI canvas prepaint state. Pass it directly to the same renderer during paint.
+#[must_use]
+pub struct PrepaintedChart {
+    plan: ScenePlan,
+    background: Option<Paint>,
+    viewport: AerisViewport,
+    transform: Transform,
+    metrics: GpuiFrameMetrics,
+    layers: VecDeque<Layer>,
+    elapsed: u64,
+}
 
 /// The gradient angle for a top-to-bottom ramp.
 ///
@@ -75,7 +95,7 @@ pub fn to_background(paint: Paint) -> Background {
 }
 
 /// Maps device px to the window's logical px.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Transform {
     offset_x: f32,
     offset_y: f32,
@@ -274,21 +294,32 @@ fn shape_label(
 /// painted, and GPUI chooses the glyph raster's subpixel variant from that paint offset. Keeping
 /// them out lets moving crosshair labels reuse shaping without reusing wrongly positioned pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct ShapedTextKey {
-    text: String,
-    family: String,
+struct ShapedTextKey<'a> {
+    text: Cow<'a, str>,
+    family: Cow<'a, str>,
     logical_size_bits: u32,
     color: Color,
     weight: u16,
     italic: bool,
 }
 
-impl ShapedTextKey {
-    fn for_run(run: &TextRun, logical_size: Pixels) -> Self {
+impl<'a> ShapedTextKey<'a> {
+    fn into_owned(self) -> ShapedTextKey<'static> {
+        ShapedTextKey {
+            text: Cow::Owned(self.text.into_owned()),
+            family: Cow::Owned(self.family.into_owned()),
+            logical_size_bits: self.logical_size_bits,
+            color: self.color,
+            weight: self.weight,
+            italic: self.italic,
+        }
+    }
+
+    fn for_run(run: &'a TextRun, logical_size: Pixels) -> Self {
         let logical_size: f32 = logical_size.into();
         Self {
-            text: run.text.clone(),
-            family: run.family.clone(),
+            text: Cow::Borrowed(&run.text),
+            family: Cow::Borrowed(&run.family),
             logical_size_bits: logical_size.to_bits(),
             color: run.color,
             weight: run.weight,
@@ -311,7 +342,7 @@ struct CachedShapedText {
 /// shares its immutable layout through an `Arc`, making a cache hit a cheap clone and, crucially,
 /// avoiding `WindowTextSystem::shape_line` entirely.
 pub(crate) struct ShapedTextCache {
-    entries: HashMap<ShapedTextKey, (CachedShapedText, u64)>,
+    entries: HashMap<ShapedTextKey<'static>, (CachedShapedText, Cell<u64>)>,
     capacity: usize,
     tick: u64,
     hits: u32,
@@ -337,12 +368,12 @@ impl ShapedTextCache {
 
     fn get_or_shape(
         &mut self,
-        key: ShapedTextKey,
+        key: ShapedTextKey<'_>,
         shape: impl FnOnce() -> CachedShapedText,
     ) -> CachedShapedText {
         self.tick += 1;
-        if let Some((line, stamp)) = self.entries.get_mut(&key) {
-            *stamp = self.tick;
+        if let Some((line, stamp)) = self.entries.get(&key) {
+            stamp.set(self.tick);
             self.hits += 1;
             return line.clone();
         }
@@ -352,7 +383,7 @@ impl ShapedTextCache {
             let oldest = self
                 .entries
                 .iter()
-                .min_by_key(|(_, (_, stamp))| *stamp)
+                .min_by_key(|(_, (_, stamp))| stamp.get())
                 .map(|(key, _)| key.clone());
             if let Some(oldest) = oldest {
                 self.entries.remove(&oldest);
@@ -360,7 +391,8 @@ impl ShapedTextCache {
         }
 
         let line = shape();
-        self.entries.insert(key, (line.clone(), self.tick));
+        self.entries
+            .insert(key.into_owned(), (line.clone(), Cell::new(self.tick)));
         line
     }
 
@@ -546,48 +578,63 @@ impl GpuiChartRenderer {
         scale_factor: f32,
         window: &mut Window,
         cx: &mut App,
-        mut metrics: GpuiFrameMetrics,
+        metrics: GpuiFrameMetrics,
     ) -> Result<GpuiFrameMetrics, GpuiRenderError> {
-        if !scale_factor.is_finite() || scale_factor <= 0.0 {
-            return Err(GpuiRenderError::InvalidScaleFactor(scale_factor));
+        prepared.validate_scale(scale_factor)?;
+        let frame =
+            self.immediate_frame(Some(prepared.background), viewport, scale_factor, metrics);
+        Ok(self.paint_prepainted(frame, window, cx))
+    }
+
+    fn immediate_frame(
+        &mut self,
+        background: Option<Paint>,
+        viewport: AerisViewport,
+        scale_factor: f32,
+        metrics: GpuiFrameMetrics,
+    ) -> PrepaintedChart {
+        PrepaintedChart {
+            plan: std::mem::take(&mut self.plan),
+            background,
+            viewport,
+            transform: Transform::new(viewport, scale_factor),
+            metrics,
+            layers: VecDeque::new(),
+            elapsed: 0,
         }
-        if (prepared.frame.pixel_ratio - f64::from(scale_factor)).abs() > crate::SCALE_EPSILON {
-            return Err(GpuiRenderError::ScaleFactorMismatch {
-                frame: prepared.frame.pixel_ratio,
-                window: scale_factor,
-            });
-        }
+    }
+
+    /// Replay cached geometry at its original position among live overlays.
+    pub fn paint_prepainted(
+        &mut self,
+        mut frame: PrepaintedChart,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> GpuiFrameMetrics {
         let started = std::time::Instant::now();
         self.shaped_text.reset_counters();
-        let background_bounds = Bounds::new(
-            Transform::new(viewport, scale_factor).point(0.0, 0.0),
-            size(px(viewport.width), px(viewport.height)),
-        );
-        window.paint_quad(fill(background_bounds, to_background(prepared.background)));
-        // Move the plan out so the borrow checker allows both caches alongside it; the allocation
-        // returns to `self` before the method ends, so nothing is reallocated.
-        let plan = std::mem::take(&mut self.plan);
-        paint_plan(
-            &plan,
-            &mut self.shaped_text,
-            &mut self.images,
-            &mut self.quad_batcher,
-            viewport,
-            scale_factor,
-            window,
-            cx,
-            &mut metrics,
-        );
-        self.plan = plan;
-        let (hits, misses) = self.shaped_text.counters();
-        metrics.text_cache_hits = hits;
-        metrics.text_cache_misses = misses;
-        metrics.paint_nanos = started.elapsed().as_nanos() as u64;
-        Ok(metrics)
+        self.images.prepared_bytes = 0;
+        frame.metrics.reset_submission();
+        if let Some(background) = frame.background {
+            let bounds = Bounds::new(
+                frame.transform.point(0.0, 0.0),
+                size(px(frame.viewport.width), px(frame.viewport.height)),
+            );
+            window.paint_quad(fill(bounds, to_background(background)));
+        }
+        let end = frame.plan.ops.len();
+        self.paint_range(&mut frame, 0..end, window, cx);
+        debug_assert!(frame.layers.is_empty());
+        self.plan = frame.plan;
+        let mut metrics = frame.metrics;
+        (metrics.text_cache_hits, metrics.text_cache_misses) = self.shaped_text.counters();
+        metrics.image_upload_bytes = self.images.prepared_bytes;
+        metrics.image_cache_bytes = self.images.bytes;
+        metrics.prepaint_nanos = frame.elapsed;
+        metrics.paint_nanos = frame.elapsed + started.elapsed().as_nanos() as u64;
+        metrics
     }
-}
 
-impl GpuiChartRenderer {
     /// Paint a bare `Prim` layer into `window`, with no frame or clip around it.
     ///
     /// The counterpart of [`GpuiChartRenderer::plan_prims`]: used by the pixel-parity harness, which
@@ -602,205 +649,136 @@ impl GpuiChartRenderer {
         window: &mut Window,
         cx: &mut App,
     ) -> GpuiFrameMetrics {
-        let mut metrics = self.plan_prims(prims, points);
-        let started = std::time::Instant::now();
-        self.shaped_text.reset_counters();
-        let plan = std::mem::take(&mut self.plan);
-        paint_plan(
-            &plan,
-            &mut self.shaped_text,
-            &mut self.images,
-            &mut self.quad_batcher,
-            viewport,
-            scale_factor,
-            window,
-            cx,
-            &mut metrics,
-        );
-        self.plan = plan;
-        let (hits, misses) = self.shaped_text.counters();
-        metrics.text_cache_hits = hits;
-        metrics.text_cache_misses = misses;
-        metrics.paint_nanos = started.elapsed().as_nanos() as u64;
-        metrics
+        let metrics = self.plan_prims(prims, points);
+        let frame = self.immediate_frame(None, viewport, scale_factor, metrics);
+        self.paint_prepainted(frame, window, cx)
     }
-}
 
-/// Walk a plan and issue its GPUI calls, in order.
-///
-/// Clip ops are handled by recursing into the masked range rather than by mutating a stack:
-/// `Window::with_content_mask` is a scoped call, so the nesting has to be expressed as nesting.
-#[allow(clippy::too_many_arguments)] // one context bundle per GPUI paint call; a wrapper struct
-// would only move these borrows behind another name
-fn paint_plan(
-    plan: &ScenePlan,
-    shaped_text: &mut ShapedTextCache,
-    images: &mut RasterImageCache,
-    quad_batcher: &mut QuadBatcher,
-    viewport: AerisViewport,
-    scale_factor: f32,
-    window: &mut Window,
-    cx: &mut App,
-    metrics: &mut GpuiFrameMetrics,
-) {
-    // Repainting a retained plan may pass the previous full paint report.
-    metrics.reset_submission();
-    images.prepared_bytes = 0;
-    let transform = Transform::new(viewport, scale_factor);
-    paint_range(
-        plan,
-        0,
-        plan.ops.len(),
-        transform,
-        shaped_text,
-        images,
-        quad_batcher,
-        window,
-        cx,
-        metrics,
-    );
-    metrics.image_upload_bytes = images.prepared_bytes;
-    metrics.image_cache_bytes = images.bytes;
-}
-
-#[allow(clippy::too_many_arguments)] // one context bundle per GPUI paint call; splitting it would
-// only move the arguments behind a struct with no gain
-fn paint_range(
-    plan: &ScenePlan,
-    start: usize,
-    end: usize,
-    transform: Transform,
-    shaped_text: &mut ShapedTextCache,
-    images: &mut RasterImageCache,
-    quad_batcher: &mut QuadBatcher,
-    window: &mut Window,
-    cx: &mut App,
-    metrics: &mut GpuiFrameMetrics,
-) {
-    let mut i = start;
-    while i < end {
-        match &plan.ops[i] {
-            SceneOp::PushClip(rect) => {
-                let inner_start = i + 1;
-                let inner_end = matching_pop(plan, inner_start, end);
-                let mask = ContentMask {
-                    bounds: transform.bounds(*rect),
-                };
-                window.with_content_mask(Some(mask), |window| {
-                    paint_range(
-                        plan,
-                        inner_start,
-                        inner_end,
-                        transform,
-                        shaped_text,
-                        images,
-                        quad_batcher,
-                        window,
-                        cx,
-                        metrics,
-                    );
-                });
-                // Skip the block and its PopClip.
-                i = if inner_end < end { inner_end + 1 } else { end };
+    /// Recurse at each clip to preserve GPUI's scoped content mask.
+    fn paint_range(
+        &mut self,
+        frame: &mut PrepaintedChart,
+        range: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let transform = frame.transform;
+        let mut i = range.start;
+        let end = range.end;
+        while i < end {
+            let plan = &frame.plan;
+            let metrics = &mut frame.metrics;
+            let layers = &mut frame.layers;
+            if let Some(layer) = layers.pop_front_if(|layer| layer.start == i) {
+                i = layer.end;
+                layer.paint(window, cx, metrics);
+                continue;
             }
-            SceneOp::PopClip => {
-                // Only reachable for an unbalanced plan, which the executor never produces.
-                i += 1;
-            }
-            SceneOp::Quad { .. } => {
-                // Each `paint_quad` inserts into GPUI's bounds tree, and quads interleaved with
-                // paths split the paths into separately rasterized batches. Long runs of plain
-                // quads are therefore submitted as one path per order-safe group; see
-                // `quad_batch` for why the regrouping cannot change the output.
-                let run = plain_quad_run(&plan.ops, i, end);
-                if run < QUAD_BATCH_THRESHOLD {
-                    paint_single_quad(&plan.ops[i], transform, window);
-                    i += 1;
-                    continue;
+            match &plan.ops[i] {
+                SceneOp::PushClip(rect) => {
+                    let inner_start = i + 1;
+                    let inner_end = matching_pop(plan, inner_start, end);
+                    let mask = ContentMask {
+                        bounds: transform.bounds(*rect),
+                    };
+                    window.with_content_mask(Some(mask), |window| {
+                        self.paint_range(frame, inner_start..inner_end, window, cx);
+                    });
+                    // Skip the block and its PopClip.
+                    i = if inner_end < end { inner_end + 1 } else { end };
                 }
-                let ops = &plan.ops[i..i + run];
-                quad_batcher.group(ops);
-                for group in quad_batcher.groups() {
-                    let members = quad_batcher.members(group);
-                    if members.len() >= QUAD_BATCH_THRESHOLD
-                        && let Some(path) = build_quad_group_path(ops, members, transform)
+                SceneOp::PopClip => {
+                    // Only reachable for an unbalanced plan, which the executor never produces.
+                    i += 1;
+                }
+                SceneOp::Quad { .. } => {
+                    // Each `paint_quad` inserts into GPUI's bounds tree, and quads interleaved with
+                    // paths split the paths into separately rasterized batches. Long runs of plain
+                    // quads are therefore submitted as one path per order-safe group; see
+                    // `quad_batch` for why the regrouping cannot change the output.
+                    let run = plain_quad_run(&plan.ops, i, end);
+                    if run < QUAD_BATCH_THRESHOLD {
+                        paint_single_quad(&plan.ops[i], transform, window);
+                        i += 1;
+                        continue;
+                    }
+                    let ops = &plan.ops[i..i + run];
+                    paint_quad_run(ops, transform, &mut self.quad_batcher, window, metrics);
+                    i += run;
+                }
+                SceneOp::Path {
+                    first_command,
+                    command_count,
+                    style,
+                    fill: paint,
+                } => {
+                    if let Some(path) =
+                        build_path(plan, *first_command, *command_count, style, transform)
                     {
-                        window.paint_path(path, to_background(group.paint));
-                        metrics.batched_quads += members.len() as u32;
-                        metrics.quad_batches += 1;
+                        window.paint_path(path, to_background(*paint));
+                    }
+                    i += 1;
+                }
+                SceneOp::Text(run) => {
+                    if run.angle == 0.0 {
+                        paint_text(run, transform, &mut self.shaped_text, window, cx, metrics);
                     } else {
-                        for &member in members {
-                            paint_single_quad(&ops[member as usize], transform, window);
+                        paint_rotated_text(
+                            run,
+                            transform,
+                            &mut self.shaped_text,
+                            window,
+                            cx,
+                            metrics,
+                        );
+                    }
+                    i += 1;
+                }
+                SceneOp::Image {
+                    image,
+                    source,
+                    rect,
+                    opacity,
+                    sampling,
+                } => {
+                    let upscale = match sampling {
+                        ImageSampling::Linear => (1, 1),
+                        ImageSampling::Nearest => (
+                            nearest_upscale(rect.w / source[2], image.width),
+                            nearest_upscale(rect.h / source[3], image.height),
+                        ),
+                    };
+                    let data = self.images.resolve(image, *opacity, upscale);
+                    for evicted in self.images.take_evicted() {
+                        metrics.image_evictions += 1;
+                        if window.drop_image(evicted).is_err() {
+                            metrics.image_release_failures += 1;
                         }
                     }
-                }
-                i += run;
-            }
-            SceneOp::Path {
-                first_command,
-                command_count,
-                style,
-                fill: paint,
-            } => {
-                if let Some(path) =
-                    build_path(plan, *first_command, *command_count, style, transform)
-                {
-                    window.paint_path(path, to_background(*paint));
-                }
-                i += 1;
-            }
-            SceneOp::Text(run) => {
-                if run.angle == 0.0 {
-                    paint_text(run, transform, shaped_text, window, cx, metrics);
-                } else {
-                    paint_rotated_text(run, transform, shaped_text, window, cx, metrics);
-                }
-                i += 1;
-            }
-            SceneOp::Image {
-                image,
-                source,
-                rect,
-                opacity,
-                sampling,
-            } => {
-                let upscale = match sampling {
-                    ImageSampling::Linear => (1, 1),
-                    ImageSampling::Nearest => (
-                        nearest_upscale(rect.w / source[2], image.width),
-                        nearest_upscale(rect.h / source[3], image.height),
-                    ),
-                };
-                let data = images.resolve(image, *opacity, upscale);
-                for evicted in images.take_evicted() {
-                    metrics.image_evictions += 1;
-                    if window.drop_image(evicted).is_err() {
-                        metrics.image_release_failures += 1;
+                    if let Some(data) = data {
+                        let bounds = transform.bounds(*rect);
+                        let image_bounds = transform.bounds(image_sprite_rect(
+                            *rect,
+                            *source,
+                            image.width,
+                            image.height,
+                        ));
+                        match window.paint_image(
+                            bounds,
+                            image_bounds,
+                            gpui::Corners::default(),
+                            data,
+                            0,
+                            false,
+                        ) {
+                            Ok(()) => metrics.image_runs_painted += 1,
+                            Err(_) => metrics.image_paint_failures += 1,
+                        }
+                    } else {
+                        metrics.image_paint_failures += 1;
                     }
+                    i += 1;
                 }
-                if let Some(data) = data {
-                    let bounds = transform.bounds(*rect);
-                    let image_bounds = transform.bounds(image_sprite_rect(
-                        *rect,
-                        *source,
-                        image.width,
-                        image.height,
-                    ));
-                    match window.paint_image(
-                        bounds,
-                        image_bounds,
-                        gpui::Corners::default(),
-                        data,
-                        0,
-                        false,
-                    ) {
-                        Ok(()) => metrics.image_runs_painted += 1,
-                        Err(_) => metrics.image_paint_failures += 1,
-                    }
-                } else {
-                    metrics.image_paint_failures += 1;
-                }
-                i += 1;
             }
         }
     }
@@ -964,6 +942,30 @@ fn paint_rotated_text(
     }
 }
 
+fn paint_quad_run(
+    ops: &[SceneOp],
+    transform: Transform,
+    quad_batcher: &mut QuadBatcher,
+    window: &mut Window,
+    metrics: &mut GpuiFrameMetrics,
+) {
+    quad_batcher.group(ops);
+    for group in quad_batcher.groups() {
+        let members = quad_batcher.members(group);
+        if members.len() >= QUAD_BATCH_THRESHOLD
+            && let Some(path) = build_quad_group_path(ops, members, transform)
+        {
+            window.paint_path(path, to_background(group.paint));
+            metrics.batched_quads += members.len() as u32;
+            metrics.quad_batches += 1;
+        } else {
+            for &member in members {
+                paint_single_quad(&ops[member as usize], transform, window);
+            }
+        }
+    }
+}
+
 fn paint_single_quad(op: &SceneOp, transform: Transform, window: &mut Window) {
     let SceneOp::Quad {
         rect,
@@ -1052,7 +1054,18 @@ fn build_path(
     style: &PathStyleSpec,
     transform: Transform,
 ) -> Option<Path> {
-    let commands = plan.path_command_range(first_command, command_count);
+    build_commands(
+        plan.path_command_range(first_command, command_count),
+        style,
+        transform,
+    )
+}
+
+fn build_commands(
+    commands: &[PathCommand],
+    style: &PathStyleSpec,
+    transform: Transform,
+) -> Option<Path> {
     if commands.is_empty() {
         return None;
     }
@@ -1631,7 +1644,10 @@ mod tests {
 
     #[test]
     fn shaped_text_cache_avoids_reinvoking_the_shaper_on_a_hit() {
-        let key = ShapedTextKey::for_run(&run("sans-serif"), px(12.0));
+        let label = run("sans-serif");
+        let key = ShapedTextKey::for_run(&label, px(12.0));
+        assert!(matches!(key.text, Cow::Borrowed(_)));
+        assert!(matches!(key.family, Cow::Borrowed(_)));
         let mut cache = ShapedTextCache::with_capacity(4);
         let first = cache.get_or_shape(key.clone(), || cached_line(9.0));
         let hit = cache.get_or_shape(key, || panic!("a cache hit must not shape again"));

@@ -465,7 +465,15 @@ Keep `windows-manifest` on Windows and select Linux compositors on `gpui_platfor
 Window creation returns a task. Await its result before using the handle. Forward window
 activation changes to `GpuiChartInput::window_activation_changed` and ordinary hover changes
 to `hover_changed`. The [consumer](../crates/aeris_charts_render_gpui/tools/consumer/main.rs)
-exercises the shared window types and both prepared-frame paint paths.
+compares the immediate and retained paint paths on real GPUI scenes.
+
+For interactive charts, keep one `GpuiChartRenderer` per chart. Return the result of
+`renderer.prepaint_frame(&prepared, bounds, window, cx)` from canvas prepaint and handle
+any scale error before calling `renderer.paint_prepainted(frame, window, cx)` in paint.
+Use the same window and renderer for both phases. Rebuild the engine frame on scale changes.
+GPUI replays matching geometry automatically. The renderer reports `geometry_paints` and
+`geometry_replays` separately. `paint_nanos` includes `prepaint_nanos` once.
+Existing `paint_frame` integrations keep immediate submission until they adopt the two canvas phases.
 
 ## Release policy
 

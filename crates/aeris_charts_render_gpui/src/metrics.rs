@@ -33,16 +33,21 @@ pub struct GpuiFrameMetrics {
     /// Image resources evicted and release requests that failed during this paint.
     pub image_evictions: u32,
     pub image_release_failures: u32,
-    /// Text runs GPUI actually shaped and painted (`paint_frame` only).
+    /// Successfully painted text runs, including shaped-line cache hits.
     pub glyph_runs_painted: u32,
     /// Glyph or rotated sprite submissions rejected by GPUI.
     pub glyph_paint_failures: u32,
     /// Clip (content-mask) pushes.
     pub clips: u32,
-    /// Plain opaque quads collapsed into batched paths at submission time, and how many batches
+    /// Plain solid quads collapsed into batched paths at submission time, and how many batches
     /// they became. `batched_quads - quad_batches` is the number of `paint_quad` calls saved.
     pub batched_quads: u32,
     pub quad_batches: u32,
+    /// Dense geometry views GPUI painted from scratch or replayed from its previous scene.
+    pub geometry_paints: u32,
+    pub geometry_replays: u32,
+    /// Time selecting and prepainting cached views, included in paint_nanos.
+    pub prepaint_nanos: u64,
     /// Prims that lowered to nothing (degenerate extents, empty text, short polylines). Tracked
     /// because a silent drop is otherwise indistinguishable from a mapping gap.
     pub dropped_prims: u32,
@@ -66,6 +71,9 @@ impl GpuiFrameMetrics {
         self.glyph_paint_failures = 0;
         self.batched_quads = 0;
         self.quad_batches = 0;
+        self.geometry_paints = 0;
+        self.geometry_replays = 0;
+        self.prepaint_nanos = 0;
         // Durations, cache counters and byte totals are overwritten at the end of paint.
     }
 
@@ -124,6 +132,9 @@ fn retained_submission_preserves_only_plan_counts() {
         glyph_paint_failures: 1,
         batched_quads: 8,
         quad_batches: 1,
+        geometry_paints: 3,
+        geometry_replays: 5,
+        prepaint_nanos: 100,
         ..plan
     };
     previous.reset_submission();

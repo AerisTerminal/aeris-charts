@@ -19,7 +19,7 @@ use aeris_charts_engine::{
 };
 use aeris_charts_render::draw_list::Prim;
 use aeris_charts_render_gpui::{
-    AerisViewport, GpuiChartRenderer, PreparedAerisFrame,
+    GpuiChartRenderer, PreparedAerisFrame,
     backend::measure_text,
     input::{GpuiChartInput, install_text_metrics},
 };
@@ -962,26 +962,6 @@ impl ChartCard {
         );
         self.built_for = (width, height, dpr);
     }
-
-    fn paint(&mut self, bounds: Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App) {
-        if self.frame.panes.is_empty() {
-            return;
-        }
-        let viewport = AerisViewport::from_bounds(
-            bounds.origin.x.into(),
-            bounds.origin.y.into(),
-            bounds.size.width.into(),
-            bounds.size.height.into(),
-        );
-        let prepared =
-            PreparedAerisFrame::from_engine(&self.frame, &self.engine).with_axis(&self.axis, &[]);
-        if let Err(error) =
-            self.renderer
-                .paint_frame(&prepared, viewport, window.scale_factor(), window, cx)
-        {
-            eprintln!("general gallery paint failed: {error}");
-        }
-    }
 }
 
 impl Render for ChartCard {
@@ -1053,11 +1033,32 @@ impl Render for ChartCard {
                     .child(
                         canvas(
                             move |bounds, window, cx| {
-                                prepaint.update(cx, |card, _| card.prepare(bounds, window));
-                                bounds
+                                prepaint.update(cx, |card, cx| {
+                                    card.prepare(bounds, window);
+                                    if card.frame.panes.is_empty() {
+                                        return None;
+                                    }
+                                    let prepared =
+                                        PreparedAerisFrame::from_engine(&card.frame, &card.engine)
+                                            .with_axis(&card.axis, &[]);
+                                    match card
+                                        .renderer
+                                        .prepaint_frame(&prepared, bounds, window, cx)
+                                    {
+                                        Ok(frame) => Some(frame),
+                                        Err(error) => {
+                                            eprintln!("general gallery paint failed: {error}");
+                                            None
+                                        }
+                                    }
+                                })
                             },
-                            move |_, bounds, window, cx| {
-                                paint.update(cx, |card, cx| card.paint(bounds, window, cx));
+                            move |_, frame, window, cx| {
+                                if let Some(frame) = frame {
+                                    paint.update(cx, |card, cx| {
+                                        card.renderer.paint_prepainted(frame, window, cx)
+                                    });
+                                }
                             },
                         )
                         .size_full(),
