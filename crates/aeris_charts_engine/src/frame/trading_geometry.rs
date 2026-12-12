@@ -1,10 +1,7 @@
 use super::*;
 use crate::Pane;
 use crate::trading::{OrderRole, OrderSide, OrderStatus, PositionSide, TradingGroupVisualState};
-use aeris_charts_core::style::{
-    DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB, LIGHT_ACCENT_SUBTLE_RGB,
-    LIGHT_NEGATIVE_SUBTLE_RGB, RADIUS_DF,
-};
+use aeris_charts_core::style::RADIUS_DF;
 
 #[derive(Clone, Copy)]
 struct TradingChipLayout {
@@ -152,8 +149,7 @@ fn mix_over(color: Color, surface: Color, t: f64) -> Color {
 }
 
 /// Protection semantics take precedence over their broker-side implementation: an SL keeps the
-/// stop-loss token and a TP the take-profit token. This is the strong side color of an ordinary
-/// order; resting limits use a subtle variant for their lines and markers, not their axis text.
+/// stop-loss token and a TP the take-profit token.
 pub(crate) fn trading_order_color(
     style: &crate::TradingStyle,
     _kind: crate::OrderKind,
@@ -178,9 +174,7 @@ pub(crate) fn trading_order_color(
 }
 
 impl ChartEngine {
-    /// The subtle line and marker fill of a resting ordinary limit or stop-limit, from the style or
-    /// else the token theme of the painted surface. Protections, stops, pending, terminal, and
-    /// filled orders stay solid.
+    /// Only an explicit resting limit override replaces the normal side color.
     pub(super) fn trading_order_fill(&self, order: &crate::WorkingOrder) -> Option<Color> {
         if order.role != OrderRole::Working
             || !matches!(
@@ -195,14 +189,10 @@ impl ChartEngine {
             return None;
         }
         let style = &self.trading_style();
-        let light = self.surface_theme() == crate::ChartTheme::Light;
-        let (configured, rgb) = match (order.side, light) {
-            (OrderSide::Buy, true) => (style.buy_limit, LIGHT_ACCENT_SUBTLE_RGB),
-            (OrderSide::Buy, false) => (style.buy_limit, DARK_ACCENT_SUBTLE_RGB),
-            (OrderSide::Sell, true) => (style.sell_limit, LIGHT_NEGATIVE_SUBTLE_RGB),
-            (OrderSide::Sell, false) => (style.sell_limit, DARK_NEGATIVE_SUBTLE_RGB),
-        };
-        Some(configured.unwrap_or(Color::rgb(rgb.0, rgb.1, rgb.2)))
+        match order.side {
+            OrderSide::Buy => style.buy_limit.filter(|fill| *fill != style.buy),
+            OrderSide::Sell => style.sell_limit.filter(|fill| *fill != style.sell),
+        }
     }
 
     fn trading_control_kind(kind: crate::TradingHitKind) -> Option<TradingControlSegmentKind> {
@@ -730,7 +720,6 @@ impl ChartEngine {
             };
             let (text, color) = self
                 .trading_protection_pnl(order, self.trading_effective_order_price(order))
-                .map(|(pnl, color)| (format!("{role}  {pnl}"), color))
                 .unwrap_or_else(|| (role.to_string(), self.primary_text_color()));
             return (TradingControlSegmentKind::Pnl, text, color);
         }
@@ -1409,9 +1398,9 @@ impl ChartEngine {
             .instrument
             .projected_pnl(anchor, price, long, quantity)?;
         let color = if value >= 0.0 {
-            self.trading_style().take_profit
+            self.trading_style().profit
         } else {
-            self.trading_style().stop_loss
+            self.trading_style().risk
         };
         Some((
             self.trading_pnl_text(value, position.and_then(|p| p.currency.as_deref())),
@@ -2357,7 +2346,7 @@ impl ChartEngine {
                         kind: TradingControlSegmentKind::OrderType,
                         text: role,
                         width: self.trading_value_width(role),
-                        color: semantic,
+                        color: self.primary_text_color(),
                         filled: false,
                     },
                 ];
@@ -2397,9 +2386,9 @@ impl ChartEngine {
                     let bottom = anchor_y.max(preview_y).min(pane.top + pane.height);
                     if bottom > top {
                         let fill = if preview.role == OrderRole::TakeProfit {
-                            self.trading_style().take_profit
+                            self.trading_style().profit
                         } else {
-                            self.trading_style().stop_loss
+                            self.trading_style().risk
                         };
                         regions.push(Prim::Rect {
                             rect: IRect {

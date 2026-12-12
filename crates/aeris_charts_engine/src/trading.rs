@@ -398,7 +398,7 @@ pub struct TradingStyle {
     pub buy: Color,
     pub sell: Color,
     /// Marker and line color of a resting buy or sell limit (including stop-limit). `None`
-    /// follows the painted surface's `--buy-subtle` / `--sell-subtle` token.
+    /// keeps the standard side color and contrasting label.
     /// Text and hollow axis tags keep the strong `buy` / `sell` color.
     pub buy_limit: Option<Color>,
     pub sell_limit: Option<Color>,
@@ -436,15 +436,14 @@ impl Default for TradingStyle {
         Self {
             position: accent,
             working_order: accent,
-            // Entries use side colors. Exits use distinct target and warning colors.
             buy: accent,
             sell: negative,
             buy_limit: None,
             sell_limit: None,
             profit: rgb(DEFAULT_POSITIVE_RGB),
             risk: rgb(DEFAULT_NEGATIVE_RGB),
-            take_profit: rgb(DEFAULT_POSITIVE_RGB),
-            stop_loss: warning,
+            take_profit: accent,
+            stop_loss: negative,
             pending: warning,
             inactive: Color::rgb(
                 aeris_charts_core::style::DEFAULT_TEXT_SECONDARY_RGB.0,
@@ -3300,7 +3299,7 @@ mod tests {
                 })
                 .unwrap();
             let frame = chart.build_frame();
-            for label in ["TP  +4.00 USD", "SL  -4.00 USD"] {
+            for label in ["+4.00 USD", "-4.00 USD"] {
                 assert!(
                     frame.panes[0]
                         .main
@@ -5615,8 +5614,6 @@ mod tests {
 
     #[test]
     fn order_colors_preserve_limit_side_and_protection_semantics() {
-        use aeris_charts_core::style::{DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB};
-        let subtle = |rgb: (u8, u8, u8)| Color::rgb(rgb.0, rgb.1, rgb.2);
         let mut chart = chart_with_market();
         let mut sell_limit = order("sell-limit", OrderRole::Working, 103.0);
         sell_limit.side = OrderSide::Sell;
@@ -5659,8 +5656,8 @@ mod tests {
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
         let style = chart.trading_style();
         for (price, expected) in [
-            (103.0, subtle(DARK_NEGATIVE_SUBTLE_RGB)),
-            (100.5, subtle(DARK_ACCENT_SUBTLE_RGB)),
+            (103.0, style.sell),
+            (100.5, style.buy),
             (101.5, style.sell),
             (99.0, style.sell),
             (104.0, style.take_profit),
@@ -5701,11 +5698,8 @@ mod tests {
     }
 
     #[test]
-    fn resting_limits_use_subtle_lines_and_markers_but_stop_style_axis_tags() {
-        use aeris_charts_core::style::{
-            DARK_ACCENT_SUBTLE_RGB, DARK_NEGATIVE_SUBTLE_RGB, DEFAULT_ACCENT_RGB,
-            LIGHT_ACCENT_SUBTLE_RGB,
-        };
+    fn resting_limits_use_solid_side_colors_and_outlined_axis_tags() {
+        use aeris_charts_core::style::DEFAULT_ACCENT_RGB;
         let rgb = |c: (u8, u8, u8)| Color::rgb(c.0, c.1, c.2);
         let mut chart = chart_with_market();
         assert_eq!(
@@ -5782,18 +5776,15 @@ mod tests {
         };
         assert_eq!(
             marker(&mut chart, 100.5, "Buy Limit"),
-            (rgb(DARK_ACCENT_SUBTLE_RGB), style.buy, style.buy),
-            "buy limit quantity and middle text use the same --buy token"
+            (style.buy, style.label, chart.primary_text_color())
         );
         assert_eq!(
             marker(&mut chart, 99.25, "Sell Limit"),
-            (rgb(DARK_NEGATIVE_SUBTLE_RGB), style.sell, style.sell),
-            "sell limit quantity and middle text use the same --sell token"
+            (style.sell, style.label, chart.primary_text_color())
         );
         assert_eq!(
             marker(&mut chart, 103.0, "Sell Stop Limit"),
-            (rgb(DARK_NEGATIVE_SUBTLE_RGB), style.sell, style.sell),
-            "sell stop-limit quantity and middle text use the same --sell token"
+            (style.sell, style.label, chart.primary_text_color())
         );
         assert_eq!(
             marker(&mut chart, 101.5, "Buy Stop"),
@@ -5804,10 +5795,7 @@ mod tests {
         let frame = chart.build_frame();
         let segments = chart.frame_pane_segments(0).unwrap();
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
-        for (price, color) in [
-            (100.5, rgb(DARK_ACCENT_SUBTLE_RGB)),
-            (103.0, rgb(DARK_NEGATIVE_SUBTLE_RGB)),
-        ] {
+        for (price, color) in [(100.5, style.buy), (99.25, style.sell), (103.0, style.sell)] {
             let y = chart
                 .trading_price_coordinate(0, TradingPriceScale::Right, price)
                 .unwrap()
@@ -5818,7 +5806,7 @@ mod tests {
                     Prim::HLine { y: line_y, color: line_color, .. }
                         if *line_y == y && *line_color == color
                 )),
-                "limit line at {price} uses the subtle token"
+                "limit line at {price} uses its side color"
             );
         }
         // Like buy/sell stops, limits have no tinted fill on the axis. Their text and outline
@@ -5856,11 +5844,10 @@ mod tests {
         assert_eq!(tag("103.50").color, style.sell);
 
         chart.set_theme(crate::ChartTheme::Light);
-        assert_eq!(
-            marker(&mut chart, 100.5, "Buy Limit").0,
-            rgb(LIGHT_ACCENT_SUBTLE_RGB),
-            "the subtle fill follows the painted theme"
-        );
+        assert_eq!(marker(&mut chart, 100.5, "Buy Limit").0, style.buy);
+        assert_eq!(marker(&mut chart, 99.25, "Sell Limit").0, style.sell);
+        assert_eq!(style.take_profit, style.buy);
+        assert_eq!(style.stop_loss, style.sell);
     }
 
     #[test]
@@ -5931,7 +5918,7 @@ mod tests {
                 .count(),
             4
         );
-        for expected in ["Buy Limit", "TP  +24.00 USD", "SL  -24.00 USD"] {
+        for expected in ["Buy Limit", "+24.00 USD", "-24.00 USD"] {
             assert!(
                 trading.iter().any(
                     |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)
@@ -6100,7 +6087,7 @@ mod tests {
                 .iter()
                 .any(|primitive| matches!(primitive, Prim::VLine { x, .. } if *x == connector_x))
         );
-        for expected in ["TP  +24.00", "SL  -36.00"] {
+        for expected in ["+24.00", "-36.00"] {
             assert!(
                 trading.iter().any(
                     |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)
