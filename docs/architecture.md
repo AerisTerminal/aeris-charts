@@ -1785,8 +1785,8 @@ other implicit market up/down color (volume and up/down histograms, momentum his
 baseline defaults, markers, and volume profiles) resolves from the
 painted bullish/bearish pair at frame time; a stored default equal to a compiled market token follows that
 pair and keeps its alpha. Trading chrome and position tools never take that pair: order lines and
-markers use the trade tokens (buy, take-profit, and executed buys `--accent`, sell and stop-loss
-`--negative`, executed sells `--danger`, resting limits `--accent-subtle` /
+markers use the trade tokens (buy and executed buys `--accent`, sell `--negative`,
+take-profit `--positive`, stop-loss `--warning`, executed sells `--danger`, resting limits `--accent-subtle` /
 `--negative-subtle` of the painted surface), and PnL plus position profit/stop zones use the
 design system's gain/loss fills `--positive` / `--negative`. Footprint volume bars follow the
 platform order-book bar style: buy bars in `--positive` and sell bars in the order-book negative (`#ffacbf` in

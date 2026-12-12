@@ -216,6 +216,16 @@ pub struct InstrumentMetadata {
     pub currency: Option<String>,
 }
 
+impl InstrumentMetadata {
+    /// Gross estimate for chart previews only. Execution and accounting belong to the host.
+    pub fn projected_pnl(&self, entry: f64, exit: f64, long: bool, quantity: f64) -> Option<f64> {
+        let multiplier = self.point_value.filter(|value| *value > 0.0)?;
+        let delta = if long { exit - entry } else { entry - exit };
+        let value = delta * quantity * multiplier;
+        (quantity > 0.0 && value.is_finite()).then_some(value)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TradingPosition {
@@ -426,18 +436,15 @@ impl Default for TradingStyle {
         Self {
             position: accent,
             working_order: accent,
-            // Lines and their markers read by direction in the trade tokens, never the chart's
-            // positive/negative data pair: buy/long and take-profit in `--accent`, sell/short
-            // and stop-loss in `--negative`. Profit and risk are gain/loss data, so they use
-            // the `--positive` / `--negative` fills.
+            // Entries use side colors. Exits use distinct target and warning colors.
             buy: accent,
             sell: negative,
             buy_limit: None,
             sell_limit: None,
             profit: rgb(DEFAULT_POSITIVE_RGB),
             risk: rgb(DEFAULT_NEGATIVE_RGB),
-            take_profit: accent,
-            stop_loss: negative,
+            take_profit: rgb(DEFAULT_POSITIVE_RGB),
+            stop_loss: warning,
             pending: warning,
             inactive: Color::rgb(
                 aeris_charts_core::style::DEFAULT_TEXT_SECONDARY_RGB.0,
@@ -591,6 +598,7 @@ pub(crate) enum TradingRollback {
     },
     MovedOrder {
         id: OrderId,
+        revision: u32,
         price: f64,
         stop_price: Option<f64>,
     },
@@ -1469,7 +1477,10 @@ impl ChartEngine {
             })
     }
 
-    fn trading_order_drag_preview(&self, order: &WorkingOrder) -> Option<TradingPreview> {
+    pub(crate) fn trading_order_drag_preview(
+        &self,
+        order: &WorkingOrder,
+    ) -> Option<TradingPreview> {
         let single_price = order.kind == OrderKind::Limit
             || (order.kind == OrderKind::StopLimit && order.stop_price == Some(order.price));
         if !self.trading_order_actionable(order.status)
@@ -1667,6 +1678,7 @@ impl ChartEngine {
                         .find(|order| &order.id == order_id)?;
                     let rollback = TradingRollback::MovedOrder {
                         id: order.id.clone(),
+                        revision: order.revision,
                         price: order.price,
                         stop_price: order.stop_price,
                     };
@@ -2318,6 +2330,7 @@ impl ChartEngine {
                 }
                 TradingRollback::MovedOrder {
                     id,
+                    revision,
                     price,
                     stop_price,
                 } => {
@@ -2325,7 +2338,7 @@ impl ChartEngine {
                         .trading_state
                         .orders
                         .iter_mut()
-                        .find(|order| order.id == id)
+                        .find(|order| order.id == id && order.revision == revision)
                     {
                         order.price = price;
                         order.stop_price = stop_price;
@@ -2443,7 +2456,10 @@ impl ChartEngine {
         self.trading_state.visible_account_id.as_ref()
     }
 
-    pub fn set_trading_snapshot(&mut self, snapshot: TradingSnapshot) -> Result<(), ChartError> {
+    pub fn set_trading_snapshot(
+        &mut self,
+        mut snapshot: TradingSnapshot,
+    ) -> Result<(), ChartError> {
         let total = snapshot.positions.len() + snapshot.orders.len() + snapshot.executions.len();
         if total > MAX_TRADING_OBJECTS {
             return Err(ChartError::new(
@@ -2487,6 +2503,28 @@ impl ChartEngine {
             "round-trip",
         )?;
         let instrument_changed = self.trading_state.instrument != snapshot.instrument;
+        // A quote refresh can republish the pre-edit order before the host acknowledges
+        // a move. Only a newer order revision may supersede the pending price.
+        if !instrument_changed
+            && let TradingInteractionState::PendingHostAck {
+                rollback: TradingRollback::MovedOrder { id, revision, .. },
+                ..
+            } = &self.trading_state.interaction
+            && let Some(old) = self
+                .trading_state
+                .orders
+                .iter()
+                .find(|item| item.id == *id && item.revision == *revision)
+            && let Some(next) = snapshot.orders.iter_mut().find(|item| {
+                item.id == *id
+                    && item.revision == *revision
+                    && item.account_id == old.account_id
+                    && item.status == old.status
+            })
+        {
+            next.price = old.price;
+            next.stop_price = old.stop_price;
+        }
         let prior = std::mem::take(&mut self.trading_state);
         self.trading_state = TradingState {
             instrument: snapshot.instrument,
@@ -3212,6 +3250,77 @@ mod tests {
             oco_group_id: Some(id("oco-1", TradingGroupId::new)),
             revision: 1,
             annotations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn pending_protection_uses_parent_without_a_position_in_both_themes() {
+        for background in [
+            r##"{"layout":{"background":{"color":"#ffffff"}}}"##,
+            r##"{"layout":{"background":{"color":"#000000"}}}"##,
+        ] {
+            let mut chart = chart_with_market();
+            chart.apply_options(background).unwrap();
+            let mut parent = order("entry", OrderRole::Working, 101.0);
+            parent.side = OrderSide::Buy;
+            parent.position_id = None;
+            parent.quantity = 2.0;
+            parent.kind = OrderKind::StopLimit;
+            parent.stop_price = Some(parent.price);
+            let mut target = order("target", OrderRole::TakeProfit, 103.0);
+            target.quantity = 2.0;
+            target.position_id = None;
+            target.parent_order_id = Some(parent.id.clone());
+            let mut stop = target.clone();
+            stop.id = id("stop", OrderId::new);
+            stop.role = OrderRole::StopLoss;
+            stop.price = 99.0;
+            let instrument = InstrumentMetadata {
+                point_value: Some(1.0),
+                currency: Some("USD".into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                instrument.projected_pnl(87018.0, 96715.0, true, 2.0),
+                Some(19394.0)
+            );
+            assert_eq!(
+                instrument.projected_pnl(87018.0, 73023.0, true, 2.0),
+                Some(-27990.0)
+            );
+            assert_eq!(
+                instrument.projected_pnl(87018.0, 73023.0, false, 2.0),
+                Some(27990.0)
+            );
+            chart
+                .set_trading_snapshot(TradingSnapshot {
+                    instrument,
+                    orders: vec![parent, target, stop],
+                    ..Default::default()
+                })
+                .unwrap();
+            let frame = chart.build_frame();
+            for label in ["TP  +4.00 USD", "SL  -4.00 USD"] {
+                assert!(
+                    frame.panes[0]
+                        .main
+                        .iter()
+                        .any(|p| matches!(p, Prim::Text {text, ..} if text == label)),
+                    "{label}"
+                );
+            }
+            let axis = chart.build_axis_frame(
+                100.0,
+                |text, _| text.len() as f64 * 7.0,
+                |text, _| text.len() as f64 * 6.0,
+            );
+            assert_eq!(
+                axis.labels
+                    .iter()
+                    .filter(|label| label.text == "101.00" && label.border.is_some())
+                    .count(),
+                1
+            );
         }
     }
 
@@ -5822,7 +5931,7 @@ mod tests {
                 .count(),
             4
         );
-        for expected in ["Buy Limit", "+24.00 USD", "-24.00 USD"] {
+        for expected in ["Buy Limit", "TP  +24.00 USD", "SL  -24.00 USD"] {
             assert!(
                 trading.iter().any(
                     |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)
@@ -5937,6 +6046,7 @@ mod tests {
             .set_trading_snapshot(TradingSnapshot {
                 instrument: InstrumentMetadata {
                     tick_size: Some(0.25),
+                    point_value: Some(1.0),
                     ..InstrumentMetadata::default()
                 },
                 positions: vec![position(PositionSide::Long)],
@@ -5990,7 +6100,7 @@ mod tests {
                 .iter()
                 .any(|primitive| matches!(primitive, Prim::VLine { x, .. } if *x == connector_x))
         );
-        for expected in ["+24.00", "-36.00"] {
+        for expected in ["TP  +24.00", "SL  -36.00"] {
             assert!(
                 trading.iter().any(
                     |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)

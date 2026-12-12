@@ -123,11 +123,11 @@ impl<'a> TradingControlCluster<'a> {
 }
 
 const CELL_PAD_X: f64 = 8.0;
-const MAX_QUANTITY_WIDTH: f64 = 120.0;
+const MAX_QUANTITY_WIDTH: f64 = 180.0;
 /// The value cell holds PnL or the order type. Its floor keeps a ticking PnL from resizing the
 /// marker (and moving the close cell under the pointer) until the value outgrows it.
 const VALUE_MIN_WIDTH: f64 = 76.0;
-const MAX_VALUE_WIDTH: f64 = 180.0;
+const MAX_VALUE_WIDTH: f64 = 280.0;
 const PROTECTION_BUTTON_WIDTH: f64 = 28.0;
 const PROTECTION_BUTTON_GAP: f64 = 3.0;
 /// Separation between independent annotation chips.
@@ -723,9 +723,15 @@ impl ChartEngine {
             );
         }
         if order.role != OrderRole::Working {
+            let role = if order.role == OrderRole::TakeProfit {
+                "TP"
+            } else {
+                "SL"
+            };
             let (text, color) = self
                 .trading_protection_pnl(order, self.trading_effective_order_price(order))
-                .unwrap_or_else(|| ("—".to_string(), self.primary_text_color()));
+                .map(|(pnl, color)| (format!("{role}  {pnl}"), color))
+                .unwrap_or_else(|| (role.to_string(), self.primary_text_color()));
             return (TradingControlSegmentKind::Pnl, text, color);
         }
         let kind = match order.kind {
@@ -1394,24 +1400,21 @@ impl ChartEngine {
             .trading_state
             .positions
             .iter()
-            .find(|position| order.position_id.as_ref() == Some(&position.id))?;
-        let direction = if position.side == PositionSide::Long {
-            1.0
-        } else {
-            -1.0
-        };
+            .find(|position| order.position_id.as_ref() == Some(&position.id));
+        let (anchor, long) =
+            self.trading_preview_relation(&self.trading_order_drag_preview(order)?)?;
         let quantity = (order.quantity - order.filled_quantity).max(0.0);
-        let value = (price - position.average_price)
-            * direction
-            * quantity
-            * self.trading_state.instrument.point_value.unwrap_or(1.0);
+        let value = self
+            .trading_state
+            .instrument
+            .projected_pnl(anchor, price, long, quantity)?;
         let color = if value >= 0.0 {
-            self.trading_style().profit
+            self.trading_style().take_profit
         } else {
-            self.trading_style().risk
+            self.trading_style().stop_loss
         };
         Some((
-            self.trading_pnl_text(value, position.currency.as_deref()),
+            self.trading_pnl_text(value, position.and_then(|p| p.currency.as_deref())),
             color,
         ))
     }
@@ -2238,7 +2241,7 @@ impl ChartEngine {
                     }
                     if order.kind == crate::OrderKind::StopLimit
                         && let Some(stop_price) =
-                            order.stop_price.filter(|price| *price != display_price)
+                            order.stop_price.filter(|price| *price != order.price)
                         && let Some(stop_y) =
                             self.trading_price_coordinate(pane_index, order.price_scale, stop_price)
                     {
@@ -2330,6 +2333,18 @@ impl ChartEngine {
                 } else {
                     "SL"
                 };
+                let detail = self
+                    .trading_preview_relation(preview)
+                    .and_then(|(entry, long)| {
+                        self.trading_state.instrument.projected_pnl(
+                            entry,
+                            preview.price,
+                            long,
+                            preview.quantity,
+                        )
+                    })
+                    .map(|value| format!("{role}  {}", self.trading_pnl_text(value, None)));
+                let role = detail.as_deref().unwrap_or(role);
                 let segments = [
                     TradingControlSegment {
                         kind: TradingControlSegmentKind::Quantity,
@@ -2342,7 +2357,7 @@ impl ChartEngine {
                         kind: TradingControlSegmentKind::OrderType,
                         text: role,
                         width: self.trading_value_width(role),
-                        color: self.primary_text_color(),
+                        color: semantic,
                         filled: false,
                     },
                 ];
@@ -2382,9 +2397,9 @@ impl ChartEngine {
                     let bottom = anchor_y.max(preview_y).min(pane.top + pane.height);
                     if bottom > top {
                         let fill = if preview.role == OrderRole::TakeProfit {
-                            self.trading_style().profit
+                            self.trading_style().take_profit
                         } else {
-                            self.trading_style().risk
+                            self.trading_style().stop_loss
                         };
                         regions.push(Prim::Rect {
                             rect: IRect {

@@ -2237,6 +2237,7 @@ impl ChartEngine {
             );
             if order.kind == crate::OrderKind::StopLimit
                 && let Some(stop_price) = order.stop_price
+                && stop_price != order.price
             {
                 append(
                     &mut tags.orders,
