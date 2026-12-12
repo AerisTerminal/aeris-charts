@@ -16,7 +16,7 @@
 //!
 //! Nothing below this crate knows GPUI exists. `aeris_charts_core`, `aeris_charts_engine` and `aeris_charts_render`
 //! contain no GPUI import, type, or `#[cfg]` branch, and GPUI is an **optional** dependency here:
-//! without the `gpui-backend` feature, `cargo build`/`cargo test` never compile it.
+//! without `gpui-backend`, library builds omit GPUI. Native tests use platform dev-dependencies.
 //!
 //! # Two halves
 //!
@@ -281,7 +281,7 @@ impl GpuiChartRenderer {
         self.scratch.capacity_bytes()
     }
 
-    /// Drop every cached resource.
+    /// Drop cached text metrics and shaped lines. Immutable image payloads remain reusable.
     ///
     /// Explicit rather than inferred so resource invalidation remains deterministic.
     /// Call when something the cache keys cannot observe changes: a registered font set, a theme

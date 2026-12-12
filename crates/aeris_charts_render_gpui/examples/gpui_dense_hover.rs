@@ -259,17 +259,20 @@ impl Render for DenseHover {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(CSS_W), px(CSS_H)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 window.set_window_title("Aeris Charts — dense hover measurement");
                 cx.new(|_| DenseHover::new())
             },
-        )
-        .expect("the measurement window opens");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            opening.await.expect("the measurement window opens");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }

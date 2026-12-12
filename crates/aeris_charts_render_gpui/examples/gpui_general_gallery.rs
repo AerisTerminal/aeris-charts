@@ -892,6 +892,7 @@ struct ChartCard {
     frame: ChartFrame,
     axis: Vec<Prim>,
     input: GpuiChartInput,
+    activation: Option<gpui::Subscription>,
     built_for: (f32, f32, f32),
 }
 
@@ -904,6 +905,7 @@ impl ChartCard {
             frame: ChartFrame::default(),
             axis: Vec::new(),
             input: GpuiChartInput::default(),
+            activation: None,
             built_for: (0.0, 0.0, 0.0),
         }
     }
@@ -983,7 +985,17 @@ impl ChartCard {
 }
 
 impl Render for ChartCard {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.activation.get_or_insert_with(|| {
+            cx.observe_window_activation(window, |card, window, cx| {
+                if card
+                    .input
+                    .window_activation_changed(&mut card.engine, window.is_window_active())
+                {
+                    cx.notify();
+                }
+            })
+        });
         let move_entity = cx.entity();
         let down_entity = cx.entity();
         let up_entity = cx.entity();
@@ -1107,17 +1119,20 @@ impl Render for Gallery {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 window.set_window_title("Aeris Charts — General gallery");
                 cx.new(|cx| Gallery::new(cx))
             },
-        )
-        .expect("the gallery window opens");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            opening.await.expect("the gallery window opens");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }

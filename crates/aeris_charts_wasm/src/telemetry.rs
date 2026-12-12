@@ -210,6 +210,7 @@ fn wasm_memory_bytes() -> f64 {
 /// The page's high-resolution clock, resolved off the global object so this works in a `Window`
 /// and in a `Worker` alike (the latter matters for offscreen rendering). `None` leaves frame CPU
 /// timing at zero rather than failing a render.
+#[cfg(target_arch = "wasm32")]
 pub fn performance() -> Option<web_sys::Performance> {
     use wasm_bindgen::{JsCast, JsValue};
     js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("performance"))

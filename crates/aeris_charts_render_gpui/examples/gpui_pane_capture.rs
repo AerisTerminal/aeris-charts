@@ -492,7 +492,7 @@ fn main() {
     let window_title = format!("{WINDOW_TITLE_PREFIX}-{}", std::process::id());
     application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(pane_width), px(pane_height)), cx);
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -501,7 +501,7 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 let scale_factor = window.scale_factor();
                 cx.new(|_| {
                     Capture::new(
@@ -512,8 +512,19 @@ fn main() {
                     )
                 })
             },
-        )
-        .expect("the finite GPUI capture window opens");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            let handle = opening.await.expect("the finite GPUI capture window opens");
+            handle
+                .update(cx, |_, window, _| {
+                    if window.is_maximized() {
+                        window.zoom_window();
+                    }
+                    window.resize(size(px(pane_width), px(pane_height)));
+                })
+                .expect("size the pane capture surface");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }

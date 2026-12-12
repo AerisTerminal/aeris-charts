@@ -8,8 +8,5 @@ repository.workspace = true
 publish.workspace = true
 description = "Draw-list IR and rendering math (bar widths, primitives) — backend-agnostic"
 
-[dependencies]
-aeris_charts_core = { path = "../aeris_charts_core" }
-
 [lints]
 workspace = true

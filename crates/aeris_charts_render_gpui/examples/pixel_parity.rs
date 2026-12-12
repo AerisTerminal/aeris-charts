@@ -626,7 +626,7 @@ fn main() {
             size(px(fixtures::LOGICAL_W), px(fixtures::LOGICAL_H)),
             cx,
         );
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -635,7 +635,7 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 let scale = window.scale_factor();
                 println!(
                     "harness: window scale factor {scale}; GPU specs {:?}",
@@ -643,8 +643,19 @@ fn main() {
                 );
                 cx.new(|_| Harness::new(scale, out_dir.clone(), tolerance))
             },
-        )
-        .expect("the harness window opens");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            let handle = opening.await.expect("the harness window opens");
+            handle
+                .update(cx, |_, window, _| {
+                    if window.is_maximized() {
+                        window.zoom_window();
+                    }
+                    window.resize(size(px(fixtures::LOGICAL_W), px(fixtures::LOGICAL_H)));
+                })
+                .expect("size the parity surface");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }

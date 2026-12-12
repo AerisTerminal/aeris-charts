@@ -120,12 +120,22 @@ impl GpuiChartInput {
         engine.input_pointer_move(input, event.dragging());
     }
 
-    /// Chart hover enter/exit from GPUI's `on_hover`. Leaving releases the pointer, its hover
-    /// promotions, and the crosshair so nothing stays highlighted after the pointer exits.
+    /// Chart hover enter/exit from GPUI's `on_hover`. Outside an active gesture, leaving releases hover
+    /// promotions and the crosshair. Captured gestures continue until release or cancellation.
     pub fn hover_changed(&self, engine: &mut ChartEngine, hovered: bool) {
         if !hovered {
             engine.input_pointer_leave();
         }
+    }
+
+    /// Forward window activation changes. Leaving a hitbox preserves a drag, but losing
+    /// activation can prevent the platform from ever delivering its matching release.
+    pub fn window_activation_changed(&self, engine: &mut ChartEngine, active: bool) -> bool {
+        if active {
+            return false;
+        }
+        engine.input_cancel();
+        true
     }
 
     /// Primary-button release, including a release outside the chart.
@@ -565,6 +575,48 @@ mod wheel_tests {
             chart.take_input_events(),
             vec![aeris_charts_engine::ChartInputEvent::DoubleClick { x: 300.0, y: 150.0 }]
         );
+    }
+
+    #[test]
+    fn window_exit_preserves_a_drag_until_release_or_deactivation() {
+        let input = GpuiChartInput::default();
+        let mut chart = crate::fixtures::dense_indicator_chart(200, 640., 360., 1.);
+        chart.recompute_layout_with_measure(true, |_, _| 48., |_, _| 48.);
+        chart.fit_content();
+        for cancel in [false, true, false] {
+            input.mouse_down(
+                &mut chart,
+                &MouseDownEvent {
+                    position: point(px(250.), px(150.)),
+                    click_count: 1,
+                    ..Default::default()
+                },
+            );
+            input.mouse_move(
+                &mut chart,
+                &MouseMoveEvent {
+                    position: point(px(290.), px(150.)),
+                    pressed_button: Some(gpui::MouseButton::Left),
+                    ..Default::default()
+                },
+            );
+            input.hover_changed(&mut chart, false);
+            assert!(!input.window_activation_changed(&mut chart, true));
+            assert_eq!(chart.input_cursor(), ChartCursor::Grabbing);
+            if cancel {
+                assert!(input.window_activation_changed(&mut chart, false));
+            } else {
+                input.mouse_up(
+                    &mut chart,
+                    &MouseUpEvent {
+                        position: point(px(700.), px(150.)),
+                        click_count: 1,
+                        ..Default::default()
+                    },
+                );
+            }
+            assert_ne!(chart.input_cursor(), ChartCursor::Grabbing);
+        }
     }
 
     #[test]

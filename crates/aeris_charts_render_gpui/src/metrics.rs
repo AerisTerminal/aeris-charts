@@ -26,8 +26,17 @@ pub struct GpuiFrameMetrics {
     pub image_runs_painted: u32,
     /// `paint_image` errors surfaced as an exact count rather than silently discarded.
     pub image_paint_failures: u32,
+    /// New BGRA payload bytes prepared for GPUI, excluding cache hits and driver overhead.
+    pub image_upload_bytes: u64,
+    /// Payload bytes retained by this renderer after submission.
+    pub image_cache_bytes: usize,
+    /// Image resources evicted and release requests that failed during this paint.
+    pub image_evictions: u32,
+    pub image_release_failures: u32,
     /// Text runs GPUI actually shaped and painted (`paint_frame` only).
     pub glyph_runs_painted: u32,
+    /// Glyph or rotated sprite submissions rejected by GPUI.
+    pub glyph_paint_failures: u32,
     /// Clip (content-mask) pushes.
     pub clips: u32,
     /// Plain opaque quads collapsed into batched paths at submission time, and how many batches
@@ -47,6 +56,19 @@ pub struct GpuiFrameMetrics {
 }
 
 impl GpuiFrameMetrics {
+    #[cfg(feature = "gpui-backend")]
+    pub(crate) fn reset_submission(&mut self) {
+        self.image_runs_painted = 0;
+        self.image_paint_failures = 0;
+        self.image_evictions = 0;
+        self.image_release_failures = 0;
+        self.glyph_runs_painted = 0;
+        self.glyph_paint_failures = 0;
+        self.batched_quads = 0;
+        self.quad_batches = 0;
+        // Durations, cache counters and byte totals are overwritten at the end of paint.
+    }
+
     /// Total nanoseconds attributable to the adapter.
     pub fn total_nanos(&self) -> u64 {
         self.plan_nanos.saturating_add(self.paint_nanos)
@@ -82,4 +104,28 @@ mod tests {
         };
         assert_eq!(m.total_nanos(), u64::MAX);
     }
+}
+
+#[cfg(all(test, feature = "gpui-backend"))]
+#[test]
+fn retained_submission_preserves_only_plan_counts() {
+    let plan = GpuiFrameMetrics {
+        ops: 12,
+        dropped_prims: 2,
+        image_runs: 3,
+        ..Default::default()
+    };
+    let mut previous = GpuiFrameMetrics {
+        image_runs_painted: 2,
+        image_paint_failures: 1,
+        image_evictions: 2,
+        image_release_failures: 1,
+        glyph_runs_painted: 1,
+        glyph_paint_failures: 1,
+        batched_quads: 8,
+        quad_batches: 1,
+        ..plan
+    };
+    previous.reset_submission();
+    assert_eq!(previous, plan);
 }

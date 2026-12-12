@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "charts_gpui_consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "charts_gpui_consumer"
+path = "main.rs"
+
+[dependencies]
+aeris_charts_engine = { path = "../../../aeris_charts_engine" }
+aeris_charts_render_gpui = { path = "../..", features = ["gpui-backend"] }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "29358526635178823e10facbc4c0d1f713deeb0f", version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "29358526635178823e10facbc4c0d1f713deeb0f", version = "=0.3.0", default-features = false, features = ["test-support", "bench-support", "wayland", "x11"] }
+anyhow = "1"
+image = { version = "0.25", default-features = false }

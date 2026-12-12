@@ -476,6 +476,7 @@ struct Probe {
     /// Real engine-produced watermark/axis/crosshair top layer.
     axis: Vec<Prim>,
     focus_handle: Option<FocusHandle>,
+    activation: Option<gpui::Subscription>,
     /// Size and DPR the frame was last built for, so resize and scale changes are detected.
     built_for: (f32, f32, f32),
     dirty: bool,
@@ -546,6 +547,7 @@ impl Probe {
             frame: ChartFrame::default(),
             axis: Vec::new(),
             focus_handle: None,
+            activation: None,
             built_for: (0.0, 0.0, 0.0),
             dirty: true,
             plan_dirty: true,
@@ -1346,10 +1348,8 @@ impl Probe {
     }
 
     fn on_hover(&mut self, hovered: &bool, _window: &mut Window, cx: &mut Context<Self>) {
-        if !*hovered {
-            self.engine.input_pointer_leave();
-            self.after_input(cx);
-        }
+        self.input.hover_changed(&mut self.engine, *hovered);
+        self.after_input(cx);
     }
 
     fn on_mouse_down(
@@ -1485,6 +1485,16 @@ fn paint_probe(probe: &mut Probe, bounds: Bounds<gpui::Pixels>, window: &mut Win
 
 impl Render for Probe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.activation.get_or_insert_with(|| {
+            cx.observe_window_activation(window, |probe, window, cx| {
+                if probe
+                    .input
+                    .window_activation_changed(&mut probe.engine, window.is_window_active())
+                {
+                    probe.after_input(cx);
+                }
+            })
+        });
         let entity: Entity<Probe> = cx.entity();
         let prepaint_entity = entity.clone();
 
@@ -3224,7 +3234,7 @@ fn main() {
             },
             cx,
         );
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -3246,9 +3256,12 @@ fn main() {
                 };
                 cx.new(|_| root)
             },
-        )
-        .expect("the probe window opens");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            opening.await.expect("the probe window opens");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }
 

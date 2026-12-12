@@ -458,9 +458,14 @@ API within their minor line except where a correctness or security repair cannot
 releases may add, change, or remove pre-1.0 Rust APIs. Consumers should pin one repository revision
 for all direct Aeris dependencies.
 
-`aeris_charts_render_gpui` is experimental because it tracks a reviewed Zed Git revision whose API
-differs from the crates.io `gpui` release. Exact Git revisions are required for that backend;
-floating Git dependencies are unsupported.
+`aeris_charts_render_gpui` remains experimental. Hosts must use the same standalone
+`zed-industries/gpui` source and exact revision as the [executor manifest](../crates/aeris_charts_render_gpui/Cargo.toml)
+for both `gpui` and `gpui_platform`. Upgrade the host component library and all Charts pins together.
+Keep `windows-manifest` on Windows and select Linux compositors on `gpui_platform`.
+Window creation returns a task. Await its result before using the handle. Forward window
+activation changes to `GpuiChartInput::window_activation_changed` and ordinary hover changes
+to `hover_changed`. The [consumer](../crates/aeris_charts_render_gpui/tools/consumer/main.rs)
+exercises the shared window types and both prepared-frame paint paths.
 
 ## Release policy
 

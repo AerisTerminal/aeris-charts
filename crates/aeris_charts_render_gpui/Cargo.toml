@@ -2,16 +2,15 @@
 name = "aeris_charts_render_gpui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
 publish.workspace = true
 description = "Optional GPUI executor for the Prim IR: lowers Aeris's backend-neutral frame into GPUI scene primitives"
 
-# GPUI itself is OPTIONAL and off by default, so `cargo build/test --workspace` never compiles it
-# Normal non-GPUI builds do not compile GPUI. Everything except the thin
-# `backend` module — the whole Prim lowering, snapping, cache, and metrics layer — is
-# GPUI-free and unit-testable without a window or a GPU.
+# Normal library builds keep the executor GPUI-free. Native examples and tests
+# resolve platform support through development dependencies.
 [features]
 default = []
 gpui-backend = ["dep:gpui", "dep:image", "dep:smallvec"]
@@ -21,10 +20,7 @@ aeris_charts_core = { path = "../aeris_charts_core" }
 aeris_charts_engine = { path = "../aeris_charts_engine" }
 aeris_charts_render = { path = "../aeris_charts_render" }
 
-# GPUI is sourced from Zed because Aeris and Aeris Terminal intentionally track the current pre-1.0
-# API. Both dependencies pin the same reviewed immutable commit; upgrades are explicit manifest and
-# lockfile changes and must pass the complete GPUI parity suite.
-#
+# Match the external host and parity harness to one reviewed standalone revision.
 # `default-features = false` keeps unrelated platform feature paths out of the graph, so Windows
 # resolves cleanly to GPUI's native backend.
 #
@@ -32,7 +28,7 @@ aeris_charts_render = { path = "../aeris_charts_render" }
 # only resolves under a comctl32 v6 activation context. That context comes from the application
 # manifest this feature embeds. Without it the executable fails to load at all
 # (STATUS_ENTRYPOINT_NOT_FOUND, 0xC0000139) before `main` runs.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "2a1fed50ce8dc9e662fd0035ec577481f90fba25", version = "=0.2.2", optional = true, default-features = false, features = [
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "29358526635178823e10facbc4c0d1f713deeb0f", version = "=0.3.0", optional = true, default-features = false, features = [
     "windows-manifest",
 ] }
 image = { version = "0.25", optional = true, default-features = false }
@@ -40,7 +36,7 @@ smallvec = { version = "1", optional = true }
 
 # The pixel-parity harness diffs GPUI's real output against Aeris's existing native rasterizer.
 [dev-dependencies]
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "2a1fed50ce8dc9e662fd0035ec577481f90fba25", default-features = false, features = [
+gpui_platform = { version = "=0.3.0", git = "https://github.com/zed-industries/gpui", rev = "29358526635178823e10facbc4c0d1f713deeb0f", default-features = false, features = [
     "wayland",
     "x11",
 ] }
@@ -50,11 +46,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tiny-skia = "0.12"
-
-# GPUI's compositor selection is compiled in `gpui` itself. Enabling X11/Wayland only on
-# `gpui_platform` leaves `gpui::guess_compositor()` headless under Xvfb even with DISPLAY set.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "2a1fed50ce8dc9e662fd0035ec577481f90fba25", version = "=0.2.2", default-features = false, features = ["wayland", "x11"] }
 
 [lints]
 workspace = true

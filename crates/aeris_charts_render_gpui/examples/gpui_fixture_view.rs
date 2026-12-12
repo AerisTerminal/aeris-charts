@@ -55,13 +55,13 @@ fn main() {
             size(px(fixtures::LOGICAL_W), px(fixtures::LOGICAL_H)),
             cx,
         );
-        cx.open_window(
+        let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 let scale = window.scale_factor();
                 println!("fixture-view: window scale factor {scale}");
                 let fixture = fixtures::all(scale)
@@ -73,8 +73,11 @@ fn main() {
                     fixture,
                 })
             },
-        )
-        .expect("the fixture window opens");
-        cx.activate(true);
+        );
+        cx.spawn(async move |cx| {
+            opening.await.expect("the fixture window opens");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }

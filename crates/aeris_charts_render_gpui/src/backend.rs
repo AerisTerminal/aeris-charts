@@ -21,7 +21,7 @@
 //! inside it to share one order — which would flatten the chart's z-order. Clipping therefore goes
 //! through `with_content_mask`, which affects masking only.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use gpui::{
     App, Background, Bounds, ContentMask, FillOptions, FillRule, Font, FontStyle, FontWeight, Hsla,
@@ -125,10 +125,13 @@ impl Transform {
 /// separate `fallbacks`, so the list is split on commas — the first entry becomes the family and
 /// the rest become fallbacks, which is what the CSS list means.
 pub fn to_font(run: &TextRun) -> Font {
+    resolve_family(&run.family, run.weight, run.italic)
+}
+
+fn resolve_family(family: &str, weight: u16, italic: bool) -> Font {
     // CSS `system-ui` (the chart's default family) is GPUI's `.SystemUIFont` alias for the
     // platform UI font.
-    let mut parts = run
-        .family
+    let mut parts = family
         .split(',')
         .map(|p| p.trim().trim_matches(['"', '\''].as_ref()))
         .filter(|p| !p.is_empty())
@@ -139,8 +142,8 @@ pub fn to_font(run: &TextRun) -> Font {
         family: family.into(),
         features: Default::default(),
         fallbacks: (!fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(fallbacks)),
-        weight: FontWeight(run.weight as f32),
-        style: if run.italic {
+        weight: FontWeight(weight as f32),
+        style: if italic {
             FontStyle::Italic
         } else {
             FontStyle::Normal
@@ -199,18 +202,7 @@ pub fn text_cap_centerer(
         if !(size.is_finite() && size > 0.0) {
             return aeris_charts_engine::TextCapMetrics::default();
         }
-        let font = to_font(&TextRun {
-            x: 0.0,
-            y: 0.0,
-            text: String::new(),
-            color: Color::rgb(0, 0, 0),
-            size: size as f32,
-            family: family.to_owned(),
-            align: aeris_charts_render::draw_list::TextAlign::Left,
-            weight,
-            italic,
-            angle: 0.0,
-        });
+        let font = resolve_family(family, weight, italic);
         let font_size = px(size as f32);
         let font_id = text_system.resolve_font(&font);
         let ascent: f32 = text_system.ascent(font_id, font_size).into();
@@ -224,34 +216,41 @@ pub fn text_cap_centerer(
 }
 
 fn measure_with(
-    text_system: &Rc<gpui::WindowTextSystem>,
+    text_system: &gpui::WindowTextSystem,
     text: &str,
     family: &str,
     size: f32,
     weight: u16,
     italic: bool,
 ) -> GpuiTextMetrics {
-    let run = TextRun {
-        x: 0.0,
-        y: 0.0,
-        text: text.to_owned(),
-        color: Color::rgb(0, 0, 0),
-        size,
-        family: family.to_owned(),
-        align: aeris_charts_render::draw_list::TextAlign::Left,
-        weight,
-        italic,
-        angle: 0.0,
-    };
-    let font = to_font(&run);
-    let font_size = px(size);
+    let shaped = shape_label(
+        text_system,
+        text,
+        resolve_family(family, weight, italic),
+        px(size),
+        gpui::black(),
+    );
+    GpuiTextMetrics {
+        width: shaped.line.width.into(),
+        ascent: shaped.ascent,
+        descent: shaped.descent,
+    }
+}
+
+fn shape_label(
+    text_system: &gpui::WindowTextSystem,
+    text: &str,
+    font: Font,
+    font_size: Pixels,
+    color: Hsla,
+) -> CachedShapedText {
     let font_id = text_system.resolve_font(&font);
     let ascent: f32 = text_system.ascent(font_id, font_size).into();
     let descent: f32 = text_system.descent(font_id, font_size).into();
     let gpui_run = gpui::TextRun {
         len: text.len(),
         font,
-        color: gpui::black(),
+        color,
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -262,8 +261,8 @@ fn measure_with(
         std::slice::from_ref(&gpui_run),
         None,
     );
-    GpuiTextMetrics {
-        width: line.width.into(),
+    CachedShapedText {
+        line,
         ascent,
         descent,
     }
@@ -395,7 +394,8 @@ pub(crate) struct RasterImageCache {
     entries: HashMap<ImageCacheKey, (Arc<RenderImage>, u64, usize)>,
     bytes: usize,
     tick: u64,
-    /// Evicted uploads whose atlas tiles are released before the next frame paints.
+    prepared_bytes: u64,
+    /// Drained on insertion. GPUI defers removal of tiles referenced by a frame.
     evicted: Vec<Arc<RenderImage>>,
 }
 
@@ -425,12 +425,9 @@ impl RasterImageCache {
             *stamp = self.tick;
             return Some(Arc::clone(image));
         }
-        // One replicated edge texel around the image keeps GPUI's bilinear sampler from
-        // fading the visible edge into transparent atlas padding.
+        // GPUI clamps samples to the first and last texel centers inside the tile.
         let texel = |x: u32, y: u32| {
-            let x = x.saturating_sub(1).min(source.width - 1) as usize;
-            let y = y.saturating_sub(1).min(source.height - 1) as usize;
-            let src = (y * source.width as usize + x) * 4;
+            let src = (y as usize * source.width as usize + x as usize) * 4;
             [
                 source.pixels[src + 2],
                 source.pixels[src + 1],
@@ -438,14 +435,17 @@ impl RasterImageCache {
                 (f32::from(source.pixels[src + 3]) * opacity).round() as u8,
             ]
         };
-        let padded_width = source.width.checked_add(2)?.checked_mul(scale_x)?;
-        let padded_height = source.height.checked_add(2)?.checked_mul(scale_y)?;
-        let row_bytes = (padded_width as usize).checked_mul(4)?;
-        let bytes = row_bytes.checked_mul(padded_height as usize)?;
+        let upload_width = source.width.checked_mul(scale_x)?;
+        let upload_height = source.height.checked_mul(scale_y)?;
+        if upload_width > MAX_UPLOAD_EDGE || upload_height > MAX_UPLOAD_EDGE {
+            return None;
+        }
+        let row_bytes = (upload_width as usize).checked_mul(4)?;
+        let bytes = row_bytes.checked_mul(upload_height as usize)?;
         let mut pixels = Vec::with_capacity(bytes);
-        for y in 0..source.height + 2 {
+        for y in 0..source.height {
             let row = pixels.len();
-            for x in 0..source.width + 2 {
+            for x in 0..source.width {
                 let bgra = texel(x, y);
                 for _ in 0..scale_x {
                     pixels.extend_from_slice(&bgra);
@@ -455,7 +455,7 @@ impl RasterImageCache {
                 pixels.extend_from_within(row..row + row_bytes);
             }
         }
-        let buffer = RgbaImage::from_raw(padded_width, padded_height, pixels)?;
+        let buffer = RgbaImage::from_raw(upload_width, upload_height, pixels)?;
         let image = Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buffer), 1)));
         while !self.entries.is_empty()
             && (self.entries.len() >= IMAGE_CACHE_ENTRIES || self.bytes + bytes > IMAGE_CACHE_BYTES)
@@ -473,14 +473,15 @@ impl RasterImageCache {
                 self.evicted.push(image);
             }
         }
+        self.prepared_bytes += bytes as u64;
         self.bytes += bytes;
         self.entries
             .insert(key, (Arc::clone(&image), self.tick, bytes));
         Some(image)
     }
 
-    fn take_evicted(&mut self) -> Vec<Arc<RenderImage>> {
-        std::mem::take(&mut self.evicted)
+    fn take_evicted(&mut self) -> impl ExactSizeIterator<Item = Arc<RenderImage>> + '_ {
+        self.evicted.drain(..)
     }
 }
 
@@ -491,25 +492,27 @@ impl RasterImageCache {
 /// sampler. Powers of two keep the upload stable while zooming within a factor of two.
 fn nearest_upscale(device_px_per_texel: f32, texels: u32) -> u32 {
     let wanted = if device_px_per_texel.is_finite() && device_px_per_texel > 1.0 {
-        (device_px_per_texel.ceil() as u32).next_power_of_two()
+        (device_px_per_texel.ceil() as u32)
+            .min(MAX_UPLOAD_EDGE)
+            .next_power_of_two()
     } else {
         1
     };
-    let limit = (MAX_UPLOAD_EDGE / texels.saturating_add(2)).max(1);
+    let limit = (MAX_UPLOAD_EDGE / texels.max(1)).max(1);
     wanted.min(1 << (31 - limit.leading_zeros()))
 }
 
-/// Device-px placement of the padded GPUI sprite that maps `source` texels exactly onto the
+/// Device-px placement of the GPUI sprite that maps `source` texels exactly onto the
 /// visible `rect`; the caller clips the sprite to `rect`.
 fn image_sprite_rect(rect: DeviceRect, source: [f32; 4], width: u32, height: u32) -> DeviceRect {
     let [x, y, w, h] = source;
     let texel_width = rect.w / w;
     let texel_height = rect.h / h;
     DeviceRect::new(
-        rect.x - (x + 1.0) * texel_width,
-        rect.y - (y + 1.0) * texel_height,
-        (width as f32 + 2.0) * texel_width,
-        (height as f32 + 2.0) * texel_height,
+        rect.x - x * texel_width,
+        rect.y - y * texel_height,
+        width as f32 * texel_width,
+        height as f32 * texel_height,
     )
 }
 
@@ -640,11 +643,9 @@ fn paint_plan(
     cx: &mut App,
     metrics: &mut GpuiFrameMetrics,
 ) {
-    // The previous frame has been presented, so its evicted uploads can leave the atlas.
-    for image in images.take_evicted() {
-        // Removal only fails for an image the atlas never received; nothing is retained then.
-        let _ = window.drop_image(image);
-    }
+    // Repainting a retained plan may pass the previous full paint report.
+    metrics.reset_submission();
+    images.prepared_bytes = 0;
     let transform = Transform::new(viewport, scale_factor);
     paint_range(
         plan,
@@ -658,6 +659,8 @@ fn paint_plan(
         cx,
         metrics,
     );
+    metrics.image_upload_bytes = images.prepared_bytes;
+    metrics.image_cache_bytes = images.bytes;
 }
 
 #[allow(clippy::too_many_arguments)] // one context bundle per GPUI paint call; splitting it would
@@ -768,7 +771,14 @@ fn paint_range(
                         nearest_upscale(rect.h / source[3], image.height),
                     ),
                 };
-                if let Some(data) = images.resolve(image, *opacity, upscale) {
+                let data = images.resolve(image, *opacity, upscale);
+                for evicted in images.take_evicted() {
+                    metrics.image_evictions += 1;
+                    if window.drop_image(evicted).is_err() {
+                        metrics.image_release_failures += 1;
+                    }
+                }
+                if let Some(data) = data {
                     let bounds = transform.bounds(*rect);
                     let image_bounds = transform.bounds(image_sprite_rect(
                         *rect,
@@ -892,32 +902,14 @@ fn paint_rotated_text(
     metrics: &mut GpuiFrameMetrics,
 ) {
     let font_size = transform.len(run.size);
-    let shape_key = ShapedTextKey::for_run(run, font_size);
-    let cached = shaped_text.get_or_shape(shape_key, || {
-        let font = to_font(run);
-        let text_system = window.text_system().clone();
-        let font_id = text_system.resolve_font(&font);
-        let ascent: f32 = text_system.ascent(font_id, font_size).into();
-        let descent: f32 = text_system.descent(font_id, font_size).into();
-        let gpui_run = gpui::TextRun {
-            len: run.text.len(),
-            font,
-            color: to_hsla(run.color),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = text_system.shape_line(
-            SharedString::from(run.text.clone()),
+    let cached = shaped_text.get_or_shape(ShapedTextKey::for_run(run, font_size), || {
+        shape_label(
+            window.text_system(),
+            &run.text,
+            to_font(run),
             font_size,
-            std::slice::from_ref(&gpui_run),
-            None,
-        );
-        CachedShapedText {
-            line,
-            ascent,
-            descent,
-        }
+            to_hsla(run.color),
+        )
     });
 
     let font_size_value = f32::from(font_size);
@@ -968,7 +960,7 @@ fn paint_rotated_text(
         cx,
     ) {
         Ok(()) => metrics.glyph_runs_painted += 1,
-        Err(_) => metrics.dropped_prims += 1,
+        Err(_) => metrics.glyph_paint_failures += 1,
     }
 }
 
@@ -1169,32 +1161,14 @@ fn paint_text(
 ) {
     // GPUI's text system works in logical px, so the run's device-px size converts too.
     let font_size = transform.len(run.size);
-    let shape_key = ShapedTextKey::for_run(run, font_size);
-    let cached = shaped_text.get_or_shape(shape_key, || {
-        let font = to_font(run);
-        let text_system = window.text_system().clone();
-        let font_id = text_system.resolve_font(&font);
-        let ascent: f32 = text_system.ascent(font_id, font_size).into();
-        let descent: f32 = text_system.descent(font_id, font_size).into();
-        let gpui_run = gpui::TextRun {
-            len: run.text.len(),
-            font,
-            color: to_hsla(run.color),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = text_system.shape_line(
-            SharedString::from(run.text.clone()),
+    let cached = shaped_text.get_or_shape(ShapedTextKey::for_run(run, font_size), || {
+        shape_label(
+            window.text_system(),
+            &run.text,
+            to_font(run),
             font_size,
-            std::slice::from_ref(&gpui_run),
-            None,
-        );
-        CachedShapedText {
-            line,
-            ascent,
-            descent,
-        }
+            to_hsla(run.color),
+        )
     });
 
     // Placement in logical px, from the cached GPUI metrics.
@@ -1214,7 +1188,7 @@ fn paint_text(
     {
         metrics.glyph_runs_painted += 1;
     } else {
-        metrics.dropped_prims += 1;
+        metrics.glyph_paint_failures += 1;
     }
 }
 
@@ -1263,6 +1237,25 @@ mod tests {
     }
 
     #[test]
+
+    fn reject_unbounded_uploads_before_allocating_and_clamp_extreme_zoom() {
+        let source = aeris_charts_render::draw_list::RasterImage {
+            key: 7,
+            width: 1,
+            height: 1,
+            pixels: Arc::from([255; 4]),
+        };
+        let mut cache = RasterImageCache::default();
+        assert!(
+            cache
+                .resolve(&source, 1.0, (MAX_UPLOAD_EDGE + 1, 1))
+                .is_none()
+        );
+        assert_eq!(cache.bytes, 0);
+        assert_eq!(nearest_upscale(f32::MAX, 1), MAX_UPLOAD_EDGE);
+    }
+
+    #[test]
     fn raster_image_cache_passes_bgra_pixels_to_gpui() {
         let source = aeris_charts_render::draw_list::RasterImage {
             key: 1,
@@ -1273,15 +1266,9 @@ mod tests {
         let image = RasterImageCache::default()
             .resolve(&source, 1.0, (1, 1))
             .expect("valid image");
-        let expected_row = [
-            0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 128, 255, 0, 0, 128,
-        ];
-        let bytes = image.as_bytes(0).expect("GPUI image payload");
-        assert_eq!(bytes.len(), expected_row.len() * 3);
-        assert!(
-            bytes
-                .chunks_exact(expected_row.len())
-                .all(|row| row == expected_row)
+        assert_eq!(
+            image.as_bytes(0).unwrap(),
+            &[0, 0, 255, 255, 255, 0, 0, 128]
         );
         assert_eq!(source.pixels.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 128]);
     }
@@ -1320,11 +1307,11 @@ mod tests {
         let mut cache = RasterImageCache::default();
         let image = cache.resolve(&source, 1.0, (4, 2)).unwrap();
         let bytes = image.as_bytes(0).unwrap();
-        // (2 + 2) * 4 texels wide, (1 + 2) * 2 rows; BGRA red then blue, edges replicated.
+        // Two texels repeated four times across each of two rows.
         let red = [0, 0, 255, 255];
         let blue = [255, 0, 0, 255];
-        let row: Vec<u8> = [red; 8].into_iter().chain([blue; 8]).flatten().collect();
-        assert_eq!(bytes.len(), row.len() * 6);
+        let row: Vec<u8> = [red; 4].into_iter().chain([blue; 4]).flatten().collect();
+        assert_eq!(bytes.len(), row.len() * 2);
         assert!(bytes.chunks_exact(row.len()).all(|line| line == row));
         assert_eq!(cache.bytes, bytes.len());
         assert!(!Arc::ptr_eq(
@@ -1342,16 +1329,16 @@ mod tests {
             pixels: Arc::from([255; 4]),
         };
         let mut cache = RasterImageCache::default();
-        // Each padded 3 x 3 upload magnified 341x is 1023 x 1023 x 4 bytes (just under 4 MiB),
+        // Each 1 x 1 upload magnified 1023x is 1023 x 1023 x 4 bytes (just under 4 MiB),
         // so the 64 MiB budget holds 16.
         for key in 0..17 {
-            cache.resolve(&source(key), 1.0, (341, 341)).unwrap();
+            cache.resolve(&source(key), 1.0, (1023, 1023)).unwrap();
         }
         assert_eq!(cache.entries.len(), 16);
         assert!(cache.bytes <= IMAGE_CACHE_BYTES);
         assert!(!cache.entries.keys().any(|key| key.0 == 0));
         assert_eq!(cache.take_evicted().len(), 1);
-        assert!(cache.take_evicted().is_empty());
+        assert_eq!(cache.take_evicted().len(), 0);
     }
 
     #[test]
@@ -1361,7 +1348,7 @@ mod tests {
         assert_eq!(nearest_upscale(1.2, 32), 2);
         assert_eq!(nearest_upscale(9.0, 32), 16);
         assert_eq!(nearest_upscale(f32::NAN, 32), 1);
-        // 4096 / (1000 + 2) = 4 texels per source texel at most.
+        // 4096 / 1000 = 4 texels per source texel at most.
         assert_eq!(nearest_upscale(30.0, 1_000), 4);
         assert_eq!(nearest_upscale(30.0, 5_000), 1);
     }
@@ -1370,10 +1357,10 @@ mod tests {
     fn sprite_maps_its_source_texels_onto_the_visible_rect() {
         let visible = DeviceRect::new(40.0, 40.0, 20.0, 20.0);
         let full = image_sprite_rect(visible, [0.0, 0.0, 2.0, 2.0], 2, 2);
-        assert_eq!(full, DeviceRect::new(30.0, 30.0, 40.0, 40.0));
-        // Texels 1..3 of a 4-wide image: 10 px each, sprite starts two texels left.
+        assert_eq!(full, visible);
+        // Texels 1..3 of a 4-wide image: 10 px each, sprite starts one texel left.
         let partial = image_sprite_rect(visible, [1.0, 0.0, 2.0, 1.0], 4, 1);
-        assert_eq!(partial, DeviceRect::new(20.0, 20.0, 60.0, 60.0));
+        assert_eq!(partial, DeviceRect::new(30.0, 40.0, 40.0, 20.0));
     }
 
     fn run(family: &str) -> TextRun {
