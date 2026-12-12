@@ -582,6 +582,10 @@ impl ChartEngine {
         }
         validate_descriptor(descriptor)?;
         let columns = prepare_columns(timestamps_unix_nanos, values)?;
+        let columns = match self.primary_buckets() {
+            Some(buckets) => fold_scalar_columns(&columns, &buckets),
+            None => columns,
+        };
         let existing = self.external_study_outputs.get(&key).map(|state| {
             (
                 state.series_id,
@@ -704,9 +708,11 @@ impl ChartEngine {
         let mut body_colors = Vec::with_capacity(bars.len());
         let mut wick_colors = Vec::with_capacity(bars.len());
         let mut border_colors = Vec::with_capacity(bars.len());
+        let buckets = self.primary_buckets();
         let mut previous_second = None;
+        let mut previous_slot = None;
         for bar in bars {
-            let (second, time) = validate_bar_timestamp(bar.timestamp_unix_nanos)?;
+            let (second, _) = validate_bar_timestamp(bar.timestamp_unix_nanos)?;
             if previous_second.is_some_and(|prev| prev >= second) {
                 return Err(ExternalStudyError::NonIncreasingTimestamp);
             }
@@ -716,14 +722,33 @@ impl ChartEngine {
                     return Err(ExternalStudyError::InvalidValue);
                 }
             }
-            times.push(time);
+            let Some(slot) = PrimaryBuckets::slot(buckets.as_ref(), second) else {
+                continue;
+            };
+            let colors = [
+                bar.body_color_rgba.unwrap_or(0),
+                bar.wick_color_rgba.unwrap_or(0),
+                bar.border_color_rgba.unwrap_or(0),
+            ];
+            if previous_slot == Some(slot) {
+                // A later bar inside the same primary bar folds into it: the open stays, the
+                // range widens, and the close and colors follow the newest bar.
+                let last = times.len() - 1;
+                high[last] = f64::max(high[last], bar.high);
+                low[last] = f64::min(low[last], bar.low);
+                close[last] = bar.close;
+                [body_colors[last], wick_colors[last], border_colors[last]] = colors;
+                continue;
+            }
+            previous_slot = Some(slot);
+            times.push(slot as f64);
             open.push(bar.open);
             high.push(bar.high);
             low.push(bar.low);
             close.push(bar.close);
-            body_colors.push(bar.body_color_rgba.unwrap_or(0));
-            wick_colors.push(bar.wick_color_rgba.unwrap_or(0));
-            border_colors.push(bar.border_color_rgba.unwrap_or(0));
+            body_colors.push(colors[0]);
+            wick_colors.push(colors[1]);
+            border_colors.push(colors[2]);
         }
         let desired_kind = if ohlc_bars {
             SeriesKind::Bar
@@ -966,6 +991,25 @@ impl ChartEngine {
         self.external_study_outputs
             .values()
             .any(|state| self.series_entry(state.series_id).is_some())
+    }
+
+    /// The primary series' bars that external-study samples fold into, or `None` before any
+    /// non-study series has bars. The primary is the first live series that no external study
+    /// owns, so an output never buckets against itself or another study. Bars past the replay
+    /// cutoff count, so stepping replay forward reveals study values that were already published.
+    fn primary_buckets(&self) -> Option<PrimaryBuckets<'_>> {
+        let primary = self.series.iter().find(|entry| {
+            !entry.removed
+                && !self
+                    .external_study_outputs
+                    .values()
+                    .any(|state| state.series_id == entry.id)
+        })?;
+        let opens = self.data.series_all_times(primary.id)?;
+        let &last = opens.last()?;
+        let end = crate::frame::median_bar_interval(opens)
+            .map(|interval| last.saturating_add(interval.ceil() as i64));
+        Some(PrimaryBuckets { opens, end })
     }
 
     /// Return the runtime study that owns a live output series.
@@ -1357,6 +1401,61 @@ fn prepare_columns(
         });
     }
     Ok(PreparedColumns { times, scalar })
+}
+
+/// The primary series' bar opens that external-study samples fold into, so a study can never add
+/// a slot to the primary time axis. `end` closes the newest bar one median bar interval after its
+/// open; with a single bar it stays open-ended.
+struct PrimaryBuckets<'a> {
+    opens: &'a [i64],
+    end: Option<i64>,
+}
+
+impl PrimaryBuckets<'_> {
+    /// The open of the primary bar containing `second` (`open <= second < next open`), or `None`
+    /// outside the primary range.
+    fn bucket(&self, second: i64) -> Option<i64> {
+        let index = self.opens.partition_point(|&open| open <= second);
+        if index == 0 || (index == self.opens.len() && self.end.is_some_and(|end| second >= end)) {
+            return None;
+        }
+        Some(self.opens[index - 1])
+    }
+
+    /// The slot of `second`: its containing primary bar, or `second` itself when there are no
+    /// primary bars yet.
+    fn slot(buckets: Option<&Self>, second: i64) -> Option<i64> {
+        match buckets {
+            Some(buckets) => buckets.bucket(second),
+            None => Some(second),
+        }
+    }
+}
+
+/// Fold scalar samples into the primary bars that contain them. The newest valued sample of a
+/// bar wins, matching a value read at the bar's close; a bar whose samples are all whitespace
+/// stays whitespace. Samples outside the primary range are dropped.
+fn fold_scalar_columns(columns: &PreparedColumns, buckets: &PrimaryBuckets<'_>) -> PreparedColumns {
+    let mut times: Vec<f64> = Vec::with_capacity(columns.times.len());
+    let mut scalar: Vec<f64> = Vec::with_capacity(columns.scalar.len());
+    let mut previous_slot = None;
+    for (&time, &value) in columns.times.iter().zip(&columns.scalar) {
+        let Some(slot) = buckets.bucket(time as i64) else {
+            continue;
+        };
+        if previous_slot == Some(slot) {
+            if !value.is_nan()
+                && let Some(last) = scalar.last_mut()
+            {
+                *last = value;
+            }
+            continue;
+        }
+        previous_slot = Some(slot);
+        times.push(slot as f64);
+        scalar.push(value);
+    }
+    PreparedColumns { times, scalar }
 }
 
 fn set_series_data(
@@ -2936,5 +3035,150 @@ mod tests {
             (tri_area_sum - poly_area).abs() < 1.0,
             "ear-clipping triangle area ({tri_area_sum}) must match concave polygon area ({poly_area})"
         );
+    }
+
+    const DAY: i64 = 86_400;
+    const WEEK: i64 = 7 * DAY;
+    const NANOS: i64 = NANOS_PER_SECOND;
+
+    /// Load `weeks` weekly primary bars and return their opens in seconds.
+    fn weekly_primary(chart: &mut ChartEngine, weeks: i64) -> Vec<i64> {
+        let opens: Vec<i64> = (0..weeks).map(|week| 1_700_006_400 + week * WEEK).collect();
+        let times: Vec<f64> = opens.iter().map(|&open| open as f64).collect();
+        let prices = vec![100.0; opens.len()];
+        chart
+            .set_series_data(0, &times, &prices, &prices, &prices, &prices)
+            .unwrap();
+        opens
+    }
+
+    fn study_rows(chart: &ChartEngine, study_id: u64) -> (Vec<i64>, [Vec<f64>; 4]) {
+        let info = chart.external_study_output_info(study_id, 0).unwrap();
+        let (times, columns) = chart.data.series_data(info.series_id).unwrap();
+        (times.to_vec(), columns.map(<[f64]>::to_vec))
+    }
+
+    #[test]
+    fn daily_scalar_samples_fold_into_weekly_primary_bars_without_adding_slots() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 4);
+        // Daily samples from one day before the first bar to one day past the last bar's end.
+        let days: Vec<i64> = (-1..=4 * 7).map(|day| opens[0] + day * DAY).collect();
+        let timestamps: Vec<i64> = days.iter().map(|&day| day * NANOS).collect();
+        let values: Vec<Option<f64>> = (0..days.len()).map(|index| Some(index as f64)).collect();
+        let mut histogram = descriptor(
+            "Open Interest",
+            ExternalStudyPaneTarget::Dedicated { group: 0 },
+        );
+        histogram.plot = ExternalStudyPlotKind::Histogram;
+        assert_eq!(
+            chart.install_external_study_output(7, 0, histogram, 1, &timestamps, &values),
+            Ok(true)
+        );
+
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+        let (times, columns) = study_rows(&chart, 7);
+        assert_eq!(times, opens);
+        // Each weekly bar keeps its newest daily value (the seventh day of that week); the day
+        // before the first bar and the day past the last bar are dropped.
+        assert_eq!(columns[3], vec![7.0, 14.0, 21.0, 28.0]);
+    }
+
+    #[test]
+    fn samples_at_a_bar_open_and_just_before_the_next_open_share_one_bar() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 3);
+        let timestamps = [
+            opens[0] * NANOS,
+            (opens[1] - 1) * NANOS,
+            opens[1] * NANOS,
+            (opens[2] - 1) * NANOS,
+        ];
+        // Whitespace at the end of a bar never erases the value an earlier sample gave it.
+        let values = [Some(1.0), Some(2.0), Some(3.0), None];
+        let line = descriptor("Study", ExternalStudyPaneTarget::Dedicated { group: 0 });
+        assert_eq!(
+            chart.install_external_study_output(8, 0, line, 1, &timestamps, &values),
+            Ok(true)
+        );
+
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+        let (times, columns) = study_rows(&chart, 8);
+        assert_eq!(times, opens[..2]);
+        assert_eq!(columns[3], vec![2.0, 3.0]);
+    }
+
+    #[test]
+    fn daily_study_candles_fold_ohlc_into_weekly_primary_bars() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 2);
+        let bars: Vec<ExternalStudyCandleBar> = (0..14)
+            .map(|day| {
+                let base = 100.0 + day as f64;
+                ExternalStudyCandleBar {
+                    timestamp_unix_nanos: (opens[0] + day * DAY) * NANOS,
+                    open: base,
+                    high: base + 5.0 - (day % 3) as f64,
+                    low: base - 5.0 + (day % 2) as f64,
+                    close: base + 0.5,
+                    body_color_rgba: Some(day as u32),
+                    wick_color_rgba: None,
+                    border_color_rgba: None,
+                }
+            })
+            .collect();
+        assert_eq!(
+            chart.set_external_study_candles(
+                9,
+                0,
+                "Open Interest",
+                ExternalStudyPaneTarget::Dedicated { group: 0 },
+                ExternalStudyScaleTarget::Primary,
+                false,
+                1,
+                &bars,
+            ),
+            Ok(true)
+        );
+
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+        let (times, [open, high, low, close]) = study_rows(&chart, 9);
+        assert_eq!(times, opens);
+        for (week, days) in bars.chunks(7).enumerate() {
+            assert_eq!(open[week], days[0].open);
+            assert_eq!(
+                high[week],
+                days.iter().map(|bar| bar.high).fold(f64::MIN, f64::max)
+            );
+            assert_eq!(
+                low[week],
+                days.iter().map(|bar| bar.low).fold(f64::MAX, f64::min)
+            );
+            assert_eq!(close[week], days[6].close);
+        }
+    }
+
+    #[test]
+    fn studies_published_during_replay_keep_bars_past_the_cutoff() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let opens = weekly_primary(&mut chart, 3);
+        assert!(chart.data.set_time_cutoff(Some(opens[0])));
+        let timestamps: Vec<i64> = opens.iter().map(|&open| (open + DAY) * NANOS).collect();
+        let line = descriptor("Study", ExternalStudyPaneTarget::Dedicated { group: 0 });
+        assert_eq!(
+            chart.install_external_study_output(
+                10,
+                0,
+                line,
+                1,
+                &timestamps,
+                &[Some(1.0), Some(2.0), Some(3.0)],
+            ),
+            Ok(true)
+        );
+        assert!(chart.data.set_time_cutoff(None));
+
+        assert_eq!(chart.data.merged_times(), opens.as_slice());
+        assert_eq!(study_rows(&chart, 10).0, opens);
     }
 }

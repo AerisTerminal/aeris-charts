@@ -2238,7 +2238,13 @@ owns a typed `IndicatorOutputStyle` (color, width, line style, and its own visib
 seeded once at creation from the chart palette and 2px, survives later pushes, and is reset with
 the rest of chart styling. An output's own visibility is kept separate from the whole-study toggle,
 so showing a study never restores a line the host hid. Removing one output series directly releases
-its registry slot; a later push for that output installs it again. Provider sessions and the
+its registry slot; a later push for that output installs it again. An external output never adds
+a slot to the primary time axis: once the primary series (the first live series no external
+study owns) has bars, each scalar sample or study candle maps to the primary bar that contains it
+(`open <= t < next open`, the newest bar closing one median bar interval after its open, bars past
+a replay cutoff included). Several scalar samples in one bar keep the newest valued one; several
+candles fold to the first open, highest high, lowest low, and the newest close and colors. Samples
+outside the primary range are dropped. Provider sessions and the
 computation of those values remain host-runtime responsibilities.
 Order-flow presentation is likewise installed and removed as one engine transaction. The engine
 owns the shared trade-stream graph, footprint series and panes, candle-to-footprint

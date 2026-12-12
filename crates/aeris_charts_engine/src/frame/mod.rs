@@ -58,6 +58,7 @@ mod tests;
 mod tpo_geometry;
 mod trading_geometry;
 
+pub(crate) use axis::median_bar_interval;
 #[cfg(test)]
 pub(crate) use drawings::POSITION_PROGRESS_ALPHA;
 pub(crate) use drawings::stat_label_height;

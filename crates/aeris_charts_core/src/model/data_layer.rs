@@ -683,6 +683,11 @@ impl DataLayer {
         }
     }
 
+    /// Every bar time of a series, including bars past the replay cutoff.
+    pub fn series_all_times(&self, id: SeriesId) -> Option<&[i64]> {
+        self.series_times_by_slot(self.series_slot(id)?)
+    }
+
     /// Raw series columns for platform-independent derived-data producers.
     pub fn series_data(&self, id: SeriesId) -> Option<(&[i64], [&[f64]; 4])> {
         let slot = self.series_slot(id)?;
