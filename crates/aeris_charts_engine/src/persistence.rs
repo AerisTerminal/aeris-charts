@@ -3158,7 +3158,7 @@ mod tests {
             binding.kind,
             crate::IndicatorKind::Volume {
                 period: 3,
-                exponential: false
+                exponential: true
             }
         );
         assert_eq!(binding.volume_source, Some(restored_volume));

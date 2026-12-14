@@ -1311,6 +1311,8 @@ impl Drawing {
             || matches!(kind, DrawingKind::Callout | DrawingKind::PriceNote)
         {
             (DrawingTextHAlign::Right, DrawingTextVAlign::Top)
+        } else if kind == DrawingKind::Rectangle {
+            (DrawingTextHAlign::Right, DrawingTextVAlign::Middle)
         } else {
             (DrawingTextHAlign::Center, DrawingTextVAlign::Middle)
         };
@@ -4182,7 +4184,7 @@ impl ChartEngine {
         }
         if entry.text_key != key {
             let size = drawing.resolved_text_size(font_size);
-            let block = if drawing.kind.has_line_text() && drawing.text.is_empty() {
+            let block = if drawing.kind.has_inline_label() && drawing.text.is_empty() {
                 self.drawing_text_block(
                     drawing,
                     crate::text::line_text_placeholder(self.language),
@@ -4457,11 +4459,17 @@ impl ChartEngine {
         size: f64,
         pad: f64,
     ) -> (f64, f64, DrawingTextHAlign, f64) {
+        // Keep side-aligned rectangle labels clear of the midpoint resize handle.
+        let side_pad = if drawing.kind == DrawingKind::Rectangle {
+            3.0 * pad
+        } else {
+            pad
+        };
         let h = drawing.text_h_align;
         let x = match h {
-            DrawingTextHAlign::Left => reference.left + pad,
+            DrawingTextHAlign::Left => reference.left + side_pad,
             DrawingTextHAlign::Center => (reference.left + reference.right) / 2.0,
-            DrawingTextHAlign::Right => reference.right - pad,
+            DrawingTextHAlign::Right => reference.right - side_pad,
         };
         let y = match drawing.text_v_align {
             DrawingTextVAlign::Top => reference.top - pad - size / 2.0,
@@ -5864,24 +5872,43 @@ impl ChartEngine {
         Some((x, y, angle))
     }
 
-    /// Topmost line label/placeholder at a media-px point. This keeps the browser host from
+    /// Topmost inline label or prompt at a media-px point. This keeps the browser host from
     /// duplicating text measurement or 3×3 line placement when opening inline edit.
     pub fn drawing_text_hit_at(&self, x: f64, y: f64) -> Option<DrawingId> {
-        let pane_index = self.pane_at_y(y)?;
+        self.label_targets(x, y).0
+    }
+
+    /// Resolve the editable label and the empty rectangle under the pointer in one pass.
+    /// An unselected rectangle's interior can reveal a prompt without capturing a pan.
+    fn label_targets(&self, x: f64, y: f64) -> (Option<DrawingId>, Option<DrawingId>) {
+        let Some(pane_index) = self.pane_at_y(y) else {
+            return (None, None);
+        };
         let candidates = self.take_drawing_candidates(pane_index, Some((x, y)));
+        let mut rectangle = None;
+        let prompt = self.line_text_prompt();
+        let mut runtime = self.drawing_runtime.borrow_mut();
         let hit = candidates.iter().rev().find_map(|&id| {
-            let drawing = self.drawing(id)?;
-            if !drawing.kind.has_line_text() || !self.drawing_shown(drawing) || drawing.locked {
+            let drawing = self.drawings.get(*runtime.positions.get(&id)?)?;
+            if !drawing.kind.has_inline_label() || !self.drawing_shown(drawing) || drawing.locked {
                 return None;
             }
-            let px = self.drawing_px(drawing)?;
-            let run = self.drawing_text_run(drawing, &px, self.pane_w, 1.0)?;
+            let key = self.drawing_coordinate_key(drawing)?;
+            let px = self.drawing_px_cached(drawing, &mut runtime, key)?;
+            if drawing.kind == DrawingKind::Rectangle
+                && drawing.text.is_empty()
+                && rectangle.is_none()
+                && let [a, b] = px
+                && (a.0.min(b.0)..=a.0.max(b.0)).contains(&x)
+                && (a.1.min(b.1)..=a.1.max(b.1)).contains(&y)
+            {
+                rectangle = Some(id);
+            }
+            let run = self.drawing_text_run(drawing, px, self.pane_w, 1.0)?;
             let block = if !drawing.text.is_empty() {
                 self.drawing_label_block(drawing, run.size)
-            } else if self.line_text_prompt() == Some(drawing.id)
-                || self.editing_drawing == Some(drawing.id)
-            {
-                // An empty line's prompt is only a target once selection shows it.
+            } else if prompt == Some(drawing.id) || self.editing_drawing == Some(drawing.id) {
+                // Only the visible prompt is a text target.
                 let family = &self.options.get().layout.font_family;
                 self.drawing_text_block(
                     drawing,
@@ -5897,8 +5924,9 @@ impl ChartEngine {
                 .contains(run.local((x, y)), run.align, TEXT_PAD)
                 .then_some(drawing.id)
         });
+        drop(runtime);
         self.recycle_drawing_candidates(candidates);
-        hit
+        (hit, rectangle)
     }
 
     /// The drawing under a media-px pointer and the cursor it shows. A trend label or a selected
@@ -5906,19 +5934,28 @@ impl ChartEngine {
     /// keeps the affordance; otherwise the body/handle hit and its drag cursor. Pure: hosts use
     /// it to resolve cursors without changing hover state.
     pub fn drawing_hover_at(&self, x: f64, y: f64) -> Option<(DrawingId, &'static str)> {
-        if let Some(id) = self.drawing_text_hit_at(x, y) {
-            return Some((id, "text"));
-        }
-        self.hit_test_drawing(x, y).map(|hit| (hit.id, hit.cursor))
+        self.resolve_drawing_hover(x, y, self.drawing_text_hit_at(x, y))
+    }
+
+    fn resolve_drawing_hover(
+        &self,
+        x: f64,
+        y: f64,
+        label: Option<DrawingId>,
+    ) -> Option<(DrawingId, &'static str)> {
+        label
+            .map(|id| (id, "text"))
+            .or_else(|| self.hit_test_drawing(x, y).map(|hit| (hit.id, hit.cursor)))
     }
 
     /// Canonical drawing hover for every host: resolves [`Self::drawing_hover_at`] and applies
     /// the generic hover promotion plus the text hover ring, or clears both. Returns the hovered
     /// drawing and its cursor.
     pub fn update_drawing_hover(&mut self, x: f64, y: f64) -> Option<(DrawingId, &'static str)> {
-        let hover = self.drawing_hover_at(x, y);
+        let (label, rectangle) = self.label_targets(x, y);
+        let hover = self.resolve_drawing_hover(x, y, label);
         let id = hover.map(|(id, _)| id);
-        self.set_hovered_text(id);
+        self.set_hovered_text(id.or(rectangle));
         self.set_hovered_drawing(id);
         hover
     }
@@ -5982,7 +6019,7 @@ impl ChartEngine {
                 .flatten()
                 .any(|id| {
                     self.drawing(id).is_some_and(|drawing| {
-                        drawing.kind.has_line_text() && drawing.text.is_empty()
+                        drawing.kind.has_inline_label() && drawing.text.is_empty()
                     })
                 });
         if changes_line_placeholder {
@@ -6021,19 +6058,25 @@ impl ChartEngine {
         }
     }
 
-    /// The empty line showing its `+ Add text` prompt: only the selected one, while it can be
-    /// edited and is not already being edited. Hover alone never shows it.
+    /// Empty rectangles offer text on hover. Lines require a single selection.
     pub(crate) fn line_text_prompt(&self) -> Option<DrawingId> {
-        let id = self
-            .selected_drawing
-            .filter(|_| self.selected_drawings.len() == 1)?;
-        let drawing = self.drawing(id)?;
-        (drawing.kind.has_line_text()
+        if self.editing_drawing.is_some() || self.selected_drawings.len() > 1 {
+            return None;
+        }
+        if let Some(rect) = self.hovered_text.and_then(|id| self.drawing(id))
+            && rect.kind == DrawingKind::Rectangle
+            && rect.text.is_empty()
+            && self.drawing_shown(rect)
+            && !rect.locked
+        {
+            return Some(rect.id);
+        }
+        let drawing = self.drawing(self.selected_drawing?)?;
+        (drawing.kind.has_inline_label()
             && drawing.text.is_empty()
-            && drawing.visible
-            && !drawing.locked
-            && self.editing_drawing != Some(id))
-        .then_some(id)
+            && self.drawing_shown(drawing)
+            && !drawing.locked)
+            .then_some(drawing.id)
     }
 
     pub fn hovered_text(&self) -> Option<DrawingId> {

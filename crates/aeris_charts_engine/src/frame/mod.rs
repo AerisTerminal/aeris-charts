@@ -656,8 +656,8 @@ pub(crate) struct RetainedFrame {
     /// Drawing selection (ascending ids) observed by the last frame. Position statistic labels
     /// live in the retained chrome layer but only paint for selected positions.
     last_selected_drawings: Vec<crate::DrawingId>,
-    /// Trend line whose `+ Add text` prompt the retained drawings layer paints. The prompt follows
-    /// selection and editing, which do not otherwise rebuild that layer.
+    /// Drawing whose `+ Add text` prompt the retained drawings layer paints. The prompt follows
+    /// rectangle hover, selection and editing, which do not otherwise rebuild that layer.
     last_line_text_prompt: Option<crate::DrawingId>,
     /// Invalidation clock observed by the last prepared host frame.
     prepared_clock: u64,

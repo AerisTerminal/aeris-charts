@@ -54,6 +54,7 @@ test("volume aligns sparse volume, repairs history, and sits in a separate pane"
     volume.update({ time: start + 60, value: 20 });
     return {
       before,
+      color: vol_ma.options().color,
       after: studies.map((output) => output.data().at(-1)?.value),
       kinds: studies.map((output) => output.indicator_info().kind),
       volume_ids: studies.map((output) => output.indicator_info().volume_source.id),
@@ -68,7 +69,8 @@ test("volume aligns sparse volume, repairs history, and sits in a separate pane"
   expect(result.volume_panes[1]).toBe(result.volume_panes[0]);
   expect(result.before[0]).toBe(30);
   expect(result.after[0]).toBe(30);
-  expect(result.before[1]).toBeCloseTo(15, 8);
+  expect(result.color.toLowerCase()).toBe("#0066ff");
+  expect(result.before[1]).toBeCloseTo(65 / 3, 8);
   expect(result.after[1]).toBeCloseTo(25, 8);
 });
 
@@ -330,7 +332,7 @@ test("browser schemas retain every multi-parameter Rust canonical default", asyn
   // Explicit browser contract, independent of the engine's schema builder and indicator functions.
   // Includes volume-source descriptors when they are the second parameter.
   const defaults = {
-    volume: { period: 14, exponential: false, volume_source: null },
+    volume: { period: 14, exponential: true, volume_source: null },
   };
   const actual = await page.evaluate((names) => Object.fromEntries(names.map((name) => {
     const schema = window.__chart.indicator_schema(name);

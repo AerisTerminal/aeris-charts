@@ -441,7 +441,7 @@ impl ChartEngine {
         a: (f64, f64),
         b: (f64, f64),
     ) -> Option<(f64, f64)> {
-        if !(drawing.kind.has_line_text() || drawing.kind == DrawingKind::Rectangle)
+        if !drawing.kind.has_inline_label()
             || drawing.text_v_align != crate::drawings::DrawingTextVAlign::Middle
         {
             return None;

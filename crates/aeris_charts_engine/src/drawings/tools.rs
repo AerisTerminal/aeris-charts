@@ -1037,9 +1037,14 @@ impl DrawingKind {
             )
     }
 
+    /// Drawing labels with a clickable prompt when empty.
+    pub(crate) fn has_inline_label(self) -> bool {
+        self.has_line_text() || self == Self::Rectangle
+    }
+
     /// Kinds whose text is typed in place on the chart.
     pub(crate) fn edits_text_inline(self) -> bool {
-        self == Self::Text || self.is_text_annotation() || self.has_line_text()
+        self == Self::Text || self.is_text_annotation() || self.has_inline_label()
     }
 
     /// Lines that paint the statistics card selected by `labels`.

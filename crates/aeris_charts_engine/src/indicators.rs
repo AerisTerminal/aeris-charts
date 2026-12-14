@@ -146,7 +146,7 @@ impl IndicatorKind {
             "ema" => Self::Ema { period },
             "volume" => Self::Volume {
                 period,
-                exponential: false,
+                exponential: true,
             },
             _ => return None,
         })
@@ -467,16 +467,12 @@ fn indicator_default_color(
     output_index: usize,
     ma_cycle_index: usize,
 ) -> Option<SeriesDefaultColor> {
-    const AMBER: SeriesDefaultColor = SeriesDefaultColor::Themed {
-        dark: Color::rgb(0xff, 0x98, 0x00),
-        light: Color::rgb(0xe6, 0x51, 0x00),
-    };
     match kind {
         IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } => {
             Some(MA_PALETTE[ma_cycle_index % MA_PALETTE.len()])
         }
         IndicatorKind::Volume { .. } => match output_index {
-            1 => Some(AMBER),
+            1 => Some(SeriesDefaultColor::Fixed(crate::frame::ACCENT)),
             _ => None,
         },
         IndicatorKind::Custom { .. } => None,
@@ -941,7 +937,7 @@ impl ChartEngine {
             .next()
     }
 
-    /// Add an engine-owned volume histogram and simple moving-average line in its own pane.
+    /// Add an engine-owned volume histogram and exponential moving-average line in its own pane.
     pub fn add_volume(
         &mut self,
         source: SeriesId,
@@ -952,7 +948,7 @@ impl ChartEngine {
             source,
             IndicatorKind::Volume {
                 period,
-                exponential: false,
+                exponential: true,
             },
             Some(volume_source),
         )
@@ -1977,7 +1973,7 @@ mod schema_mapping_tests {
         for (name, expected) in [
             ("sma", json!({"period":14})),
             ("ema", json!({"period":14})),
-            ("volume", json!({"period":14,"exponential":false})),
+            ("volume", json!({"period":14,"exponential":true})),
         ] {
             let definition = IndicatorKind::schema_definition(name, 14, 2.0).unwrap();
             let schema = ChartEngine::indicator_schema(&definition);

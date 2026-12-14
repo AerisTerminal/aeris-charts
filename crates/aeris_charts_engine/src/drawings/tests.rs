@@ -1626,7 +1626,7 @@ fn rectangle_middle_line_opens_around_middle_aligned_text_only() {
     let id = add_middle_line_rectangle(&mut chart);
     assert!(chart.drawing_apply_options(
         id,
-        r#"{"middle_line_visible":true,"border_visible":true,"text":"Mid","text_size":12}"#
+        r#"{"middle_line_visible":true,"border_visible":true,"text":"Mid","text_size":12,"text_h_align":"center"}"#
     ));
     let rect = main_rect_frame(&mut chart);
     let frame = chart.build_frame();

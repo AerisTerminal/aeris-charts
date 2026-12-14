@@ -3217,7 +3217,9 @@ impl ChartEngine {
             return;
         };
         let id = drawing.id;
-        let open_editor = if drawing.kind.has_line_text() {
+        let open_editor = if drawing.kind == DrawingKind::Rectangle {
+            line_text_hit == Some(id)
+        } else if drawing.kind.has_line_text() {
             // An empty line's prompt appears only once the line is selected, so the click that
             // selects it must not also open the editor under the prompt it just revealed.
             line_text_hit == Some(id)
@@ -5008,6 +5010,46 @@ mod tests {
                 "{key:?} does nothing chart-wide without a selected drawing"
             );
         }
+    }
+
+    #[test]
+    fn rectangle_hover_offers_a_label_without_taking_the_pan_surface() {
+        let mut chart = chart();
+        let id = chart
+            .add_drawing(
+                DrawingKind::Rectangle,
+                0,
+                vec![
+                    DrawingPoint {
+                        logical: 10.0,
+                        price: 101.0,
+                    },
+                    DrawingPoint {
+                        logical: 60.0,
+                        price: 106.0,
+                    },
+                ],
+                None,
+            )
+            .unwrap();
+        chart.set_selected_drawing(None);
+        chart.build_frame();
+        let (x, y) = chart.drawing_text_coordinate(id).unwrap();
+        chart.input_pointer_move(at(x - 90.0, y), false);
+        assert_eq!(chart.line_text_prompt(), Some(id));
+        assert!(chart.hit_test_drawing(x - 90.0, y).is_none());
+        assert_eq!(chart.selected_drawing(), None);
+        chart.input_pointer_leave();
+        assert_eq!(chart.line_text_prompt(), None);
+        chart.input_pointer_move(at(x - 20.0, y), false);
+        assert_eq!(chart.drawing_hover_at(x - 20.0, y), Some((id, "text")));
+        click(&mut chart, x - 20.0, y);
+        assert_eq!(chart.drawing_text_edit(), Some((id, "", 0)));
+        assert_eq!(chart.line_text_prompt(), None);
+        chart.cancel_drawing_text_edit();
+        assert!(chart.drawing(id).is_some());
+        assert!(chart.drawing_apply_options(id, r#"{"locked":true}"#));
+        assert_eq!(chart.line_text_prompt(), None);
     }
 
     #[test]

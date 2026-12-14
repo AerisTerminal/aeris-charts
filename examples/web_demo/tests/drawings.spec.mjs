@@ -770,6 +770,38 @@ test("a trend line carries an aligned text label", async ({ page }) => {
   expect(with_label.y, "above the segment at its center slot").toBeLessThan(line_mid * PR - 8);
 });
 
+test("hovering a rectangle offers inline text at the right middle without selecting it", async ({ page }) => {
+  await goto_fixture(page);
+  const spot = await anchor_spots(page);
+  const { x, y } = await page.evaluate(({ l0, l1, p_lo, p_hi }) => {
+    window.__chart.add_drawing("rectangle", [
+      { logical: l0, price: p_lo }, { logical: l1, price: p_hi },
+    ]);
+    return {
+      x: window.__chart.time_scale().logical_to_coordinate(l1) - 32,
+      y: (window.__main.price_to_coordinate(p_lo) + window.__main.price_to_coordinate(p_hi)) / 2,
+    };
+  }, spot);
+  await settle_frames(page);
+  const label = async () => crop_around(await capture(page), x * PR, y * PR, 70, 28);
+  const idle = await label();
+  await page.mouse.move(x - 50, y - 16);
+  await settle_frames(page);
+  expect(pixel_diff(idle, await label())).toBeGreaterThan(20);
+  await page.mouse.move(5, 5);
+  await settle_frames(page);
+  expect(pixel_diff(idle, await label())).toBe(0);
+  await page.mouse.move(x, y);
+  await page.mouse.click(x, y);
+  const editor = page.locator("#aeris_charts-text-input");
+  await expect(editor).toHaveCount(1);
+  await page.keyboard.type("Zone");
+  await page.keyboard.press("Enter");
+  await expect(editor).toHaveCount(0);
+  expect(await page.evaluate(() => window.__chart.drawings()[0].options().text)).toBe("Zone");
+});
+
+
 test("an empty trend line offers direct inline text entry at its configured slot", async ({ page }) => {
   await goto_fixture(page);
   const s = await anchor_spots(page);
@@ -2568,7 +2600,7 @@ test("rectangle middle line paints through the real frame path and opens around 
   expect(purple_on_middle(png, center - 8, center + 8), "the middle line crosses the center").toBeGreaterThan(10);
   expect(purple_on_middle(png, box.left + 2, box.left + width / 4), "the line starts at the left edge").toBeGreaterThan(10);
 
-  await page.evaluate(() => window.__chart.drawings()[0].apply_options({ text: "MID", text_color: "#ffffff", text_v_align: "middle" }));
+  await page.evaluate(() => window.__chart.drawings()[0].apply_options({ text: "MID", text_h_align: "center", text_color: "#ffffff", text_v_align: "middle" }));
   await settle_frames(page);
   png = await capture(page);
   expect(purple_on_middle(png, center - 8, center + 8), "no line under the middle-aligned label").toBe(0);
