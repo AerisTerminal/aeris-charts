@@ -400,7 +400,7 @@ impl Default for DrawingTemplate {
     /// The browser demo's toolbar defaults, so both hosts create identical drawings.
     fn default() -> Self {
         Self {
-            color: "#168ef7".into(),
+            color: aeris_charts_core::style::DEFAULT_PRIMARY_CSS.into(),
             style: "solid",
             width: 2,
             text: String::new(),
@@ -2036,7 +2036,13 @@ impl InteractiveDemo {
             DemoAction::ClearDrawings => self.update_root(cx, |p| p.engine.clear_drawings()),
             DemoAction::DrawingColor => self.update_root(cx, |p| {
                 p.update_drawing_template(|t| {
-                    t.color = if t.color == "#168ef7" { "#ff9800" } else { "#168ef7" }.into();
+                    let default_color = aeris_charts_core::style::DEFAULT_PRIMARY_CSS;
+                    t.color = if t.color == default_color {
+                        "#ff9800"
+                    } else {
+                        default_color
+                    }
+                    .into();
                 });
             }),
             DemoAction::DrawingStyle => self.update_root(cx, |p| {
@@ -2412,7 +2418,7 @@ impl InteractiveDemo {
         let entity = cx.entity();
         let selected = self.action_selected(action, cx);
         let enabled = self.action_enabled(action, cx);
-        let primary = shell_rgb(self.theme.primary(), 0x168ef7);
+        let primary = shell_rgb(self.theme.primary(), 0x2563eb);
         let primary_foreground = shell_rgb(self.theme.primary_foreground(), 0xffffff);
         let primary_hover = shell_rgb(self.theme.primary_hover(), primary);
         let muted = shell_rgb(self.theme.muted(), 0x181818);
@@ -3087,7 +3093,7 @@ impl Render for InteractiveDemo {
                                                 .map(|(label, index)| {
                                                     let scroll = self.inspector_scroll.clone();
                                                     let primary =
-                                                        shell_rgb(self.theme.primary(), 0x168ef7);
+                                                        shell_rgb(self.theme.primary(), 0x2563eb);
                                                     let primary_foreground = shell_rgb(
                                                         self.theme.primary_foreground(),
                                                         0xffffff,
@@ -3719,7 +3725,10 @@ mod tests {
             serde_json::from_str(&template.json(DrawingKind::TrendLine)).unwrap();
         assert!(trend.get("text").is_none());
         assert!(trend.get("text_color").is_none());
-        assert_eq!(trend["color"], "#168ef7");
+        assert_eq!(
+            trend["color"],
+            aeris_charts_core::style::DEFAULT_PRIMARY_CSS
+        );
         assert_eq!(trend["text_size"], 14);
 
         let mut probe = Probe::new(64, Some(1));

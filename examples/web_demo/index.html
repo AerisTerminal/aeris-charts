@@ -379,6 +379,55 @@
       <div id="feature_lab_status"><span id="feature_active_count">No features active</span><button id="feature_clear" type="button">Clear lab</button></div>
     </section>
 
+    <!-- footprint presentation: engine-owned cell modes and the per-bar summary -->
+    <div class="group" id="footprint_style" data-panel="series" data-caption="Footprint style" hidden>
+      <h2>Footprint style</h2>
+      <label>cells
+        <select id="footprint_cell_mode">
+          <option value="volume_profile">Volume Profile</option>
+          <option value="bid_ask_profile" selected>Bid / Ask Profile</option>
+          <option value="delta_profile">Delta Profile</option>
+          <option value="delta_volume_split">Delta / Volume Split</option>
+          <option value="bid_ask_box">Bid / Ask Box</option>
+          <option value="volume_box">Volume Box</option>
+        </select>
+      </label>
+      <label title="Delta and volume under every footprint cluster"><input type="checkbox" id="footprint_stats" checked> bar summary</label>
+      <label><input type="checkbox" id="footprint_show_poc" checked> POC</label>
+      <label><input type="checkbox" id="footprint_show_imbalances" checked> imbalances</label>
+      <label><input type="checkbox" id="footprint_show_range_strip" checked> candle</label>
+      <label title="Per-row volume histogram opacity">histogram <input type="range" id="footprint_histogram_opacity" min="0" max="1" step="0.01" value="0.5"><span id="footprint_histogram_opacity_val">0.5</span></label>
+      <label title="Single-imbalance tint opacity">imbalance tint <input type="range" id="footprint_imbalance_opacity" min="0" max="1" step="0.01" value="0.59"><span id="footprint_imbalance_opacity_val">0.59</span></label>
+      <label>weight
+        <select id="footprint_text_weight">
+          <option>300</option><option>400</option><option selected>500</option><option>600</option><option>700</option>
+        </select>
+      </label>
+      <label title="Imbalanced numbers and the summary delta">strong weight
+        <select id="footprint_strong_text_weight">
+          <option>500</option><option>600</option><option selected>700</option><option>800</option><option>900</option>
+        </select>
+      </label>
+      <label>font
+        <select id="footprint_font_family">
+          <option value="" selected>Chart font</option>
+          <option value="monospace">Monospace</option>
+          <option value="Georgia, serif">Serif</option>
+        </select>
+      </label>
+      <label>POC width
+        <select id="footprint_poc_width">
+          <option selected>1</option><option>2</option><option>3</option><option>4</option>
+        </select>
+      </label>
+      <label>cell <input type="color" id="footprint_cell_color" value="#f0f0f0"></label>
+      <label>candle up <input type="color" id="footprint_range_up_color" value="#089981"></label>
+      <label>candle down <input type="color" id="footprint_range_down_color" value="#f7525f"></label>
+      <label title="Volume line of the bar summary">summary V <input type="color" id="footprint_summary_text_color" value="#717171"></label>
+      <label title="Volume rows with no net delta">unclassified <input type="color" id="footprint_unclassified_color" value="#717171"></label>
+      <button id="footprint_colors_reset" title="Return the colors above to the theme defaults">theme colors</button>
+    </div>
+
     <div class="group" id="type_group" data-panel="series" data-caption="Series">
       <h2>Series</h2>
       <label><input type="radio" name="series" value="candlestick" checked> candles</label>
@@ -427,55 +476,6 @@
     <div class="group" id="area_style" data-panel="series" data-caption="Area style" hidden>
       <h2>Area style</h2>
       <label>color <input type="color" id="area_top" value="#089981"></label>
-    </div>
-
-    <!-- footprint presentation: engine-owned cell modes and the per-bar summary -->
-    <div class="group" id="footprint_style" data-panel="series" data-caption="Footprint style" hidden>
-      <h2>Footprint style</h2>
-      <label>cells
-        <select id="footprint_cell_mode">
-          <option value="volume_profile">Volume Profile</option>
-          <option value="bid_ask_profile" selected>Bid / Ask Profile</option>
-          <option value="delta_profile">Delta Profile</option>
-          <option value="delta_volume_split">Delta / Volume Split</option>
-          <option value="bid_ask_box">Bid / Ask Box</option>
-          <option value="volume_box">Volume Box</option>
-        </select>
-      </label>
-      <label title="Delta and volume under every footprint cluster"><input type="checkbox" id="footprint_stats" checked> bar summary</label>
-      <label><input type="checkbox" id="footprint_show_poc" checked> POC</label>
-      <label><input type="checkbox" id="footprint_show_imbalances" checked> imbalances</label>
-      <label><input type="checkbox" id="footprint_show_range_strip" checked> candle</label>
-      <label title="Per-row volume histogram opacity">histogram <input type="range" id="footprint_histogram_opacity" min="0" max="1" step="0.01" value="0.8"><span id="footprint_histogram_opacity_val">0.8</span></label>
-      <label title="Single-imbalance tint opacity">imbalance tint <input type="range" id="footprint_imbalance_opacity" min="0" max="1" step="0.01" value="0.59"><span id="footprint_imbalance_opacity_val">0.59</span></label>
-      <label>weight
-        <select id="footprint_text_weight">
-          <option>300</option><option>400</option><option selected>500</option><option>600</option><option>700</option>
-        </select>
-      </label>
-      <label title="Imbalanced numbers and the summary delta">strong weight
-        <select id="footprint_strong_text_weight">
-          <option>500</option><option>600</option><option selected>700</option><option>800</option><option>900</option>
-        </select>
-      </label>
-      <label>font
-        <select id="footprint_font_family">
-          <option value="" selected>Chart font</option>
-          <option value="monospace">Monospace</option>
-          <option value="Georgia, serif">Serif</option>
-        </select>
-      </label>
-      <label>POC width
-        <select id="footprint_poc_width">
-          <option selected>1</option><option>2</option><option>3</option><option>4</option>
-        </select>
-      </label>
-      <label>cell <input type="color" id="footprint_cell_color" value="#f0f0f0"></label>
-      <label>candle up <input type="color" id="footprint_range_up_color" value="#2563eb"></label>
-      <label>candle down <input type="color" id="footprint_range_down_color" value="#d9306a"></label>
-      <label title="Volume line of the bar summary">summary V <input type="color" id="footprint_summary_text_color" value="#717171"></label>
-      <label title="Volume rows with no net delta">unclassified <input type="color" id="footprint_unclassified_color" value="#717171"></label>
-      <button id="footprint_colors_reset" title="Return the colors above to the theme defaults">theme colors</button>
     </div>
 
     <div class="group" id="overlays_group" data-panel="indicators" data-caption="Indicators">
@@ -657,7 +657,7 @@
     <div class="group" id="drawing_style_group" data-panel="drawings" data-caption="Drawing style">
       <h2>Drawing style</h2>
       <span class="hint">Applies to new drawings and live to the selected one.</span>
-      <label title="Stroke/border color — templates new drawings and applies live to the selected one">color <input type="color" id="drawing_color" value="#168ef7"></label>
+      <label title="Stroke/border color — templates new drawings and applies live to the selected one">color <input type="color" id="drawing_color" value="#2563eb"></label>
       <label title="Stroke style (solid/dotted/dashed) — templates new drawings and applies live to the selected one">style
         <select id="drawing_style">
           <option value="solid" selected>solid</option>
@@ -667,7 +667,7 @@
       </label>
       <label title="Stroke width in CSS px — templates new drawings and applies live to the selected one">w <input type="range" id="drawing_width" min="1" max="8" step="1" value="1"><span id="drawing_width_val">1</span></label>
       <label title="Rectangle middle line through the vertical center — templates new rectangles and applies live to the selected one"><input type="checkbox" id="drawing_middle_line"> mid line</label>
-      <label title="Rectangle middle-line color (follows the border color until changed)">mid <input type="color" id="drawing_middle_line_color" value="#168ef7"></label>
+      <label title="Rectangle middle-line color (follows the border color until changed)">mid <input type="color" id="drawing_middle_line_color" value="#2563eb"></label>
       <label title="Rectangle middle-line style">mid style
         <select id="drawing_middle_line_style">
           <option value="solid">solid</option>
@@ -677,7 +677,7 @@
       </label>
       <label title="Rectangle middle-line width in CSS px">mid w <input type="number" id="drawing_middle_line_width" min="1" max="8" step="1" value="1"></label>
       <label title="Standalone Text tool content; trend-line labels are edited in place">text tool <input type="text" id="drawing_text" size="8"></label>
-      <label title="Label text color — new rectangles start with their fill color">text <input type="color" id="drawing_text_color" value="#f0f0f0"></label>
+      <label title="Label text color — new rectangles start with their fill color">text <input type="color" id="drawing_text_color" value="#2563eb"></label>
       <label title="Label font size in CSS px — templates new drawings and applies live to the selected one">size <input type="number" id="drawing_text_size" min="8" max="72" step="1" value="14"></label>
       <label title="Label font weight — templates new drawings and applies live to the selected one">weight
         <select id="drawing_weight">
@@ -871,7 +871,7 @@
 <script type="module">
 // Built from the real package distribution. The demo build copies aeris-charts's published
 // artifacts; it does not compile or wire an engine of its own.
-import { create_chart, create_chart_grid, create_series_markers, default_theme_name } from "./dist/aeris_charts_financial.js";
+import { create_chart, create_chart_grid, create_series_markers, default_theme_name, theme_palette } from "./dist/aeris_charts_financial.js";
 import { generate_fixture_data } from "./fixture_data.js";
 import { FIXTURE_FONT_FAMILY, fixture_theme } from "./fixture_styles.js";
 import { marker_fixture, volume_fixture } from "./fixture_features.js";
@@ -1667,9 +1667,10 @@ function sync_drawing_tool_buttons(tool) {
 // An unset label color follows the engine default. The color input still displays the
 // resolved color, but it is serialized only after the user explicitly changes that control.
 let drawing_text_color_explicit = false;
-// Width and stroke style likewise template new drawings only after the user changes them, so each
-// tool keeps its engine catalog default (1 px lines, the wide highlighter, dashed Fibonacci tools)
-// until then.
+// Color, width, and stroke style template new drawings only after the user changes them, so each
+// tool keeps its engine catalog default (`--primary` #2563eb, 1 px lines, the wide highlighter,
+// dashed Fibonacci tools) until then.
+let drawing_color_explicit = false;
 let drawing_width_explicit = false;
 let drawing_style_explicit = false;
 // Rectangle middle-line options template only after the user touches them; its color keeps
@@ -1680,13 +1681,15 @@ function drawing_options_from_inputs(kind = null) {
   const options = {
     position_account_size: Number(document.getElementById("position_account_size").value),
     position_risk_percent: Number(document.getElementById("position_risk_percent").value),
-    color: document.getElementById("drawing_color").value,
     text_size: Number(document.getElementById("drawing_text_size").value),
     text_weight: Number(document.getElementById("drawing_weight").value),
     text_italic: document.getElementById("drawing_italic").checked,
     text_h_align: document.getElementById("drawing_text_h_align").value,
     text_v_align: document.getElementById("drawing_text_v_align").value,
   };
+  if (drawing_color_explicit) {
+    options.color = document.getElementById("drawing_color").value;
+  }
   if (drawing_text_color_explicit) {
     options.text_color = document.getElementById("drawing_text_color").value;
   }
@@ -1914,6 +1917,7 @@ function sync_drawing_inputs_from_selection() {
 document.getElementById("chart_container").addEventListener("pointerup", () => setTimeout(sync_drawing_inputs_from_selection, 0));
 for (const id of ["position_account_size", "position_risk_percent", "drawing_color", "drawing_style", "drawing_width", "drawing_middle_line", "drawing_middle_line_color", "drawing_middle_line_style", "drawing_middle_line_width", "drawing_text_color", "drawing_text_size", "drawing_weight", "drawing_italic", "drawing_text_h_align", "drawing_text_v_align"]) {
   document.getElementById(id).addEventListener("change", () => {
+    if (id === "drawing_color") drawing_color_explicit = true;
     if (id.startsWith("drawing_middle_line")) drawing_middle_line_explicit = true;
     if (id === "drawing_middle_line_color") drawing_middle_line_color_explicit = true;
     if (id === "drawing_color" && !drawing_middle_line_color_explicit) {
@@ -2156,14 +2160,16 @@ container.addEventListener("pointercancel", clear_transient_price_pan_selection)
 // Reflect the active chart in the toolbar: its series type selects the matching radio and
 // shows that type's style groups (called whenever the active cell changes).
 function sync_active_toolbar() {
-  const current = active_series();
+  const catalog_series = active_chart() === chart ? window.__demo_catalogs?.series : null;
+  const advanced_active = catalog_series?.active_id?.() !== null && catalog_series?.active_id?.() !== undefined;
+  const current = advanced_active ? catalog_series.interaction_series() : active_series();
   const kind = current.series_type();
   const options = current.options();
-  const presented_kind = presented_series_kind(current);
+  const presented_kind = advanced_active ? null : presented_series_kind(current);
   document.getElementById("point_markers_toggle").checked = options.point_markers === true;
   document.getElementById("heikin_ashi_toggle").checked = options.heikin_ashi === true;
   document.getElementById("last_price_pulse_toggle").checked = options.last_price_animation === true;
-  const radio = document.querySelector(`input[name="series"][value="${presented_kind}"]`);
+  const radio = presented_kind === null ? null : document.querySelector(`input[name="series"][value="${presented_kind}"]`);
   for (const peer of document.querySelectorAll('input[name="series"]')) peer.checked = peer === radio;
   document.getElementById("price_line_toggle").checked = options.price_line_visible ?? true;
   document.getElementById("price_line_extent").value = options.price_line_extent ?? "partial";
@@ -2744,6 +2750,11 @@ function sync_chart_controls_from_engine() {
   document.getElementById("font_family").value = options.layout.fontFamily;
   document.getElementById("font_size").value = String(options.layout.fontSize);
   document.getElementById("font_size_val").textContent = String(options.layout.fontSize);
+  if (!drawing_color_explicit) {
+    const primary = theme_palette(default_theme_name).primary;
+    document.getElementById("drawing_color").value = primary;
+    if (!drawing_middle_line_color_explicit) document.getElementById("drawing_middle_line_color").value = primary;
+  }
   if (!drawing_text_color_explicit) {
     document.getElementById("drawing_text_color").value = document.getElementById("drawing_color").value;
   }

@@ -6684,7 +6684,18 @@ impl ChartEngine {
         let new_first_time = self.data.merged_times().first().copied();
         let current_base_index = self.time_scale.base_index();
         let visible_bars = self.time_scale.visible_strict_range();
-        let new_base_index = self.data.base_index();
+        let has_sequence_axis = self.sequence_points().is_some();
+        // When a bar-sequence axis (Renko, Kagi, Point & Figure, Line Break, or non-time
+        // footprint bars) is active, its logical rows live at `0..points.len()`. A coexisting
+        // hidden time-domain series must not pull `base_index` past the sequence's end.
+        let new_base_index = if let Some(points) = self.sequence_points() {
+            points
+                .len()
+                .checked_sub(1)
+                .map(|last| last as TimePointIndex)
+        } else {
+            self.data.base_index()
+        };
         // the reference's `replacedExistingWhitespace` (firstChangedPointIndex === undefined): the time
         // scale points did not change, so a base-index move comes from a real bar replacing a
         // whitespace point (or a same-length data swap) rather than from new points.
@@ -6726,7 +6737,6 @@ impl ChartEngine {
             || self.past_time_projection_revision != self.synced_past_time_projection_revision;
         let has_projected_axis =
             self.future_time_projection.is_some() || self.past_time_projection.is_some();
-        let has_sequence_axis = self.sequence_points().is_some();
         let sequence_tail = self
             .pending_sequence_tail
             .take()
@@ -6852,7 +6862,12 @@ impl ChartEngine {
         self.synced_last_time = times.last().copied();
         self.synced_first_time = times.first().copied();
         self.time_scale.set_points_len(times.len());
-        self.time_scale.set_base_index(self.data.base_index());
+        self.time_scale.set_base_index(
+            times
+                .len()
+                .checked_sub(1)
+                .map(|last| last as TimePointIndex),
+        );
     }
 
     fn rebuild_time_tick_weights(&mut self) {

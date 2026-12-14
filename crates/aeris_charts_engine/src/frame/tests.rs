@@ -16393,6 +16393,72 @@ fn position_square_controls_have_one_rounded_fill_and_inside_border() {
 }
 
 #[test]
+fn position_tp_sl_zones_emit_semantic_diagonal_hatch_lines() {
+    use crate::drawings::{DrawingKind, DrawingPoint};
+
+    let mut chart = countdown_chart();
+    chart
+        .add_drawing(
+            DrawingKind::LongPosition,
+            0,
+            vec![
+                DrawingPoint {
+                    logical: 1.0,
+                    price: 12.0,
+                },
+                DrawingPoint {
+                    logical: 4.0,
+                    price: 15.0,
+                },
+                DrawingPoint {
+                    logical: 1.0,
+                    price: 8.0,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+
+    let frame = chart.build_frame();
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let (nr, ng, nb) = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
+    let hatch_count = |rgb: (u8, u8, u8)| {
+        frame.panes[0]
+            .main
+            .iter()
+            .filter(|prim| match prim {
+                Prim::Polyline {
+                    first_point,
+                    point_count: 2,
+                    color,
+                    ..
+                } => {
+                    let i = *first_point as usize;
+                    let a = frame.panes[0].points[i];
+                    let b = frame.panes[0].points[i + 1];
+                    // 45° bottom-left to top-right `/` line: dx > 0, dy < 0, |dx + dy| < 1
+                    (color.r(), color.g(), color.b()) == rgb
+                        && color.a() > 0
+                        && color.a() < 255
+                        && b[0] > a[0]
+                        && b[1] < a[1]
+                        && ((b[0] - a[0]) - (a[1] - b[1])).abs() < 1.5
+                }
+                _ => false,
+            })
+            .count()
+    };
+    assert!(
+        hatch_count((pr, pg, pb)) >= 3,
+        "TP zone must emit 45° diagonal hatch lines in --positive"
+    );
+    assert!(
+        hatch_count((nr, ng, nb)) >= 3,
+        "SL zone must emit 45° diagonal hatch lines in --negative"
+    );
+}
+
+#[test]
 fn position_progress_darkens_the_run_and_keeps_labels_above_the_gray_trend() {
     use crate::drawings::{DrawingKind, DrawingPoint};
 

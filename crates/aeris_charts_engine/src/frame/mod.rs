@@ -2406,6 +2406,7 @@ impl ChartEngine {
                     hpr,
                     vpr,
                     &mut cache.trading_regions.prims,
+                    &mut cache.trading_regions.points,
                     &mut cache.trading.prims,
                     &mut cache.trading.points,
                 );
@@ -2464,6 +2465,7 @@ impl ChartEngine {
                     hpr,
                     vpr,
                     &mut cache.overlay.prims,
+                    &mut cache.overlay.points,
                 );
                 self.build_native_delta_tooltip_frame(pi, hpr, vpr, &mut cache.overlay.prims);
                 if let Some((from, _)) = visible {
@@ -3452,4 +3454,89 @@ impl FootprintAutoscale {
         let pad = (needed - span) / 2.0;
         PriceRange::new(range.min_value() - pad, range.max_value() + pad)
     }
+}
+
+/// Diagonal 45° (`/`) hatch pattern spacing in CSS pixels.
+pub(super) const HATCH_SPACING_CSS: f64 = 10.0;
+/// Maximum hatch lines per region so ultra-wide or tall panes stay strictly bounded.
+const MAX_HATCH_LINES: usize = 256;
+
+/// Emits 45° bottom-left-to-top-right (`/`) diagonal hatch lines clipped strictly to `rect`.
+/// Lines align to the global `(x + y)` grid so moving a boundary (such as the bar-replay trim
+/// cursor) smoothly reveals or hides stripes without swimming.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_diagonal_hatch(
+    out: &mut Vec<Prim>,
+    points: &mut Vec<[f32; 2]>,
+    rect: IRect,
+    spacing_css: f64,
+    stroke_width_css: f64,
+    hpr: f64,
+    vpr: f64,
+    color: Color,
+) {
+    if rect.w <= 1 || rect.h <= 1 || color.a() == 0 {
+        return;
+    }
+    let scale = 0.5 * (hpr + vpr);
+    let width_px = (stroke_width_css * scale).max(1.0);
+    let base_step = (spacing_css * scale).max(width_px * 3.0);
+    let inset = (width_px * 0.5).min(f64::from(rect.w.min(rect.h)) * 0.25);
+    let left = f64::from(rect.x) + inset;
+    let top = f64::from(rect.y) + inset;
+    let w = (f64::from(rect.w) - 2.0 * inset).max(0.0);
+    let h = (f64::from(rect.h) - 2.0 * inset).max(0.0);
+    if w <= 0.5 || h <= 0.5 {
+        return;
+    }
+    let span = w + h;
+    let step = base_step.max(span / MAX_HATCH_LINES as f64);
+    let c_min = left + top;
+    let c_max = c_min + span;
+    let first_k = (c_min / step).ceil() as i64;
+    let last_k = (c_max / step).floor() as i64;
+    let count = (last_k - first_k + 1).max(0) as usize;
+    if count == 0 {
+        return;
+    }
+    out.reserve(count);
+    points.reserve(count * 2);
+    for k in first_k..=last_k {
+        let d = (k as f64) * step - c_min;
+        if d <= 0.5 || d >= span - 0.5 {
+            continue;
+        }
+        let x0 = left + (d - h).max(0.0);
+        let y0 = top + d.min(h);
+        let x1 = left + d.min(w);
+        let y1 = top + (d - w).max(0.0);
+        if (x1 - x0).hypot(y1 - y0) < 1.0 {
+            continue;
+        }
+        let first_point = points.len() as u32;
+        points.push([x0 as f32, y0 as f32]);
+        points.push([x1 as f32, y1 as f32]);
+        out.push(Prim::Polyline {
+            first_point,
+            point_count: 2,
+            width: width_px as f32,
+            style: LineStyle::Solid,
+            line_type: LineType::Simple,
+            color,
+        });
+    }
+}
+
+/// Intersects two device-px rectangles, returning `None` if they do not overlap.
+pub(super) fn intersect_irect(a: IRect, b: IRect) -> Option<IRect> {
+    let left = a.x.max(b.x);
+    let top = a.y.max(b.y);
+    let right = (a.x.saturating_add(a.w)).min(b.x.saturating_add(b.w));
+    let bottom = (a.y.saturating_add(a.h)).min(b.y.saturating_add(b.h));
+    (right > left && bottom > top).then_some(IRect {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+    })
 }

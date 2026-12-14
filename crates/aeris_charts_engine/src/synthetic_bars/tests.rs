@@ -796,3 +796,115 @@ fn kagi_and_point_and_figure_emit_distinct_shared_frame_geometry() {
     assert_eq!(glyphs.iter().filter(|glyph| **glyph == "X").count(), 5);
     assert_eq!(glyphs.iter().filter(|glyph| **glyph == "O").count(), 3);
 }
+
+#[test]
+fn synthetic_bar_series_frames_sequence_tail_when_hidden_time_series_coexists() {
+    use crate::{ChartEngine, SeriesKind};
+
+    let mut engine = ChartEngine::new(900.0, 500.0, 1.0);
+    let n = 1000usize;
+    let mut times = Vec::with_capacity(n);
+    let mut opens = Vec::with_capacity(n);
+    let mut highs = Vec::with_capacity(n);
+    let mut lows = Vec::with_capacity(n);
+    let mut closes = Vec::with_capacity(n);
+    let mut bars = Vec::with_capacity(n);
+    let mut price = 100.0f64;
+    let base_time = 1_765_000_000.0f64;
+    for i in 0..n {
+        let t = base_time + (i as f64) * 3600.0;
+        let step = ((i % 11) as f64 - 5.0) * 0.45 + if (i / 17) % 2 == 0 { 0.35 } else { -0.3 };
+        let open = price;
+        let close = (open + step).max(10.0);
+        let high = open.max(close) + 0.6;
+        let low = open.min(close) - 0.6;
+        price = close;
+        times.push(t);
+        opens.push(open);
+        highs.push(high);
+        lows.push(low);
+        closes.push(close);
+        bars.push(SyntheticSourceBar {
+            timestamp_micros: (t as i64) * 1_000_000,
+            open,
+            high,
+            low,
+            close,
+        });
+    }
+    engine
+        .set_series_data(0, &times, &opens, &highs, &lows, &closes)
+        .unwrap();
+    engine.convert_series_kind(0, SeriesKind::Candlestick);
+    engine.time_scale.set_width(820.0);
+    assert_eq!(engine.time_scale.base_index(), (n - 1) as i64);
+
+    let variants = [
+        (
+            "renko",
+            SyntheticBarOptions::RenkoFixed {
+                box_size: 1.0,
+                source: SyntheticPriceSource::Close,
+                wicks: true,
+            },
+        ),
+        (
+            "kagi",
+            SyntheticBarOptions::Kagi {
+                reversal_size: 2.0,
+                reversal_mode: KagiReversalMode::Absolute,
+            },
+        ),
+        (
+            "point_and_figure",
+            SyntheticBarOptions::PointAndFigure {
+                box_size: 0.75,
+                reversal_boxes: 3,
+                source: SyntheticPriceSource::HighLow,
+            },
+        ),
+        ("line_break", SyntheticBarOptions::LineBreak { lines: 3 }),
+    ];
+
+    for (name, options) in variants {
+        let synthetic_id = engine.add_series(SeriesKind::Candlestick);
+        engine
+            .configure_synthetic_bar_series(synthetic_id, options)
+            .unwrap();
+        engine
+            .set_synthetic_bar_source(synthetic_id, bars.clone())
+            .unwrap();
+        engine.set_series_visible(0, false);
+        engine.fit_content();
+
+        let count = engine.synthetic_bars(synthetic_id).unwrap().len();
+        assert!(count > 0, "{name}: must produce synthetic bars");
+        assert_eq!(
+            engine.time_scale.base_index(),
+            (count - 1) as i64,
+            "{name}: time_scale base_index must track the synthetic sequence tail, not the hidden time-domain series"
+        );
+        let frame = engine.build_frame();
+        let seg = engine
+            .frame_series_segments(0)
+            .iter()
+            .find(|segment| segment.series_id == Some(synthetic_id))
+            .unwrap_or_else(|| panic!("{name}: missing frame segment"));
+        assert!(
+            seg.end > seg.start,
+            "{name}: synthetic series must emit visible primitives after fit_content()"
+        );
+        assert!(
+            !frame.panes[0].main[seg.start..seg.end].is_empty(),
+            "{name}: frame slice must be non-empty"
+        );
+
+        engine.remove_series(synthetic_id);
+        engine.set_series_visible(0, true);
+        assert_eq!(
+            engine.time_scale.base_index(),
+            (n - 1) as i64,
+            "{name}: removing synthetic series must restore primary base_index"
+        );
+    }
+}

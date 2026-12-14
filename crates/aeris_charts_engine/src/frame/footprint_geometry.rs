@@ -118,9 +118,10 @@ const CANDLE_GAP: f64 = 2.0;
 /// Width (CSS px) of the point-of-control edge badges at `poc_width` 1; each extra width unit adds
 /// one CSS px.
 const POC_BADGE_WIDTH: f64 = 3.0;
-/// Default bar fill opacity: the platform order-book and footprint bars fill at 0.6 with no
-/// border and square corners (`CSS.md` §10).
-pub(crate) const HISTOGRAM_ALPHA: u8 = aeris_charts_core::style::ORDER_BOOK_FILL_ALPHA;
+/// Default bar fill opacity: a 50% translucent fill (`MARKET_VOLUME_ALPHA`) inside a full-opacity
+/// 1 CSS px border in the same `--positive` / `--negative` token, giving each bar a crisp framed
+/// depth look without introducing extra tokens.
+pub(crate) const HISTOGRAM_ALPHA: u8 = aeris_charts_core::style::MARKET_VOLUME_ALPHA;
 /// Default tint of a single imbalance's bid or ask; stacked runs are opaque.
 pub(crate) const SINGLE_IMBALANCE_ALPHA: u8 = 150;
 /// Lightest box-mode shade, as a share of the histogram opacity, for a near-zero row.
@@ -162,6 +163,8 @@ struct FootprintTextStyle<'a> {
     cell_fill: Color,
     /// Negative-delta summary text color.
     negative_text: Color,
+    /// Device-px width of the 1 CSS px border around each volume bar.
+    bar_border: f32,
     size: f32,
     pad: f32,
     family: &'a str,
@@ -254,46 +257,67 @@ struct ClusterColumn {
 
 impl ClusterColumn {
     fn new(x: f64, spacing: f64, hpr: f64, mode: FootprintCellMode) -> Self {
-        let half = spacing * CLUSTER_WIDTH / 2.0;
-        let left = ((x - half) * hpr).round() as i32;
-        let right = (((x + half) * hpr).round() as i32).max(left + 1);
-        let mut width = right - left;
+        let center = (x * hpr).round() as i32;
+        let span = ((spacing * CLUSTER_WIDTH) * hpr).round().max(1.0) as i32;
         let mut candle_width = ((CANDLE_WIDTH * hpr).round() as i32)
             .max(3)
-            .min((width / 4).max(1));
+            .min((span / 4).max(1));
+        let wick = candle_wick(hpr, candle_width);
         // The wick centers on the body only when both have the same parity; at fractional DPRs
         // (1.25 gives a 6 px body and a 1 px wick) one side of the body would be a pixel wider.
-        if (candle_width - candle_wick(hpr, candle_width)) % 2 != 0 {
+        if (candle_width - wick) % 2 != 0 {
             candle_width = if candle_width > 1 {
                 candle_width - 1
             } else {
                 candle_width + 1
             };
         }
+        let wick = candle_wick(hpr, candle_width);
+        // Canonical wick left edge matching `candles.rs` and `crosshair.rs` (`center - wick / 2`).
+        let wick_left = center - wick / 2;
+        let mut outer_width = span.max(wick);
+        if (outer_width - wick) % 2 != 0 && outer_width > wick {
+            outer_width -= 1;
+        }
+        let outer_left = wick_left - (outer_width - wick) / 2;
+        let outer_right = outer_left + outer_width;
         let gap = ((CANDLE_GAP * hpr).round() as i32).max(1);
         if mode.is_dual_column() {
-            // Both value columns get the same width: an odd remainder drops one edge pixel.
-            if (width - candle_width) % 2 != 0 && width > candle_width + 2 {
-                width -= 1;
-            }
-            let right = left + width;
-            let candle_left = left + (width - candle_width) / 2;
+            // Anchor the candle body symmetrically around `wick_left` so its wick lands on the
+            // exact same device-pixel column(s) as the vertical crosshair and ordinary
+            // candlesticks at every spacing and DPR.
+            let candle_left = wick_left - (candle_width - wick) / 2;
             let candle_right = candle_left + candle_width;
+            let side = ((outer_width - candle_width) / 2 - gap).max(1);
+            let first_right = candle_left - gap;
+            let first_left = first_right - side;
+            let second_left = candle_right + gap;
+            let second_right = second_left + side;
+            // Keep outer bounds within `span` when zoomed out into summary LOD so adjacent
+            // summary candles never overlap, while aligning to the two columns when they fit.
+            let (left, right) = if outer_width >= candle_width + 2 * gap + 2 {
+                (first_left, second_right)
+            } else {
+                (outer_left, outer_right)
+            };
             Self {
                 left,
                 right,
                 candle_left,
                 candle_width,
-                first: (left, (candle_left - gap).max(left + 1)),
-                second: Some(((candle_right + gap).min(right - 1), right)),
+                first: (first_left, first_right),
+                second: Some((second_left, second_right)),
             }
         } else {
             Self {
-                left,
-                right,
-                candle_left: left,
+                left: outer_left,
+                right: outer_right,
+                candle_left: outer_left,
                 candle_width,
-                first: ((left + candle_width + gap).min(right - 1), right),
+                first: (
+                    (outer_left + candle_width + gap).min(outer_right - 1),
+                    outer_right,
+                ),
                 second: None,
             }
         }
@@ -570,6 +594,7 @@ impl ChartEngine {
         let text_style = FootprintTextStyle {
             fallback_color: fallback_text,
             cell_fill,
+            bar_border: aeris_charts_core::style::border_width_device_px(hpr) as f32,
             negative_text: state.visual.negative_delta_color,
             size: (font_size * vpr) as f32,
             pad: (NUMBER_PAD * hpr).round().max(1.0) as f32,
@@ -1120,7 +1145,8 @@ fn bar_volume_maxima(bar: &FootprintBar) -> VolumeMaxima {
     maxima
 }
 
-/// Device-px row between two prices and its full height before the 2 CSS px row gap (`CSS.md` §10).
+/// Device-px row between two prices and its full height before the row gap. A 1 device px gap
+/// separates stacked rows without costing dense rows bar height on high-DPI displays.
 fn row_cell(
     scale: &PriceScaleCore,
     base_value: f64,
@@ -1133,9 +1159,8 @@ fn row_cell(
     let top = (upper.min(lower) * vpr).round() as i32;
     let bottom = (upper.max(lower) * vpr).round() as i32;
     let full_height = (bottom - top).max(1);
-    let gap = (2.0 * vpr).round().max(1.0) as i32;
-    let height = if full_height > gap + 1 {
-        full_height - gap
+    let height = if full_height > 2 {
+        full_height - 1
     } else {
         full_height
     };
@@ -1326,16 +1351,30 @@ fn push_side_cell(
         } else {
             left
         };
-        // Flat fill, square corners, no border (`CSS.md` §10).
-        out.push(Prim::Rect {
-            rect: IRect {
-                x,
-                y: row.top,
-                w: fill_width,
-                h: row.height,
-            },
-            color: cell.fill,
-        });
+        if matches!(cell.extent, Extent::Proportional { .. }) {
+            // A volume bar: softer translucent fill inside a full-opacity 1 CSS px border in the
+            // same `--positive` / `--negative` color with square corners.
+            out.push(Prim::RoundRect {
+                x: x as f32,
+                y: row.top as f32,
+                w: fill_width as f32,
+                h: row.height as f32,
+                radii: [0.0; 4],
+                fill: cell.fill,
+                border_width: style.bar_border,
+                border_color: cell.fill.solid(),
+            });
+        } else {
+            out.push(Prim::Rect {
+                rect: IRect {
+                    x,
+                    y: row.top,
+                    w: fill_width,
+                    h: row.height,
+                },
+                color: cell.fill,
+            });
+        }
     }
     let Some(text) = text else {
         return fill_width;
@@ -1376,8 +1415,10 @@ fn push_cluster_candle(
 }
 
 /// Device-px wick width for a candle body `width` px wide.
+/// Matches `candles.rs` and `crosshair.rs` (`floor(hpr).max(1)`) so the footprint wick shares
+/// the exact width and device-pixel columns of the vertical crosshair and ordinary candlesticks.
 fn candle_wick(hpr: f64, width: i32) -> i32 {
-    (hpr.round() as i32).clamp(1, width.max(1))
+    (hpr.floor() as i32).max(1).min(width.max(1))
 }
 
 fn push_candle(
@@ -1482,8 +1523,45 @@ fn push_bar_frame(
     }
 }
 
+/// Deterministic profile-width fraction (`~0.10..=0.76`) for a placeholder row so OHLC-only
+/// history bars match the organic, tapered width rhythm of real footprint bars rather than
+/// rendering as uniform full-column blocks.
+fn placeholder_profile_fraction(
+    ohlc: Ohlc,
+    row: i64,
+    first: i64,
+    last: i64,
+    column_index: usize,
+) -> f64 {
+    let span = (last - first).max(1) as f64;
+    let body_mid = 0.5 * (ohlc.open + ohlc.close);
+    let range = (ohlc.high - ohlc.low).abs().max(f64::EPSILON);
+    let mid_t = ((body_mid - ohlc.low) / range).clamp(0.15, 0.85);
+    let row_t = ((row - first) as f64 / span).clamp(0.0, 1.0);
+    let dist = (row_t - mid_t).abs();
+    let bell = (-6.5 * dist * dist).exp();
+
+    // Deterministic splitmix64 hash seeded from the bar's OHLC + row + column so panning and
+    // zooming never shift placeholder bar widths.
+    let mut z = ohlc.open.to_bits()
+        ^ ohlc.close.to_bits().rotate_left(17)
+        ^ ohlc.high.to_bits().rotate_left(31)
+        ^ (row as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ ((column_index as u64 + 1).wrapping_mul(0xbf58_476d_1ce4_e5b9));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    let jitter = (z >> 40) as f64 / ((1u64 << 24) as f64);
+
+    let envelope = 0.42 + 0.58 * bell;
+    let raw = (0.16 + 0.60 * jitter) * envelope;
+    raw.clamp(0.10, 0.76)
+}
+
 /// A history bar with OHLC but no order flow: its candle and an empty row grid over its range
-/// in the active mode's columns, every cell a neutral tile printing `—`. There is no POC.
+/// in the active mode's columns, every cell a neutral tile printing `—`. In profile modes, rows
+/// take varied, candle-anchored profile widths matching the silhouette of real footprint bars;
+/// in box modes, rows fill their box column. There is no POC.
 fn push_placeholder_frame(
     out: &mut FootprintLayerOut,
     ohlc: Ohlc,
@@ -1501,14 +1579,29 @@ fn push_placeholder_frame(
         return;
     };
     let dual = column.second.is_some();
+    let box_mode = matches!(
+        geometry.visual.cell_mode,
+        FootprintCellMode::BidAskBox | FootprintCellMode::VolumeBox
+    );
     if last - first >= MAX_PLACEHOLDER_ROWS {
         let (top, bottom) = (geometry.row(last), geometry.row(first));
         for (left, right) in column.columns() {
+            let full_w = (right - left).max(1);
+            let w = if box_mode {
+                full_w
+            } else {
+                ((f64::from(full_w) * 0.45).round() as i32).max(1)
+            };
+            let x = if dual && (left, right) == column.first {
+                right - w
+            } else {
+                left
+            };
             out.push(Prim::Rect {
                 rect: IRect {
-                    x: left,
+                    x,
                     y: top.top,
-                    w: (right - left).max(1),
+                    w,
                     h: (bottom.top + bottom.height - top.top).max(1),
                 },
                 color: style.cell_fill,
@@ -1516,17 +1609,26 @@ fn push_placeholder_frame(
         }
         return;
     }
-    let dash = SideCell {
-        label: "—".to_string(),
-        fill: style.cell_fill,
-        extent: Extent::Full,
-        strong: false,
-        text_color: Some(with_alpha(style.fallback_color, PLACEHOLDER_TEXT_ALPHA)),
-    };
+    let dash_color = Some(with_alpha(style.fallback_color, PLACEHOLDER_TEXT_ALPHA));
     for row in first..=last {
         let cell = geometry.row(row);
-        for bounds in column.columns() {
+        for (col_idx, bounds) in column.columns().enumerate() {
             let anchored_right = dual && bounds == column.first;
+            let extent = if box_mode {
+                Extent::Full
+            } else {
+                Extent::Proportional {
+                    value: placeholder_profile_fraction(ohlc, row, first, last, col_idx),
+                    peak: 1.0,
+                }
+            };
+            let dash = SideCell {
+                label: "—".to_string(),
+                fill: style.cell_fill,
+                extent,
+                strong: false,
+                text_color: dash_color,
+            };
             push_side_cell(out, &dash, bounds, anchored_right, cell, style, text);
         }
     }
@@ -1841,10 +1943,26 @@ mod tests {
                     ] {
                         let column = ClusterColumn::new(x, spacing, hpr, mode);
                         let wick = candle_wick(hpr, column.candle_width);
+                        let crosshair_x = (x * hpr).round() as i32;
+                        let expected_wick_left = crosshair_x - wick / 2;
                         assert_eq!(
                             (column.candle_width - wick) % 2,
                             0,
                             "{hpr} {spacing} {x} {mode:?}"
+                        );
+                        // Zoomed-out summary candle wick must always share the crosshair column.
+                        let summary_w = (column.right - column.left).max(1);
+                        let summary_wick = candle_wick(hpr, summary_w);
+                        let summary_w_adj =
+                            if (summary_w - summary_wick) % 2 != 0 && summary_w > summary_wick {
+                                summary_w - 1
+                            } else {
+                                summary_w
+                            };
+                        assert_eq!(
+                            column.left + (summary_w_adj - summary_wick) / 2,
+                            crosshair_x - summary_wick / 2,
+                            "{hpr} {spacing} {x} {mode:?}: summary candle wick aligns with crosshair"
                         );
                         if let Some(second) = column.second {
                             let first = column.first;
@@ -1853,6 +1971,11 @@ mod tests {
                                 column.candle_left - first.1,
                                 second.0 - (column.candle_left + column.candle_width),
                                 "{hpr} {spacing}: equal gaps around the candle"
+                            );
+                            assert_eq!(
+                                column.candle_left + (column.candle_width - wick) / 2,
+                                expected_wick_left,
+                                "{hpr} {spacing} {x} {mode:?}: dual-column footprint wick must land on exact crosshair column"
                             );
                         }
                     }

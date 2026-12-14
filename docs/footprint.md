@@ -116,10 +116,12 @@ A tape usually covers less history than the host's candles. `set_footprint_histo
 the hidden primary, to the footprint. Each visible row of that series whose logical slot has no
 footprint bar is presented as a placeholder cluster in the active mode: the candle, plus one row per
 display row from the bar's low to its high, every column a neutral tile printing a muted `—`, and a
-`Δ —` / `V —` summary. Placeholders never mark a POC, never infer order flow, and never enter
-footprint queries. Rows outside the pane are skipped, and a placeholder spanning more than 512
-display rows draws one tile per column. Autoscale includes the linked series' visible range, and
-an OHLC change to it repaints the footprint layer.
+`Δ —` / `V —` summary. In profile modes, placeholder rows take deterministic, varied, candle-anchored
+profile widths matching the silhouette of real footprint bars (with a 1 CSS px border and 1 device px
+row gap); in box modes they fill their box column. Placeholders never mark a POC, never infer order
+flow, and never enter footprint queries. Rows outside the pane are skipped, and a placeholder
+spanning more than 512 display rows draws one neutral strip per column. Autoscale includes the linked
+series' visible range, and an OHLC change to it repaints the footprint layer.
 
 ### Shared chart tape
 
@@ -148,11 +150,10 @@ or none: if the widest visible value does not fit the narrowest column, every cl
 Each footprint series emits its fills first, then other shapes, then text. Clusters never
 overlap, so the pixels are unchanged, and batching executors draw a series in a few calls instead
 of one per alternating fill and number (the WebGPU demo frame dropped from 402 to 19 draw calls).
-Volume bars follow the platform order-book bar style (`CSS.md` §10): a flat fill at 0.6 opacity with
-no border, no gradient, square corners, and a 2 CSS px row gap. Buy (ask) bars use `--positive`
-(`#089981`) and sell (bid) bars use `--negative` (`#f7525f`) in both themes, matching the market data
-pair in `style_tokens.json`. The cluster candle uses the same `--positive` / `--negative` pair. The
-POC defaults to yellow `#e8c51a`
+Volume bars use only the canonical `--positive` (`#089981`) and `--negative` (`#f7525f`) tokens in
+both themes: a 50% translucent fill (`MARKET_VOLUME_ALPHA`) inside a full-opacity 1 CSS px border in
+the same color, square corners, and a 1 device px row gap so dense rows keep their bar height. The
+cluster candle uses the same `--positive` / `--negative` pair. The POC defaults to yellow `#e8c51a`
 (`DEFAULT_POC_RGB`) in both themes; the platform palette has no yellow token, and the POC needs a hue
 distinct from both sides and the warning orange. Numbers follow the theme's `--text-primary`
 and retokenize on theme changes. Whole volumes below 100K print

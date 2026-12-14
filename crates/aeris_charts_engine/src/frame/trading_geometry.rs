@@ -1733,16 +1733,27 @@ impl ChartEngine {
         regions: &mut Vec<Prim>,
         lines: &mut Vec<Prim>,
     ) {
+        let mut region_points = Vec::new();
         let mut points = Vec::new();
-        self.build_trading_frame(pane_index, hpr, vpr, regions, lines, &mut points);
+        self.build_trading_frame(
+            pane_index,
+            hpr,
+            vpr,
+            regions,
+            &mut region_points,
+            lines,
+            &mut points,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn build_trading_frame(
         &self,
         pane_index: usize,
         hpr: f64,
         vpr: f64,
         regions: &mut Vec<Prim>,
+        region_points: &mut Vec<[f32; 2]>,
         lines: &mut Vec<Prim>,
         points: &mut Vec<[f32; 2]>,
     ) {
@@ -2382,15 +2393,26 @@ impl ChartEngine {
                         } else {
                             self.trading_style().risk
                         };
+                        let rect = IRect {
+                            x: 0,
+                            y: (top * vpr).round() as i32,
+                            w: width,
+                            h: ((bottom - top) * vpr).round().max(1.0) as i32,
+                        };
                         regions.push(Prim::Rect {
-                            rect: IRect {
-                                x: 0,
-                                y: (top * vpr).round() as i32,
-                                w: width,
-                                h: ((bottom - top) * vpr).round().max(1.0) as i32,
-                            },
+                            rect,
                             color: Color::rgba(fill.r(), fill.g(), fill.b(), 32),
                         });
+                        push_diagonal_hatch(
+                            regions,
+                            region_points,
+                            rect,
+                            HATCH_SPACING_CSS,
+                            1.0,
+                            hpr,
+                            vpr,
+                            Color::rgba(fill.r(), fill.g(), fill.b(), 56),
+                        );
                     }
                 }
                 if (anchor_y - preview_y).abs() > 0.5 {

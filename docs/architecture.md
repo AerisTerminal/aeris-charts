@@ -1352,7 +1352,9 @@ The crosshair layer then paints only the trim cursor: a 2 px solid vertical line
 primary at the snapped bar, the Remix Icon scissors in the same primary, turned so the rings sit on top
 and the blades point down the line, centered on that line at the
 pointer with no badge behind them, and a
-background wash over the bars right of that bar. The horizontal crosshair line and price label are
+full-height cover starting directly at that candle's trim line to the right edge composed of the
+background wash, a translucent primary fill, and a 45° diagonal hatch pattern (`push_diagonal_hatch`)
+in the same primary token. The horizontal crosshair line and price label are
 not drawn, and the time label names the addressed bar on the same primary background. Entering the
 selection with no crosshair (a touch host, or a toolbar click with the pointer elsewhere) parks the
 trim cursor at the center of the main pane so the first tap cuts where the user can already see;
@@ -1420,8 +1422,11 @@ reinstalls in place — data-layer tail truncation, tick-mark tail re-push, and 
 mapping for drawing anchors — instead of rebuilding the axis or history. Source and output are each
 capped at 1,000,000 rows/bars and reject overflow atomically. Their output installs through the
 same full-resolution bar-sequence sidecar as trade-count/volume/range charts, so replay, labels,
-crosshair lookup, drawing rebasing, indicators, and every backend share one logical identity. The
-crosshair and value snapshots resolve a derived bar to its source open time, and time-axis labels
+crosshair lookup, drawing rebasing, indicators, and every backend share one logical identity. While
+a sequence axis is active, axis synchronization sets `time_scale.base_index()` to the sequence tail
+(`len - 1`) rather than the merged time union so `fit_content()` frames the derived bars even when
+a hidden time-domain series coexists on the chart, and clearing the sequence restores the primary
+time axis. The crosshair and value snapshots resolve a derived bar to its source open time, and time-axis labels
 come from source rows; several bars formed by one source row share that time and resolve to the
 run's first bar. Drawing anchors persist as the bar's (open, close) source times plus its
 occurrence among the consecutive bars sharing them, clamping to the run's last bar when a rebuild
@@ -1797,11 +1802,14 @@ painted bullish/bearish pair at frame time; a stored default equal to a compiled
 pair and keeps its alpha. Trading chrome and position tools never take that pair: order lines and
 markers use the trade tokens (buy and executed buys `--primary`, sell `--negative`,
 take-profit `--primary`, stop-loss `--negative`, executed sells `--danger`, resting limits in the
-standard buy or sell color), and PnL plus position profit/stop zones use the
-design system's gain/loss fills `--positive` / `--negative`. Footprint volume bars follow `CSS.md`
-§10: buy bars in `--positive` and sell bars in `--negative` in both themes, each a flat fill at 0.6
-opacity with no border, square corners, no fade, a 2 CSS px row gap, and every number in
-`--text-primary`; the cluster candle keeps `--negative` for bearish bars. A raw
+standard buy or sell color), and PnL plus position profit/stop zones (and trading TP/SL drag
+preview regions) use the design system's gain/loss fills `--positive` / `--negative` overlaid with
+45° diagonal hatch lines (`push_diagonal_hatch`) in the same semantic color. Footprint volume bars
+use only `--positive` (buy) and `--negative` (sell) in both themes, each a
+50% translucent fill (`MARKET_VOLUME_ALPHA`) inside a full-opacity 1 CSS px border with square
+corners, a 1 device px row gap, and every number in `--text-primary`; the cluster candle keeps
+`--negative` for bearish bars and anchors dual-column and summary wicks on the exact canonical bar
+center (`(x * hpr).round() - wick / 2`) shared by ordinary candlesticks and the vertical crosshair. A raw
 `applyOptions` color patch for any of these canvas roles pins it the same way until a style reset. Native hosts consume and apply the typed financial appearance transaction
 and must not infer provenance by comparing resolved CSS strings, create dummy engines for defaults,
 or send empty-string color sentinels to clear series overrides.

@@ -1821,6 +1821,7 @@ test("rectangle text follows fill until overridden and a new rectangle starts li
   await draw();
   const ink = page.locator("#drawing_text_color");
   const first = await page.evaluate(() => window.__chart.drawings()[0].options());
+  expect(first.color).toBe("#2563eb");
   await expect(ink).toHaveValue(first.color);
   await page.click("#open_drawing_settings");
   const field = (name) => page.locator('#drawing_settings_fields [data-property="' + name + '"]');

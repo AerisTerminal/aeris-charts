@@ -803,6 +803,54 @@ mod tests {
             ),
             1
         );
+        // The trim overlay covers directly from the hovered candle's trim line to the right edge
+        // with a translucent primary fill and 45° diagonal hatch lines in the primary color.
+        let trim_line_x = trim_frame.panes[0]
+            .main
+            .iter()
+            .find_map(|p| match p {
+                Prim::VLine { x, color, .. } if *color == trim_lines[0] => Some(*x),
+                _ => None,
+            })
+            .expect("replay trim vertical line");
+        let tint_rects: Vec<_> = trim_frame.panes[0]
+            .main
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Rect { rect, color }
+                    if (color.r(), color.g(), color.b())
+                        == (trim_lines[0].r(), trim_lines[0].g(), trim_lines[0].b())
+                        && color.a() > 0
+                        && color.a() < 255 =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tint_rects.len(), 1, "one primary-tinted replay cover rect");
+        assert_eq!(
+            tint_rects[0].x,
+            trim_line_x.max(0),
+            "replay cover must start directly at the selected candle's trim line"
+        );
+        let hatch_lines = count(&trim_frame, |p| match p {
+            Prim::Polyline {
+                point_count: 2,
+                color,
+                ..
+            } => {
+                (color.r(), color.g(), color.b())
+                    == (trim_lines[0].r(), trim_lines[0].g(), trim_lines[0].b())
+                    && color.a() > 0
+                    && color.a() < 255
+            }
+            _ => false,
+        });
+        assert!(
+            hatch_lines >= 5,
+            "replay trim cover must draw 45° diagonal hatch lines, got {hatch_lines}"
+        );
 
         chart.input_pointer_down(at(x, y), 1);
         chart.input_pointer_up(at(x, y));

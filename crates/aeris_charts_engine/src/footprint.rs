@@ -5453,8 +5453,8 @@ mod tests {
         assert!(!plain.is_empty());
         assert!(plain.iter().all(|color| *color == light_foreground));
         assert!(poc_outline(&prims), "both themes share the warning POC");
-        // Both themes share `--positive` and `--negative` at 0.6 opacity with no border and a 2px
-        // row gap (`CSS.md` §10).
+        // Both themes share `--positive` and `--negative`: a softer 50% fill (`MARKET_VOLUME_ALPHA`)
+        // inside a full-opacity 1 CSS px border with square corners and a 1 device px row gap.
         let (r, g, b) = aeris_charts_core::style::LIGHT_NEGATIVE_RGB;
         let light_sell = Color::rgba(r, g, b, crate::frame::HISTOGRAM_ALPHA);
         assert_eq!((r, g, b), (0xf7, 0x52, 0x5f));
@@ -5462,9 +5462,10 @@ mod tests {
             prims.iter().any(
                 |primitive| matches!(primitive, Prim::Rect { color, .. } if *color == light_sell)
             ),
-            "light sell bars use --negative at 0.6"
+            "light sell bars use --negative fill"
         );
-        // Every volume bar is a flat square Rect with no border, and rows leave a 2 px gap.
+        // Every volume bar is a square translucent fill inside a full-opacity 1 CSS px border in
+        // its own color, and rows leave a 1 device px gap.
         let frame = chart.build_frame();
         let segment = chart
             .frame_series_segments(0)
@@ -5472,21 +5473,22 @@ mod tests {
             .find(|segment| segment.series_id == Some(0))
             .map(|segment| segment.start..segment.end)
             .unwrap();
-        assert!(
-            !frame.panes[0].main[segment.clone()]
-                .iter()
-                .any(|primitive| matches!(
-                    primitive,
-                    Prim::RoundRect { fill, border_width, .. }
-                        if fill.a() == crate::frame::HISTOGRAM_ALPHA && *border_width > 0.0
-                )),
-            "volume bars have no borders"
-        );
         let bars = frame.panes[0].main[segment]
             .iter()
             .filter_map(|primitive| match primitive {
-                Prim::Rect { rect, color } if color.a() == crate::frame::HISTOGRAM_ALPHA => {
-                    Some((rect.y, rect.h))
+                Prim::RoundRect {
+                    y,
+                    h,
+                    radii,
+                    fill,
+                    border_width,
+                    border_color,
+                    ..
+                } if fill.a() == crate::frame::HISTOGRAM_ALPHA => {
+                    assert_eq!(*radii, [0.0; 4]);
+                    assert_eq!(*border_width, 1.0);
+                    assert_eq!(*border_color, fill.solid());
+                    Some((*y as i32, *h as i32))
                 }
                 _ => None,
             })
@@ -5500,8 +5502,8 @@ mod tests {
             assert!(
                 bars.iter()
                     .filter(|(top, _)| *top == pair[0])
-                    .all(|(top, height)| top + height + 2 == pair[1]),
-                "a 2 px gap to the next row: {bars:?}"
+                    .all(|(top, height)| top + height + 1 == pair[1]),
+                "a 1 px gap to the next row: {bars:?}"
             );
         }
 
@@ -5883,6 +5885,47 @@ mod tests {
                 .count();
             let badges = if mode.is_dual_column() { 2 } else { 1 };
             assert_eq!(poc_marks, badges, "{mode:?}");
+
+            // In profile modes, OHLC-only placeholder rows must have varied, narrower widths
+            // matching real profile bars rather than giant uniform full-column slabs; box modes
+            // stay full-width.
+            let cell_rgb = match chart.surface_theme() {
+                crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_SURFACE_SECONDARY_RGB,
+                crate::ChartTheme::Dark => aeris_charts_core::style::DARK_SURFACE_SECONDARY_RGB,
+            };
+            let placeholder_widths: Vec<i32> = prims
+                .iter()
+                .filter_map(|primitive| match primitive {
+                    Prim::Rect { rect, color } if (color.r(), color.g(), color.b()) == cell_rgb => {
+                        Some(rect.w)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(!placeholder_widths.is_empty(), "{mode:?}: placeholder bars");
+            let unique_widths: std::collections::BTreeSet<i32> =
+                placeholder_widths.iter().copied().collect();
+            let box_mode = matches!(
+                mode,
+                FootprintCellMode::BidAskBox | FootprintCellMode::VolumeBox
+            );
+            if box_mode {
+                assert_eq!(
+                    unique_widths.len(),
+                    1,
+                    "{mode:?}: box placeholders fill the full column width uniformly"
+                );
+            } else {
+                assert!(
+                    unique_widths.len() >= 3,
+                    "{mode:?}: profile placeholders must vary in width, got {unique_widths:?}"
+                );
+                let max_expected_column = if mode.is_dual_column() { 44 } else { 96 };
+                assert!(
+                    *unique_widths.iter().max().unwrap() < max_expected_column,
+                    "{mode:?}: profile placeholders must stay narrower than the full column, got {unique_widths:?}"
+                );
+            }
         }
 
         // Zoomed out, history minutes keep a candle and no POC marker.

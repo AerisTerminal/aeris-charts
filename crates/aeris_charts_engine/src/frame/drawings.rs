@@ -52,6 +52,8 @@ const MARQUEE_EDGE: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0xB3);
 const PROFILE_FRAME_ALPHA: u8 = 80;
 const POSITION_ENTRY_WIDTH_CSS: f64 = 0.5;
 const POSITION_ZONE_ALPHA: u8 = 70;
+/// Opacity of the 45° diagonal hatch lines over a Long/Short Position's TP/SL zones.
+const POSITION_HATCH_ALPHA: u8 = 64;
 /// The filled-travel overlay paints over the base zone, so the two alphas composite: 70 then 32
 /// gives about 37% coverage against the zone's 27%, a slight lift that marks the travelled area
 /// without outshining the rest of the zone (96 composited to 55%, twice the zone).
@@ -2785,8 +2787,27 @@ impl ChartEngine {
             }
             DrawingBodyGeometry::Position(position) => {
                 let (reward, risk) = position_colors(drawing, self.gain_loss_colors());
-                push_position_zone(out, position.reward_zone(), reward);
-                push_position_zone(out, position.risk_zone(), risk);
+                let hpr = if self.pane_w > 0.0 {
+                    f64::from(pane_w_px) / self.pane_w
+                } else {
+                    vpr
+                };
+                let pane_clip = self.panes.get(drawing.pane_index).map(|pane| IRect {
+                    x: 0,
+                    y: (pane.top * vpr).round() as i32,
+                    w: pane_w_px,
+                    h: (pane.height * vpr).round().max(1.0) as i32,
+                });
+                push_position_zone(
+                    out,
+                    points,
+                    position.reward_zone(),
+                    reward,
+                    pane_clip,
+                    hpr,
+                    vpr,
+                );
+                push_position_zone(out, points, position.risk_zone(), risk, pane_clip, hpr, vpr);
 
                 let left_px = position.left.round() as i32;
                 let right_px = position.right.round() as i32;
@@ -5433,11 +5454,41 @@ fn position_colors(drawing: &Drawing, (gain, loss): (Color, Color)) -> (Color, C
     )
 }
 
-fn push_position_zone(out: &mut Vec<Prim>, zone: PositionZone, color: Color) {
-    push_position_zone_with_alpha(out, zone, color, POSITION_ZONE_ALPHA);
+fn push_position_zone(
+    out: &mut Vec<Prim>,
+    points: &mut Vec<[f32; 2]>,
+    zone: PositionZone,
+    color: Color,
+    pane_clip: Option<IRect>,
+    hpr: f64,
+    vpr: f64,
+) {
+    let rect = push_position_zone_with_alpha(out, zone, color, POSITION_ZONE_ALPHA);
+    let hatch_rect = match pane_clip {
+        Some(clip) => match super::intersect_irect(rect, clip) {
+            Some(visible) => visible,
+            None => return,
+        },
+        None => rect,
+    };
+    super::push_diagonal_hatch(
+        out,
+        points,
+        hatch_rect,
+        super::HATCH_SPACING_CSS,
+        1.0,
+        hpr,
+        vpr,
+        Color::rgba(color.r(), color.g(), color.b(), POSITION_HATCH_ALPHA),
+    );
 }
 
-fn push_position_zone_with_alpha(out: &mut Vec<Prim>, zone: PositionZone, color: Color, alpha: u8) {
+fn push_position_zone_with_alpha(
+    out: &mut Vec<Prim>,
+    zone: PositionZone,
+    color: Color,
+    alpha: u8,
+) -> IRect {
     let left = zone.left.round() as i32;
     let right = zone.right.round() as i32;
     let top = zone.y0.min(zone.y1).round() as i32;
@@ -5454,6 +5505,7 @@ fn push_position_zone_with_alpha(out: &mut Vec<Prim>, zone: PositionZone, color:
         rect,
         color: Color::rgba(color.r(), color.g(), color.b(), alpha),
     });
+    rect
 }
 
 /// Gap between a point label's text box and the point it names, in CSS px.

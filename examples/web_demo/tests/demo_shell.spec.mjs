@@ -417,6 +417,10 @@ test("Series launches a readable tick-driven footprint preview", async ({ page }
   expect(state.levels.reduce((sum, count) => sum + count, 0) / state.levels.length).toBeGreaterThan(14);
 
   await expect(page.locator("#footprint_style")).toBeVisible();
+  // Clicking/panning the chart must keep the active footprint style controls visible.
+  const chart_box = await page.locator("#chart_container").boundingBox();
+  await page.mouse.click(chart_box.x + chart_box.width / 2, chart_box.y + chart_box.height / 2);
+  await expect(page.locator("#footprint_style")).toBeVisible();
   const footprint_style = () => page.evaluate(() => {
     const options = window.__chart.series_order().find((series) => series.series_type() === "footprint").options();
     return { cell_mode: options.cell_mode, show_bar_summary: options.show_bar_summary, ask: options.ask_color };
@@ -493,6 +497,51 @@ test("a URL-opened footprint shows its own style controls", async ({ page }) => 
   await page.click('#tool_rail [data-panel-target="series"]');
   await expect(page.locator("#footprint_style")).toBeVisible();
   await expect(page.locator("#candle_style")).toBeHidden();
+});
+
+test("every advanced series card renders visibly without errors", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await open_demo(page, "/?backend=canvas2d&forceFallbackAdapter=1");
+  await page.click('#tool_rail [data-panel-target="series"]');
+  const ids = await page.locator("#series_grid [data-series-id]").evaluateAll((buttons) =>
+    buttons.map((button) => button.dataset.seriesId),
+  );
+  expect(ids).toEqual(expect.arrayContaining([
+    "footprint",
+    "renko",
+    "kagi",
+    "point-and-figure",
+    "line-break",
+  ]));
+  for (const id of ids) {
+    const button = page.locator(`#series_grid [data-series-id="${id}"]`);
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    const painted = await page.evaluate(() => {
+      window.__chart.render();
+      const shot = window.__chart.take_screenshot();
+      const ctx = shot.getContext("2d");
+      const data = ctx.getImageData(0, 0, Math.max(1, shot.width - 70), Math.max(1, shot.height - 30)).data;
+      const bg_r = data[0];
+      const bg_g = data[1];
+      const bg_b = data[2];
+      let non_bg = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (Math.abs(data[i] - bg_r) + Math.abs(data[i + 1] - bg_g) + Math.abs(data[i + 2] - bg_b) > 12) {
+          non_bg += 1;
+        }
+      }
+      return non_bg;
+    });
+    expect(painted, `${id} should render visible series pixels`).toBeGreaterThan(250);
+  }
+  await page.evaluate(() => window.__demo_catalogs.series.clear());
+  expect(await page.evaluate(() => window.__demo_catalogs.series.active_id())).toBeNull();
+  expect(errors).toEqual([]);
 });
 
 test("every feature-lab card activates through its real public API wiring", async ({ page }) => {

@@ -5,6 +5,10 @@ use crate::HorizontalDomain;
 
 /// CSS px width of the bar replay trim line.
 const REPLAY_TRIM_LINE_WIDTH: f64 = 2.0;
+/// Opacity of the translucent primary fill over the trimmed replay future region.
+const REPLAY_TINT_ALPHA: u8 = 20;
+/// Opacity of the 45° diagonal hatch lines over the trimmed replay future region.
+const REPLAY_HATCH_ALPHA: u8 = 52;
 /// CSS px edge of the scissors icon painted on the trim line at the pointer.
 const REPLAY_TRIM_ICON_SIZE: f64 = 20.0;
 /// CSS px radius of the touch drawing reticle's center dot, and of the canvas ring around it.
@@ -36,6 +40,7 @@ impl ChartEngine {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn build_crosshair_frame(
         &self,
         pane_index: usize,
@@ -43,12 +48,21 @@ impl ChartEngine {
         hpr: f64,
         vpr: f64,
         out: &mut Vec<Prim>,
+        points: &mut Vec<[f32; 2]>,
     ) {
         let Some((x_css, y_css)) = self.clamped_crosshair() else {
             return;
         };
         if self.replay_selecting() {
-            self.build_replay_trim_frame(pane_index, pane_w_px, (x_css, y_css), hpr, vpr, out);
+            self.build_replay_trim_frame(
+                pane_index,
+                pane_w_px,
+                (x_css, y_css),
+                hpr,
+                vpr,
+                out,
+                points,
+            );
             return;
         }
         if self.crosshair_mode == CrosshairMode::Hidden
@@ -234,8 +248,10 @@ impl ChartEngine {
     }
 
     /// The bar replay trim cursor replaces the crosshair: a solid primary line through the bar it
-    /// would cut, the future to its right dimmed, and the scissors on that line at the pointer.
-    /// It shows whatever the crosshair mode, because it is the selection gesture's only feedback.
+    /// would cut, a full translucent fill with a 45° diagonal hatch covering the trimmed future
+    /// from that candle to the right edge, and the scissors on the line at the pointer. It shows
+    /// whatever the crosshair mode, because it is the selection gesture's only feedback.
+    #[allow(clippy::too_many_arguments)]
     fn build_replay_trim_frame(
         &self,
         pane_index: usize,
@@ -244,6 +260,7 @@ impl ChartEngine {
         hpr: f64,
         vpr: f64,
         out: &mut Vec<Prim>,
+        points: &mut Vec<[f32; 2]>,
     ) {
         if !self.pane_uses_financial_time(pane_index) {
             return;
@@ -260,15 +277,17 @@ impl ChartEngine {
         let x = self.time_scale.index_to_coordinate(index as i64);
         let top = (pane.top * vpr).round() as i32;
         let bottom = ((pane.top + pane.height) * vpr).round() as i32;
-        let dim_x = (((x + self.bar_spacing() / 2.0) * hpr).round() as i32).max(0);
-        if dim_x < pane_w_px {
+        let trim_x = (x * hpr).round() as i32;
+        let fill_x = trim_x.max(0);
+        if fill_x < pane_w_px && bottom > top {
+            let cover = IRect {
+                x: fill_x,
+                y: top,
+                w: pane_w_px - fill_x,
+                h: bottom - top,
+            };
             out.push(Prim::Rect {
-                rect: IRect {
-                    x: dim_x,
-                    y: top,
-                    w: pane_w_px - dim_x,
-                    h: bottom - top,
-                },
+                rect: cover,
                 color: Color::rgba(
                     background.r(),
                     background.g(),
@@ -276,9 +295,23 @@ impl ChartEngine {
                     crate::replay::REPLAY_DIM_ALPHA,
                 ),
             });
+            out.push(Prim::Rect {
+                rect: cover,
+                color: Color::rgba(primary.r(), primary.g(), primary.b(), REPLAY_TINT_ALPHA),
+            });
+            push_diagonal_hatch(
+                out,
+                points,
+                cover,
+                HATCH_SPACING_CSS,
+                1.0,
+                hpr,
+                vpr,
+                Color::rgba(primary.r(), primary.g(), primary.b(), REPLAY_HATCH_ALPHA),
+            );
         }
         out.push(Prim::VLine {
-            x: (x * hpr).round() as i32,
+            x: trim_x,
             y0: top,
             y1: bottom,
             width: (REPLAY_TRIM_LINE_WIDTH * hpr).round().max(1.0) as i32,
