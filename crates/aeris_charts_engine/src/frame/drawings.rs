@@ -52,7 +52,7 @@ const MARQUEE_EDGE: Color = Color(ACCENT.0 & 0xFFFF_FF00 | 0xB3);
 const PROFILE_FRAME_ALPHA: u8 = 80;
 const POSITION_ENTRY_WIDTH_CSS: f64 = 0.5;
 const POSITION_ZONE_ALPHA: u8 = 70;
-/// Opacity of the 45° diagonal hatch lines over a Long/Short Position's TP/SL zones.
+/// Opacity of the 45° diagonal hatch lines over a Long/Short Position's SL (risk) zone.
 const POSITION_HATCH_ALPHA: u8 = 64;
 /// The filled-travel overlay paints over the base zone, so the two alphas composite: 70 then 32
 /// gives about 37% coverage against the zone's 27%, a slight lift that marks the travelled area
@@ -2798,14 +2798,14 @@ impl ChartEngine {
                     w: pane_w_px,
                     h: (pane.height * vpr).round().max(1.0) as i32,
                 });
-                push_position_zone(
+                // Profit (TP) area keeps a clean translucent fill without diagonal hatch lines;
+                // only the stop-loss (SL) risk area gets the 45° diagonal hatch on both Long and
+                // Short position tools.
+                push_position_zone_with_alpha(
                     out,
-                    points,
                     position.reward_zone(),
                     reward,
-                    pane_clip,
-                    hpr,
-                    vpr,
+                    POSITION_ZONE_ALPHA,
                 );
                 push_position_zone(out, points, position.risk_zone(), risk, pane_clip, hpr, vpr);
 

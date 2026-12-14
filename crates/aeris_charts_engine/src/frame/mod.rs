@@ -3112,6 +3112,13 @@ impl ChartEngine {
             if s.delta_histogram {
                 let extent = minimum.abs().max(maximum.abs());
                 (minimum, maximum) = (-extent, extent);
+            } else if s.kind == SeriesKind::Histogram && s.base.is_finite() {
+                // Match reference Histogram autoscale (`series.ts _autoscaleInfoImpl`): columns
+                // always grow from `series.base` (0 for volume), so keeping the base inside the
+                // visible range prevents bars from drifting off or clamping to the pane bottom
+                // whenever low-volume bars appear or disappear during replay and scrolling.
+                minimum = minimum.min(s.base);
+                maximum = maximum.max(s.base);
             }
             let mut footprint_layout = None;
             if s.kind == SeriesKind::Footprint {

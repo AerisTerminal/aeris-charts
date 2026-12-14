@@ -385,6 +385,8 @@ impl Default for IndicatorChromeOptions {
 
 /// Share of the source pane kept clear above volume drawn over it.
 const VOLUME_OVERLAY_TOP_MARGIN: f64 = 0.8;
+/// Top headroom on a dedicated volume pane; bottom stays at 0.0 so columns rest on the pane floor.
+const VOLUME_SEPARATE_TOP_MARGIN: f64 = 0.2;
 
 /// An indicator output series' lineage: which binding it belongs to (kind + params), the
 /// source series it derives from, and which output slot it is (Bollinger: 0 = upper,
@@ -751,6 +753,14 @@ impl ChartEngine {
                 for &output in &outputs {
                     self.set_series_price_scale(output, PriceScaleTarget::Right);
                 }
+                if volume && let Some(pane) = self.series_entry(binding_id).map(|s| s.pane_index) {
+                    self.set_price_scale_margins_for(
+                        pane,
+                        PriceScaleTarget::Right,
+                        VOLUME_SEPARATE_TOP_MARGIN,
+                        0.0,
+                    );
+                }
             }
         }
         self.invalidate_frame_layout_and_axis();
@@ -1042,6 +1052,14 @@ impl ChartEngine {
                         series.histogram_updown = true;
                     }
                     self.place_outputs_in_oscillator_pane(&ids);
+                    if let Some(pane) = self.series_entry(histogram).map(|s| s.pane_index) {
+                        self.set_price_scale_margins_for(
+                            pane,
+                            PriceScaleTarget::Right,
+                            VOLUME_SEPARATE_TOP_MARGIN,
+                            0.0,
+                        );
+                    }
                 }
             }
             IndicatorKind::Sma { .. } | IndicatorKind::Ema { .. } => {
@@ -1201,15 +1219,16 @@ impl ChartEngine {
                 None
             }
         });
+        let restored = restored_pane.is_some();
         let Some(pane) = restored_pane.or_else(|| self.add_pane(false)) else {
             return;
         };
         let stretch = self.separate_pane_stretch();
-        if let Some(p) = self.panes.get_mut(pane) {
+        if !restored && let Some(p) = self.panes.get_mut(pane) {
             p.stretch_factor = stretch;
         }
         for &id in ids {
-            self.set_series_pane(id, pane, Some(stretch));
+            self.set_series_pane(id, pane, (!restored).then_some(stretch));
         }
     }
 

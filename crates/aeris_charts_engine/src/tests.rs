@@ -6643,10 +6643,12 @@ fn a_dragged_short_pane_contracts_its_scale_instead_of_flipping_it() {
     chart.autoscale_visible();
     assert!(upright(&chart, 0), "squeezed main pane stays upright");
     assert!(upright(&chart, 1), "grown indicator pane stays upright");
-    // The fractional margins (0.2 + 0.1) resolve against the pane's own slot: the internal
-    // height is 70% of the pane height regardless of the total content height.
-    let slot = chart.panes[1].height;
-    assert!((chart.panes[1].price_scale.internal_height() - 0.7 * slot).abs() < 1e-9);
+    // Each pane resolves its fractional margins against its own slot: main uses default (0.2 + 0.1
+    // -> 70%), while a dedicated volume pane pins its floor to 0.0 (0.2 + 0.0 -> 80%).
+    let main_slot = chart.panes[0].height;
+    assert!((chart.panes[0].price_scale.internal_height() - 0.7 * main_slot).abs() < 1e-9);
+    let volume_slot = chart.panes[1].height;
+    assert!((chart.panes[1].price_scale.internal_height() - 0.8 * volume_slot).abs() < 1e-9);
 }
 
 #[test]
@@ -6739,8 +6741,235 @@ fn a_volume_binding_moves_between_the_price_pane_and_its_own_pane_as_one_unit() 
     assert_ne!(pane, 0);
     assert_eq!(scale, PriceScaleTarget::Right);
     assert_eq!(chart.series_price_scale(volume[1]), Some((pane, scale)));
+    assert_eq!(
+        chart.price_scale_margins_for(pane, PriceScaleTarget::Right),
+        Some((0.2, 0.0))
+    );
     assert_eq!(chart.panes.len(), 3);
     assert_indicator_binding_matches_full(&chart, 0);
+}
+
+#[test]
+fn separate_volume_pane_anchors_zero_to_floor_and_keeps_axis_ticks_across_replay_steps() {
+    use aeris_charts_render::draw_list::Prim;
+
+    let mut chart = ChartEngine::new(900.0, 520.0, 1.0);
+    let count = 30usize;
+    let times: Vec<f64> = (0..count)
+        .map(|i| 1_700_000_000.0 + i as f64 * 3600.0)
+        .collect();
+    let open: Vec<f64> = (0..count).map(|i| 60_000.0 + (i as f64) * 20.0).collect();
+    let high: Vec<f64> = open.iter().map(|v| v + 80.0).collect();
+    let low: Vec<f64> = open.iter().map(|v| v - 80.0).collect();
+    let close: Vec<f64> = open
+        .iter()
+        .enumerate()
+        .map(|(i, v)| if i % 2 == 0 { v + 30.0 } else { v - 30.0 })
+        .collect();
+    // Alternate between high baseline volume (min_vol >> 0) and near-zero bars + spikes so replay
+    // steps sweep across the old 14.3% bottom-margin threshold that caused bars to float and snap.
+    let volumes: Vec<f64> = (0..count)
+        .map(|i| match i {
+            15 => 10.0,
+            18 => 36_000.0,
+            22 => 0.0,
+            25 => 85_000.0,
+            _ => 4_000.0 + ((i * 733) % 6_000) as f64,
+        })
+        .collect();
+
+    chart
+        .set_series_data(0, &times, &open, &high, &low, &close)
+        .unwrap();
+    let volume_source = chart.add_series(SeriesKind::Histogram);
+    chart
+        .set_series_data(
+            volume_source,
+            &times,
+            &volumes,
+            &volumes,
+            &volumes,
+            &volumes,
+        )
+        .unwrap();
+    chart.set_series_visible(volume_source, false);
+    let outputs = chart.add_volume(0, volume_source, 5);
+    assert_eq!(outputs.len(), 2);
+    // Hide the EMA line to mirror a volume-only separate pane (and test single-chip edge clamping).
+    chart.set_series_visible(outputs[1], false);
+    assert_eq!(
+        chart.price_scale_margins_for(1, PriceScaleTarget::Right),
+        Some((0.2, 0.0))
+    );
+
+    // Exercise both the default separate-pane height and an ultra-compact ~40 px pane.
+    for share in [None, Some(0.09)] {
+        if let Some(share) = share {
+            assert!(chart.set_pane_height_share(1, share));
+        }
+        chart.recompute_layout_with_measure(
+            true,
+            |text, _bold| text.len() as f64 * 6.5,
+            |text, _bold| text.len() as f64 * 5.5,
+        );
+        chart.fit_content();
+
+        let start_micros = (times[10] as i64) * 1_000_000;
+        chart.replay_select_time(start_micros).unwrap();
+
+        for step in 0..18 {
+            let frame = chart.build_frame();
+            let axis = chart.build_axis_frame(
+                80.0,
+                |text, _bold| text.len() as f64 * 6.5,
+                |text, _bold| text.len() as f64 * 5.5,
+            );
+            let expected_floor = (chart.panes[1].top + chart.panes[1].height).round() as i32;
+            let range = chart.panes[1]
+                .price_scale
+                .price_range()
+                .expect("volume range");
+            assert_eq!(
+                range.min_value(),
+                0.0,
+                "volume autoscale must stay anchored at 0.0 on replay step {step} (share={share:?})"
+            );
+
+            let column_bottoms: Vec<i32> = frame.panes[1]
+                .main
+                .iter()
+                .filter_map(|prim| match prim {
+                    Prim::Rect { rect, .. } if rect.h > 0 => Some(rect.y + rect.h),
+                    _ => None,
+                })
+                .collect();
+            assert!(!column_bottoms.is_empty(), "volume columns must render");
+            for &bottom in &column_bottoms {
+                assert!(
+                    (bottom - expected_floor).abs() <= 1,
+                    "volume bar bottom {bottom} drifted from pane floor {expected_floor} on replay step {step} (share={share:?})"
+                );
+            }
+
+            let pane_top = chart.panes[1].top;
+            let pane_bottom = pane_top + chart.panes[1].height;
+            let volume_axis_labels: Vec<_> = axis
+                .labels
+                .iter()
+                .filter(|label| {
+                    !label.text.is_empty()
+                        && label.x >= chart.pane_left + chart.pane_w
+                        && label.y >= pane_top
+                        && label.y <= pane_bottom
+                })
+                .collect();
+            assert!(
+                !volume_axis_labels.is_empty(),
+                "volume pane axis (height={}) must never be empty on replay step {step}",
+                chart.panes[1].height
+            );
+
+            // Single aligned last-value chip stays clamped inside the volume pane.
+            for label in axis.labels.iter().filter(|label| {
+                label.background.is_some()
+                    && label.y >= pane_top - 10.0
+                    && label.y <= pane_bottom + 10.0
+            }) {
+                let (_, bg_y, _, bg_h, _) = label.background.unwrap();
+                assert!(
+                    bg_y >= pane_top - 1.0 && bg_y + bg_h <= pane_bottom + 1.0,
+                    "volume chip ({bg_y}..{}) overflowed pane ({pane_top}..{pane_bottom}) on step {step}",
+                    bg_y + bg_h
+                );
+            }
+
+            let _ = chart.replay_step_forward().unwrap();
+        }
+
+        // With indicator axis chips hidden (as in clean-axis host configurations), plain volume
+        // tick labels must remain present on every replay step even on a ~40 px pane.
+        let saved_chrome = chart.indicator_chrome_options();
+        chart.set_indicator_chrome_options(crate::IndicatorChromeOptions {
+            name_labels_visible: false,
+            value_labels_visible: false,
+            price_lines_visible: false,
+        });
+        chart.replay_select_time(start_micros).unwrap();
+        for step in 0..18 {
+            let _ = chart.build_frame();
+            let axis = chart.build_axis_frame(
+                80.0,
+                |text, _bold| text.len() as f64 * 6.5,
+                |text, _bold| text.len() as f64 * 5.5,
+            );
+            let pane_top = chart.panes[1].top;
+            let pane_bottom = pane_top + chart.panes[1].height;
+            let volume_axis_ticks: Vec<_> = axis
+                .labels
+                .iter()
+                .filter(|label| {
+                    label.background.is_none()
+                        && !label.text.is_empty()
+                        && label.x >= chart.pane_left + chart.pane_w
+                        && label.y >= pane_top
+                        && label.y <= pane_bottom
+                })
+                .collect();
+            assert!(
+                !volume_axis_ticks.is_empty(),
+                "volume pane axis without chips (height={}) must keep at least one tick label on replay step {step}",
+                chart.panes[1].height
+            );
+            let _ = chart.replay_step_forward().unwrap();
+        }
+        chart.set_indicator_chrome_options(saved_chrome);
+        chart.replay_exit().unwrap();
+    }
+}
+
+#[test]
+fn persisted_separate_volume_pane_preserves_resized_stretch_factor() {
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    let times = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let price = [10.0, 11.0, 12.0, 11.5, 13.0];
+    let vols = [100.0, 200.0, 150.0, 300.0, 250.0];
+    chart
+        .set_series_data(0, &times, &price, &price, &price, &price)
+        .unwrap();
+    let volume = chart.add_series(SeriesKind::Histogram);
+    chart
+        .set_series_data(volume, &times, &vols, &vols, &vols, &vols)
+        .unwrap();
+    chart.set_series_visible(volume, false);
+    let _ = chart.add_volume(0, volume, 2);
+    assert!(chart.set_pane_height_share(1, 0.35));
+
+    let exported = chart.export_state_json().expect("export state");
+
+    let mut restored = ChartEngine::new(800.0, 500.0, 1.0);
+    restored
+        .set_series_data(0, &times, &price, &price, &price, &price)
+        .unwrap();
+    let restored_volume = restored.add_series(SeriesKind::Histogram);
+    restored
+        .set_series_data(restored_volume, &times, &vols, &vols, &vols, &vols)
+        .unwrap();
+    restored.set_series_visible(restored_volume, false);
+    restored
+        .import_state_json(&exported)
+        .expect("import state with resized volume pane");
+
+    let share = restored
+        .pane_height_share(1)
+        .expect("restored volume pane share");
+    assert!(
+        (share - 0.35).abs() < 1e-6,
+        "restored volume pane must keep its persisted height share 0.35, got {share}"
+    );
+    assert_eq!(
+        restored.price_scale_margins_for(1, PriceScaleTarget::Right),
+        Some((0.2, 0.0))
+    );
 }
 
 #[test]

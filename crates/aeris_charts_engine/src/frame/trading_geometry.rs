@@ -2329,16 +2329,18 @@ impl ChartEngine {
                             rect,
                             color: Color::rgba(fill.r(), fill.g(), fill.b(), 32),
                         });
-                        push_diagonal_hatch(
-                            regions,
-                            region_points,
-                            rect,
-                            HATCH_SPACING_CSS,
-                            1.0,
-                            hpr,
-                            vpr,
-                            Color::rgba(fill.r(), fill.g(), fill.b(), 56),
-                        );
+                        if preview.role == OrderRole::StopLoss {
+                            push_diagonal_hatch(
+                                regions,
+                                region_points,
+                                rect,
+                                HATCH_SPACING_CSS,
+                                1.0,
+                                hpr,
+                                vpr,
+                                Color::rgba(fill.r(), fill.g(), fill.b(), 56),
+                            );
+                        }
                     }
                 }
                 if (anchor_y - preview_y).abs() > 0.5 {

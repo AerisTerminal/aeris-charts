@@ -778,30 +778,22 @@ impl PriceScaleCore {
         (self.options.font_size * self.options.tick_mark_density).ceil()
     }
 
-    /// Generates tick marks for the current range. `base` is the formatter base (e.g. 100).
-    /// `entire_text_only_margin` should be `font_size / 2` when the entireTextOnly option is on,
-    /// else 0. Edge tick marks (ensureEdgeTickMarksVisible) are not implemented yet.
-    pub fn build_tick_marks(&self, base: i64, entire_text_only_margin: f64) -> Vec<PriceMark> {
+    fn collect_tick_marks(
+        &self,
+        base: i64,
+        logical_bounds: (f64, f64),
+        coord_bounds: (f64, f64),
+        span_mark_height: f64,
+        min_spacing: f64,
+    ) -> Vec<PriceMark> {
+        let (low, high) = logical_bounds;
+        let (min_coord, max_coord) = coord_bounds;
         let mut marks = Vec::new();
-
-        if self.is_empty() {
-            return marks;
-        }
-
         let scale_height = self.height;
-        let bottom = self.coordinate_to_logical_raw(scale_height - 1.0);
-        let top = self.coordinate_to_logical_raw(0.0);
-
-        let min_coord = entire_text_only_margin;
-        let max_coord = scale_height - 1.0 - entire_text_only_margin;
-
-        let high = bottom.max(top);
-        let low = bottom.min(top);
-        if high == low {
+        let mut span = composite_tick_span(high, low, base, scale_height, span_mark_height);
+        if !span.is_finite() || span <= 0.0 {
             return marks;
         }
-
-        let mut span = composite_tick_span(high, low, base, scale_height, self.tick_mark_height());
         let mut modulo = high % span;
         if modulo < 0.0 {
             modulo += span;
@@ -811,12 +803,13 @@ impl PriceScaleCore {
         let mut prev_coord: Option<f64> = None;
 
         let mut logical = high - modulo;
-        while logical > low {
+        let mut steps = 0usize;
+        while logical > low && steps < 4096 {
+            steps += 1;
             let coord = self.logical_to_coordinate_raw(logical);
 
             // skip marks that don't fit (required for log scale)
-            let fits =
-                prev_coord.is_none_or(|prev| (coord - prev).abs() >= self.tick_mark_height());
+            let fits = prev_coord.is_none_or(|prev| (coord - prev).abs() >= min_spacing);
             let visible = coord >= min_coord && coord <= max_coord;
 
             if fits && visible {
@@ -831,12 +824,120 @@ impl PriceScaleCore {
                         low,
                         base,
                         scale_height,
-                        self.tick_mark_height(),
+                        span_mark_height,
                     );
+                    if !span.is_finite() || span <= 0.0 {
+                        break;
+                    }
                 }
             }
 
-            logical -= span;
+            let next = logical - span;
+            if next >= logical {
+                break;
+            }
+            logical = next;
+        }
+
+        marks
+    }
+
+    /// Generates tick marks for the current range. `base` is the formatter base (e.g. 100).
+    /// `entire_text_only_margin` is the top/bottom inset (in media px) kept clear of pane edges.
+    /// Tall panes use the configured `tick_mark_density`; compact panes whose usable interior
+    /// yields fewer than two ticks relax toward a tight non-overlapping spacing so the axis
+    /// stays readable instead of going empty.
+    pub fn build_tick_marks(&self, base: i64, entire_text_only_margin: f64) -> Vec<PriceMark> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+
+        let scale_height = self.height;
+        let bottom = self.coordinate_to_logical_raw(scale_height - 1.0);
+        let top = self.coordinate_to_logical_raw(0.0);
+
+        let min_coord = entire_text_only_margin;
+        let max_coord = scale_height - 1.0 - entire_text_only_margin;
+        if !min_coord.is_finite() || !max_coord.is_finite() || max_coord < min_coord {
+            return Vec::new();
+        }
+
+        let high = bottom.max(top);
+        let low = bottom.min(top);
+        if !high.is_finite() || !low.is_finite() || high <= low {
+            return Vec::new();
+        }
+
+        let default_mark_height = self.tick_mark_height();
+        let mut marks = self.collect_tick_marks(
+            base,
+            (low, high),
+            (min_coord, max_coord),
+            default_mark_height,
+            default_mark_height,
+        );
+
+        let min_mark_height = (self.options.font_size + 4.0)
+            .ceil()
+            .min(default_mark_height);
+        let usable_height = max_coord - min_coord;
+        let desired_marks = if usable_height >= min_mark_height {
+            2
+        } else {
+            1
+        };
+
+        if marks.len() < desired_marks && min_mark_height < default_mark_height {
+            let compact_spacing = (min_mark_height
+                * ((scale_height - 1.0) / scale_height).max(0.0))
+            .max(self.options.font_size + 2.0);
+            let compact = self.collect_tick_marks(
+                base,
+                (low, high),
+                (min_coord, max_coord),
+                min_mark_height,
+                compact_spacing,
+            );
+            if compact.len() > marks.len() {
+                marks = compact;
+            }
+        }
+
+        if marks.is_empty() {
+            let midpoint = self.pane_offset + (min_coord + max_coord) * 0.5;
+            let mut probe_height = min_mark_height * 0.5;
+            for _ in 0..5 {
+                let effective_probe = probe_height.max(1.0);
+                let candidate_span =
+                    composite_tick_span(high, low, base, scale_height, effective_probe);
+                if !candidate_span.is_finite() || candidate_span <= 0.0 {
+                    break;
+                }
+                let candidates = self.collect_tick_marks(
+                    base,
+                    (low, high),
+                    (min_coord, max_coord),
+                    effective_probe,
+                    0.0,
+                );
+                if !candidates.is_empty() {
+                    let span_px = (candidate_span / (high - low)) * (scale_height - 1.0).max(0.0);
+                    if !self.is_log() && span_px >= min_mark_height {
+                        marks = candidates;
+                    } else if let Some(centered) = candidates.into_iter().min_by(|a, b| {
+                        (a.coord - midpoint)
+                            .abs()
+                            .total_cmp(&(b.coord - midpoint).abs())
+                    }) {
+                        marks.push(centered);
+                    }
+                    break;
+                }
+                if probe_height <= 1.0 {
+                    break;
+                }
+                probe_height *= 0.5;
+            }
         }
 
         marks
@@ -1037,6 +1138,55 @@ mod tests {
         // coordinates within scale
         for m in &marks {
             assert!(m.coord >= 0.0 && m.coord <= 299.0);
+        }
+    }
+
+    #[test]
+    fn compact_pane_tick_marks_stay_readable_and_never_empty() {
+        let edge_inset = 11.0 / 2.0 + 1.0;
+        for height in [28.0, 35.0, 40.0, 50.0, 65.0, 80.0] {
+            for max_vol in [6_280.0, 25_000.0, 35_000.0, 80_000.0, 120_000.0] {
+                let mut scale = PriceScaleCore::new(PriceScaleCoreOptions {
+                    font_size: 11.0,
+                    scale_margins: PriceScaleMargins {
+                        top: 0.2,
+                        bottom: 0.0,
+                    },
+                    ..PriceScaleCoreOptions::default()
+                });
+                scale.set_height(height);
+                scale.set_pane_offset(400.0);
+                scale.set_price_range(Some(PriceRange::new(0.0, max_vol)));
+
+                let marks = scale.build_tick_marks(100, edge_inset);
+                assert!(
+                    !marks.is_empty(),
+                    "compact pane (height={height}, max_vol={max_vol}) must never have an empty axis"
+                );
+                for mark in &marks {
+                    assert!(
+                        mark.coord >= 400.0 + edge_inset
+                            && mark.coord <= 400.0 + height - 1.0 - edge_inset,
+                        "tick coord {} outside inset bounds for height={height}",
+                        mark.coord
+                    );
+                }
+                for pair in marks.windows(2) {
+                    assert!(
+                        (pair[1].coord - pair[0].coord).abs() >= 13.0 - 1e-9,
+                        "compact ticks overlapped at height={height}, max_vol={max_vol}: {marks:?}"
+                    );
+                }
+                if marks.len() >= 2 {
+                    let span = (marks[0].logical - marks[1].logical).abs();
+                    for pair in marks.windows(2) {
+                        assert!(
+                            ((pair[0].logical - pair[1].logical).abs() - span).abs() < 1e-6,
+                            "compact ticks must keep uniform span at height={height}, max_vol={max_vol}: {marks:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 

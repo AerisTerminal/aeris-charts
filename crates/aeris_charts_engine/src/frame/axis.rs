@@ -212,11 +212,27 @@ fn resolve_last_value_label_overlap(
     pane_height: f64,
 ) {
     let aligned: Vec<usize> = (0..labels.len()).filter(|&i| labels[i].align).collect();
+    if aligned.is_empty() {
+        return;
+    }
+    let pane_bottom = pane_top + pane_height;
+    let clamp_edge = |label: &mut LastValueLabel| {
+        let half = (label.height / 2.0).floor();
+        if label.y > pane_top - half && label.y < pane_top + half {
+            label.y = pane_top + half;
+        }
+        if label.y > pane_bottom - half && label.y < pane_bottom + half {
+            label.y = pane_bottom - half;
+        }
+    };
     if aligned.len() < 2 {
+        let label = &mut labels[aligned[0]];
+        if pane_height >= label.height {
+            clamp_edge(label);
+        }
         return;
     }
     let center = labels[aligned[0]].y;
-    let pane_bottom = pane_top + pane_height;
     // Split around the center and sort each side toward it (reference sorts by the source
     // coordinate, so capture the order before any adjustment).
     let mut top: Vec<usize> = aligned
@@ -236,14 +252,7 @@ fn resolve_last_value_label_overlap(
     bottom.sort_by(|&a, &b| labels[a].y.total_cmp(&labels[b].y));
     // Edge clamp (price-axis-widget.ts:659-669): a label half-off the scale snaps fully inside.
     for &i in &aligned {
-        let label = &mut labels[i];
-        let half = (label.height / 2.0).floor();
-        if label.y > pane_top - half && label.y < pane_top + half {
-            label.y = pane_top + half;
-        }
-        if label.y > pane_bottom - half && label.y < pane_bottom + half {
-            label.y = pane_bottom - half;
-        }
+        clamp_edge(&mut labels[i]);
     }
     recalculate_overlapping(labels, &top, 1.0, pane_top, pane_bottom);
     recalculate_overlapping(labels, &bottom, -1.0, pane_top, pane_bottom);
@@ -672,28 +681,27 @@ impl ChartEngine {
                 let Some(scale) = pane.scale(target) else {
                     continue;
                 };
-                // reference `entireTextOnly`: corner marks shift in by half the font height so no
-                // label text is clipped (price-tick-mark-builder.ts:71). The scale's tick font
-                // is engine-synced to the resolved axis size, so this margin tracks it.
+                // A tick coordinate is the glyph center, not its visible bounds. Every pane edge
+                // leaves room for the complete line box plus one CSS pixel of clearance, even when
+                // entireTextOnly is disabled: pass that exact inset into `build_tick_marks` so
+                // invisible edge candidates never block interior ticks and compact panes can adapt.
+                let edge_inset = metrics.axis / 2.0 + 1.0;
                 let entire_margin = if scale.options().entire_text_only {
                     scale.options().font_size / 2.0
                 } else {
                     0.0
                 };
+                let tick_edge_margin = entire_margin.max(edge_inset);
                 let text_color = scale_text_color(scale);
                 let ticks_visible = scale.options().ticks_visible;
-                let marks = scale.build_tick_marks(self.scale_tick_base(pi, target), entire_margin);
+                let marks =
+                    scale.build_tick_marks(self.scale_tick_base(pi, target), tick_edge_margin);
                 let bold_round = Self::bold_round_decisions(
                     &marks.iter().map(|m| m.logical).collect::<Vec<_>>(),
                     scale.options().bold_round_labels,
                 );
                 for (mark, bold) in marks.iter().zip(bold_round) {
                     let y = mark.coord;
-                    // A tick coordinate is the glyph center, not its visible bounds. Every pane
-                    // edge leaves room for the complete line box plus one CSS pixel of clearance,
-                    // even when entireTextOnly is disabled: a price label never spills into the
-                    // time axis, a neighbouring pane, or past the chart top.
-                    let edge_inset = metrics.axis / 2.0 + 1.0;
                     let top = pane.top + edge_inset;
                     let bottom = pane.top + pane.height - edge_inset;
                     if y >= top && y <= bottom {
@@ -1893,7 +1901,8 @@ impl ChartEngine {
         let Some(scale) = pane.scale(target) else {
             return 0.0;
         };
-        let marks = scale.build_tick_marks(self.scale_tick_base(pane_index, target), 0.0);
+        let edge_inset = self.axis_metrics().axis / 2.0 + 1.0;
+        let marks = scale.build_tick_marks(self.scale_tick_base(pane_index, target), edge_inset);
         let bold_round = Self::bold_round_decisions(
             &marks.iter().map(|m| m.logical).collect::<Vec<_>>(),
             scale.options().bold_round_labels,

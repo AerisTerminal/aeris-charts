@@ -1803,8 +1803,9 @@ pair and keeps its alpha. Trading chrome and position tools never take that pair
 markers use the trade tokens (buy and executed buys `--primary`, sell `--negative`,
 take-profit `--primary`, stop-loss `--negative`, executed sells `--danger`, resting limits in the
 standard buy or sell color), and PnL plus position profit/stop zones (and trading TP/SL drag
-preview regions) use the design system's gain/loss fills `--positive` / `--negative` overlaid with
-45° diagonal hatch lines (`push_diagonal_hatch`) in the same semantic color. Footprint volume bars
+preview regions) use the design system's gain/loss fills `--positive` / `--negative`, with the
+stop-loss (SL) risk area overlaid with 45° diagonal hatch lines (`push_diagonal_hatch`) in `--negative`
+while the profit (TP) area stays a clean translucent fill. Footprint volume bars
 use only `--positive` (buy) and `--negative` (sell) in both themes, each a
 50% translucent fill (`MARKET_VOLUME_ALPHA`) inside a full-opacity 1 CSS px border with square
 corners, a 1 device px row gap, and every number in `--text-primary`; the cluster candle keeps

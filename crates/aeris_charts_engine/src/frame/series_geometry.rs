@@ -443,7 +443,8 @@ impl ChartEngine {
             }
         }
         if grid.horz_lines.visible {
-            for mark in scale.build_tick_marks(tick_base, 0.0) {
+            let edge_inset = self.axis_metrics().axis / 2.0 + 1.0;
+            for mark in scale.build_tick_marks(tick_base, edge_inset) {
                 out.push(Prim::HLine {
                     y: (mark.coord * vpr).round() as i32,
                     x0: -lw,
