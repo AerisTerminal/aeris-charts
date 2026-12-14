@@ -5,10 +5,10 @@ use crate::{
     axis_metrics::{AXIS_FONT_SCALE, AxisMetrics},
 };
 use aeris_charts_core::style::{
-    DARK_ACCENT_RGB, DARK_ACTIVE_BG_RGB, DARK_BORDER_PRIMARY_RGB, DARK_DANGER_RGB,
-    DARK_HOVER_BG_RGB, DARK_TEXT_DEFAULT_RGB, DEFAULT_TEXT_SECONDARY_RGB, DEFAULT_WARNING_RGB,
-    LIGHT_ACCENT_RGB, LIGHT_ACTIVE_BG_RGB, LIGHT_BORDER_PRIMARY_RGB, LIGHT_DANGER_RGB,
-    LIGHT_HOVER_BG_RGB, LIGHT_TEXT_DEFAULT_RGB, RADIUS_DF,
+    DARK_ACTIVE_BG_RGB, DARK_BORDER_PRIMARY_RGB, DARK_DANGER_RGB, DARK_HOVER_BG_RGB,
+    DARK_PRIMARY_RGB, DARK_TEXT_PRIMARY_RGB, DEFAULT_TEXT_SECONDARY_RGB, DEFAULT_WARNING_RGB,
+    LIGHT_ACTIVE_BG_RGB, LIGHT_BORDER_PRIMARY_RGB, LIGHT_DANGER_RGB, LIGHT_HOVER_BG_RGB,
+    LIGHT_PRIMARY_RGB, LIGHT_TEXT_PRIMARY_RGB, RADIUS_DF,
 };
 
 const ALERT_TRIGGERED: Color = Color::rgb(
@@ -549,10 +549,14 @@ impl ChartEngine {
         vpr: f64,
     ) {
         let light = self.surface_theme() == crate::ChartTheme::Light;
-        let accent = if light {
-            Color::rgb(LIGHT_ACCENT_RGB.0, LIGHT_ACCENT_RGB.1, LIGHT_ACCENT_RGB.2)
+        let primary = if light {
+            Color::rgb(
+                LIGHT_PRIMARY_RGB.0,
+                LIGHT_PRIMARY_RGB.1,
+                LIGHT_PRIMARY_RGB.2,
+            )
         } else {
-            Color::rgb(DARK_ACCENT_RGB.0, DARK_ACCENT_RGB.1, DARK_ACCENT_RGB.2)
+            Color::rgb(DARK_PRIMARY_RGB.0, DARK_PRIMARY_RGB.1, DARK_PRIMARY_RGB.2)
         };
         let cx = match price_scale {
             AlertPriceScale::Left => {
@@ -566,7 +570,7 @@ impl ChartEngine {
             radius: (3.0 * vpr) as f32,
             fill: self.trading_chip_background(),
             stroke_width: (1.5 * vpr) as f32,
-            stroke: accent,
+            stroke: primary,
         });
     }
 
@@ -600,15 +604,15 @@ impl ChartEngine {
         let text_color = Color::parse_css(&self.options.get().layout.text_color)
             .unwrap_or(if light {
                 Color::rgb(
-                    LIGHT_TEXT_DEFAULT_RGB.0,
-                    LIGHT_TEXT_DEFAULT_RGB.1,
-                    LIGHT_TEXT_DEFAULT_RGB.2,
+                    LIGHT_TEXT_PRIMARY_RGB.0,
+                    LIGHT_TEXT_PRIMARY_RGB.1,
+                    LIGHT_TEXT_PRIMARY_RGB.2,
                 )
             } else {
                 Color::rgb(
-                    DARK_TEXT_DEFAULT_RGB.0,
-                    DARK_TEXT_DEFAULT_RGB.1,
-                    DARK_TEXT_DEFAULT_RGB.2,
+                    DARK_TEXT_PRIMARY_RGB.0,
+                    DARK_TEXT_PRIMARY_RGB.1,
+                    DARK_TEXT_PRIMARY_RGB.2,
                 )
             })
             .solid();

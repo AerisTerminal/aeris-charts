@@ -148,12 +148,11 @@ or none: if the widest visible value does not fit the narrowest column, every cl
 Each footprint series emits its fills first, then other shapes, then text. Clusters never
 overlap, so the pixels are unchanged, and batching executors draw a series in a few calls instead
 of one per alternating fill and number (the WebGPU demo frame dropped from 402 to 19 draw calls).
-Volume bars follow the platform order-book bar style ("Order book and footprint" in the platform
-design system): a flat fill at 0.8 opacity inside a full-opacity 1 CSS px border in the same
-colour and square corners. Rows keep a 1 device px gap, tighter than the order book's 2 px, so dense rows keep their bar height. Buy (ask) bars are `--positive`; sell (bid)
-bars are the order-book sell colour, `#ffacbf` in light and `--negative` in dark. The cluster candle
-keeps `--negative` for bearish bars in both themes. The sell (bid) side defaults to `--negative` (`#b95d6f`) and the buy (ask) side to `--positive`
-(`#55b891`), the market data pair in `style_tokens.json`. The POC defaults to yellow `#e8c51a`
+Volume bars follow the platform order-book bar style (`CSS.md` §10): a flat fill at 0.6 opacity with
+no border, no gradient, square corners, and a 2 CSS px row gap. Buy (ask) bars use `--positive`
+(`#089981`) and sell (bid) bars use `--negative` (`#f7525f`) in both themes, matching the market data
+pair in `style_tokens.json`. The cluster candle uses the same `--positive` / `--negative` pair. The
+POC defaults to yellow `#e8c51a`
 (`DEFAULT_POC_RGB`) in both themes; the platform palette has no yellow token, and the POC needs a hue
 distinct from both sides and the warning orange. Numbers follow the theme's `--text-primary`
 and retokenize on theme changes. Whole volumes below 100K print

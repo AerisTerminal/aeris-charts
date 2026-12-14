@@ -12,11 +12,11 @@ async function mount(page, theme) {
     const { create_chart, create_general_legend, create_general_tooltip } = await import("/dist/aeris_charts_financial.js");
     const scope = document.createElement("div");
     scope.dataset.theme = theme;
-    scope.style.cssText = "position:fixed;left:0;top:0;width:640px;height:440px;z-index:10000;background:var(--surface-primary);color:var(--text-default)";
+    scope.style.cssText = "position:fixed;left:0;top:0;width:640px;height:440px;z-index:10000;background:var(--surface-primary);color:var(--text-primary)";
     const host = document.createElement("div");
     host.style.cssText = "position:relative;width:640px;height:400px";
     const legend_host = document.createElement("div");
-    legend_host.style.cssText = "padding:8px;background:var(--surface-primary);color:var(--text-default)";
+    legend_host.style.cssText = "padding:8px;background:var(--surface-primary);color:var(--text-primary)";
     // Keyboard entry point directly before the legend, so Tab walks its buttons in name order.
     const sentinel = document.createElement("button");
     sentinel.id = "contrast_sentinel";
@@ -156,10 +156,8 @@ for (const theme of ["light", "dark"]) {
     });
 
     console.log(`[g8-contrast ${theme}] ${JSON.stringify(report)}`);
-    // The design system's light `--text-secondary` (#707776) on `--surface-secondary` (#eeeeee)
-    // is 3.94:1, an accepted design-system decision (the Rust WCAG token test documents the same
-    // pair). That one label keeps a floor just under its design value so any regression still fails.
-    const LIGHT_SECONDARY_ON_SECONDARY = 3.9;
+    // Every label (including light `--text-secondary` #646465 on `--surface-secondary` #eeeeee at
+    // 5.10:1) meets WCAG AA 4.5:1 in both themes.
     for (const [name, pair] of [
       ["legend visible", report.legend_visible],
       ["legend hidden", report.legend_hidden],
@@ -167,8 +165,7 @@ for (const theme of ["light", "dark"]) {
       ["tooltip label", report.tooltip.label],
       ["tooltip value", report.tooltip.value],
     ]) {
-      const floor = theme === "light" && name === "tooltip label" ? LIGHT_SECONDARY_ON_SECONDARY : TEXT_AA;
-      expect(pair.ratio, `${theme} ${name} ${pair.fg} on ${pair.bg}`).toBeGreaterThanOrEqual(floor);
+      expect(pair.ratio, `${theme} ${name} ${pair.fg} on ${pair.bg}`).toBeGreaterThanOrEqual(TEXT_AA);
     }
     expect(ring.ratio, `${theme} focus ring ${ring.fg} on ${ring.bg}`).toBeGreaterThanOrEqual(NON_TEXT_AA);
 

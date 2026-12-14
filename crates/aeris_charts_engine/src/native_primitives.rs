@@ -2074,7 +2074,7 @@ mod tests {
                 .iter()
                 .any(|primitive| matches!(primitive, Prim::RoundRect { .. }))
         );
-        let dark_text = Color::parse_css(aeris_charts_core::style::DARK_TEXT_DEFAULT_CSS).unwrap();
+        let dark_text = Color::parse_css(aeris_charts_core::style::DARK_TEXT_PRIMARY_CSS).unwrap();
         let labels = frame.panes[0]
             .main
             .iter()
@@ -2088,11 +2088,11 @@ mod tests {
         chart
             .apply_options(&format!(
                 r##"{{"layout":{{"textColor":"{}"}}}}"##,
-                aeris_charts_core::style::LIGHT_TEXT_DEFAULT_CSS
+                aeris_charts_core::style::LIGHT_TEXT_PRIMARY_CSS
             ))
             .unwrap();
         let light_text =
-            Color::parse_css(aeris_charts_core::style::LIGHT_TEXT_DEFAULT_CSS).unwrap();
+            Color::parse_css(aeris_charts_core::style::LIGHT_TEXT_PRIMARY_CSS).unwrap();
         assert_eq!(
             chart.build_frame().panes[0]
                 .main

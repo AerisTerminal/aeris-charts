@@ -14,7 +14,7 @@ import {
 import { hydrate_icons } from "./demo_icons.js";
 
 const DEMO_PALETTE = theme_palette(default_theme_name);
-const ACCENT_BLUE = DEMO_PALETTE.accent;
+const ACCENT_BLUE = DEMO_PALETTE.primary;
 
 function rainbow_color(value) {
   const t = Math.max(0, Math.min(1, value));

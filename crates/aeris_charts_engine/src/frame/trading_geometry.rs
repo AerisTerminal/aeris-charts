@@ -1764,8 +1764,8 @@ impl ChartEngine {
             if let Some(index) = self.time_to_index(time, true) {
                 let x = self.time_scale.index_to_coordinate(index);
                 let color = Color::parse_css(match self.theme {
-                    crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_ACCENT_CSS,
-                    crate::ChartTheme::Dark => aeris_charts_core::style::DARK_ACCENT_CSS,
+                    crate::ChartTheme::Light => aeris_charts_core::style::LIGHT_PRIMARY_CSS,
+                    crate::ChartTheme::Dark => aeris_charts_core::style::DARK_PRIMARY_CSS,
                 })
                 .unwrap_or(self.trading_style().control);
                 lines.push(Prim::VLine {

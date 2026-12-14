@@ -11,7 +11,7 @@ import { PNG } from "pngjs";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/d1/candles.json", import.meta.url), "utf8"));
 const PR = fixture.pixel_ratio;
-const BLUE = [0, 102, 255]; // semantic accent #0066ff — anchor border and drawing default
+const BLUE = [37, 99, 235]; // semantic primary #2563eb — anchor border and drawing default
 const PURPLE = [123, 31, 162]; // #7b1fa2 — text label color (collides with no fixture pixel)
 
 test.beforeEach(async ({ page }) => {
@@ -795,7 +795,7 @@ test("hovering a rectangle offers inline text at the right middle without select
   await page.mouse.click(x, y);
   const editor = page.locator("#aeris_charts-text-input");
   await expect(editor).toHaveCount(1);
-  await expect(page.locator("#aeris_charts-text-caret")).toHaveCSS("background-color", "rgb(0, 102, 255)");
+  await expect(page.locator("#aeris_charts-text-caret")).toHaveCSS("background-color", "rgb(37, 99, 235)");
   await page.keyboard.type("Zone");
   await page.keyboard.press("Enter");
   await expect(editor).toHaveCount(0);
@@ -1576,7 +1576,7 @@ test("Ctrl magnets the crosshair to the hovered bar's OHLC", async ({ page }) =>
   await page.evaluate(() => window.__chart.apply_options({
     crosshair: { vertLine: { style: 0 }, horzLine: { style: 0 } },
   }));
-  const CROSS = [168, 168, 168]; // light crosshair #a8a8a8 (light `--crosshair`) over the white pane
+  const CROSS = [155, 155, 155]; // light crosshair #9b9b9b (light `--border-primary-hover`) over the white pane
   const crosshair_row = async () => {
     const png = await capture(page);
     const pane_bottom = Math.round((fixture.css_height - fixture.time_axis_height) * PR);

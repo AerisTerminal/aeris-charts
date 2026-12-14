@@ -15470,7 +15470,7 @@ fn bid_ask_lines_and_chips_render_only_when_enabled_with_values() {
     // Default OFF: pushing quotes alone renders nothing. (Quotes are inside the fixture's
     // 10-12.5 scale range; out-of-range quotes are clipped by design.)
     chart.set_bid_ask(0, Some(11.0), Some(12.0));
-    let primary = aeris_charts_core::style::DEFAULT_ACCENT_RGB;
+    let primary = aeris_charts_core::style::DEFAULT_PRIMARY_RGB;
     let blue = Color::rgb(primary.0, primary.1, primary.2);
     let down = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
     let red = Color::rgb(down.0, down.1, down.2);
@@ -15553,7 +15553,7 @@ fn bid_ask_lines_and_chips_render_only_when_enabled_with_values() {
     assert_eq!(options["bid_ask_visible"], false);
     assert_eq!(
         options["bid_color"],
-        aeris_charts_core::style::DEFAULT_ACCENT_CSS
+        aeris_charts_core::style::DEFAULT_PRIMARY_CSS
     );
     assert_eq!(options["ask_color"], "#112233");
     assert_eq!(options["bid"], serde_json::Value::Null);
@@ -16152,8 +16152,10 @@ fn position_drawings_paint_information_and_entry_target_stop_axis_prices() {
 
     let frame = chart.build_frame();
     let entry = Color::rgb(0x78, 0x7b, 0x86);
-    let reward = Color::rgb(0x55, 0xb8, 0x91);
-    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let reward = Color::rgb(pr, pg, pb);
+    let (nr, ng, nb) = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
+    let risk = Color::rgb(nr, ng, nb);
     assert!(
         frame.panes[0].main.iter().all(|prim| !matches!(
             prim,
@@ -16420,8 +16422,10 @@ fn position_progress_darkens_the_run_and_keeps_labels_above_the_gray_trend() {
 
     // countdown_chart's latest close is 12.5: inside the long reward zone.
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x55, 0xb8, 0x91);
-    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let reward = Color::rgb(pr, pg, pb);
+    let (nr, ng, nb) = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
+    let risk = Color::rgb(nr, ng, nb);
     let progress_fill = Color::rgba(
         reward.r(),
         reward.g(),
@@ -16666,8 +16670,10 @@ fn position_run_stays_pending_until_entry_is_reached() {
     );
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x55, 0xb8, 0x91);
-    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let reward = Color::rgb(pr, pg, pb);
+    let (nr, ng, nb) = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
+    let risk = Color::rgb(nr, ng, nb);
     let reward_progress = Color::rgba(
         reward.r(),
         reward.g(),
@@ -16729,7 +16735,8 @@ fn position_progress_overlay_covers_only_the_traveled_price_slice() {
         .unwrap();
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x55, 0xb8, 0x91);
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let reward = Color::rgb(pr, pg, pb);
     let base_fill = Color::rgba(reward.r(), reward.g(), reward.b(), 70);
     let progress_fill = Color::rgba(
         reward.r(),
@@ -17017,8 +17024,10 @@ fn stop_first_progress_darkens_only_the_traveled_loss_slice() {
         .unwrap();
 
     let frame = chart.build_frame();
-    let reward = Color::rgb(0x55, 0xb8, 0x91);
-    let risk = Color::rgb(0xb9, 0x5d, 0x6f);
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let reward = Color::rgb(pr, pg, pb);
+    let (nr, ng, nb) = aeris_charts_core::style::DEFAULT_NEGATIVE_RGB;
+    let risk = Color::rgb(nr, ng, nb);
     let reward_progress = Color::rgba(
         reward.r(),
         reward.g(),
@@ -17552,8 +17561,8 @@ fn dark_theme_axis_tick_text_uses_the_primary_text_token() {
             .map(|label| (label.y, label.color))
             .collect::<Vec<_>>()
     };
-    let (red, green, blue) = aeris_charts_core::style::DARK_TEXT_DEFAULT_RGB;
-    assert_eq!(aeris_charts_core::style::DARK_TEXT_DEFAULT_CSS, "#c1c1c1");
+    let (red, green, blue) = aeris_charts_core::style::DARK_TEXT_PRIMARY_RGB;
+    assert_eq!(aeris_charts_core::style::DARK_TEXT_PRIMARY_CSS, "#eeeeee");
     let themed = Color::rgb(red, green, blue);
     let labels = unboxed(&mut chart);
     let time_row = chart.pane_h;
@@ -17578,9 +17587,9 @@ fn malformed_grid_and_axis_css_fall_back_to_canonical_style() {
         .unwrap();
 
     let border = Color::rgb(
-        aeris_charts_core::style::DEFAULT_BORDER_DIVIDER_RGB.0,
-        aeris_charts_core::style::DEFAULT_BORDER_DIVIDER_RGB.1,
-        aeris_charts_core::style::DEFAULT_BORDER_DIVIDER_RGB.2,
+        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.0,
+        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.1,
+        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_RGB.2,
     );
     let frame = chart.build_frame();
     assert!(frame.panes[0]
@@ -22152,7 +22161,9 @@ fn position_stats_have_opaque_rounded_borderless_fills() {
                         radii,
                         h,
                         ..
-                    } if fill.r() == 0x55 || fill.r() == 0xb9 => {
+                    } if fill.r() == aeris_charts_core::style::DEFAULT_POSITIVE_RGB.0
+                        || fill.r() == aeris_charts_core::style::DEFAULT_NEGATIVE_RGB.0 =>
+                    {
                         Some((fill, border_width, radii, *h))
                     }
                     _ => None,

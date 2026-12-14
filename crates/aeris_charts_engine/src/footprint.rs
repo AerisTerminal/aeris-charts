@@ -5453,26 +5453,18 @@ mod tests {
         assert!(!plain.is_empty());
         assert!(plain.iter().all(|color| *color == light_foreground));
         assert!(poc_outline(&prims), "both themes share the warning POC");
-        // Light sell bars take the order-book negative `#ffacbf` at 0.8; buy bars stay
-        // `--positive`. Dark sell bars were `--negative` (checked above through `visual_bid`).
-        let (r, g, b) = aeris_charts_core::style::LIGHT_ORDER_BOOK_NEGATIVE_RGB;
+        // Both themes share `--positive` and `--negative` at 0.6 opacity with no border and a 2px
+        // row gap (`CSS.md` §10).
+        let (r, g, b) = aeris_charts_core::style::LIGHT_NEGATIVE_RGB;
         let light_sell = Color::rgba(r, g, b, crate::frame::HISTOGRAM_ALPHA);
-        assert_eq!((r, g, b), (0xff, 0xac, 0xbf));
+        assert_eq!((r, g, b), (0xf7, 0x52, 0x5f));
         assert!(
             prims.iter().any(
                 |primitive| matches!(primitive, Prim::Rect { color, .. } if *color == light_sell)
             ),
-            "light sell bars"
+            "light sell bars use --negative at 0.6"
         );
-        assert!(
-            !prims.iter().any(|primitive| matches!(primitive,
-                Prim::Rect { color, .. } if color.a() == crate::frame::HISTOGRAM_ALPHA
-                    && (color.r(), color.g(), color.b())
-                        == (visual_bid.r(), visual_bid.g(), visual_bid.b()))),
-            "no light sell bar keeps the dark `--negative`"
-        );
-        // Every volume bar is a square, flat 0.8 fill inside a full-opacity 1 CSS px border, and
-        // rows leave a 1 device px gap.
+        // Every volume bar is a flat square Rect with no border, and rows leave a 2 px gap.
         let frame = chart.build_frame();
         let segment = chart
             .frame_series_segments(0)
@@ -5480,22 +5472,21 @@ mod tests {
             .find(|segment| segment.series_id == Some(0))
             .map(|segment| segment.start..segment.end)
             .unwrap();
+        assert!(
+            !frame.panes[0].main[segment.clone()]
+                .iter()
+                .any(|primitive| matches!(
+                    primitive,
+                    Prim::RoundRect { fill, border_width, .. }
+                        if fill.a() == crate::frame::HISTOGRAM_ALPHA && *border_width > 0.0
+                )),
+            "volume bars have no borders"
+        );
         let bars = frame.panes[0].main[segment]
             .iter()
             .filter_map(|primitive| match primitive {
-                Prim::RoundRect {
-                    y,
-                    h,
-                    radii,
-                    fill,
-                    border_width,
-                    border_color,
-                    ..
-                } if fill.a() == crate::frame::HISTOGRAM_ALPHA => {
-                    assert_eq!(*radii, [0.0; 4]);
-                    assert_eq!(*border_width, 1.0);
-                    assert_eq!(*border_color, fill.solid());
-                    Some((*y as i32, *h as i32))
+                Prim::Rect { rect, color } if color.a() == crate::frame::HISTOGRAM_ALPHA => {
+                    Some((rect.y, rect.h))
                 }
                 _ => None,
             })
@@ -5509,8 +5500,8 @@ mod tests {
             assert!(
                 bars.iter()
                     .filter(|(top, _)| *top == pair[0])
-                    .all(|(top, height)| top + height + 1 == pair[1]),
-                "a 1 px gap to the next row: {bars:?}"
+                    .all(|(top, height)| top + height + 2 == pair[1]),
+                "a 2 px gap to the next row: {bars:?}"
             );
         }
 

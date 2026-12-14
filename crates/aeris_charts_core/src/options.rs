@@ -25,15 +25,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::style::{
-    DARK_BORDER_DIVIDER_CSS, DARK_BORDER_PRIMARY_CSS, DARK_CROSSHAIR_CSS, DARK_CROSSHAIR_LABEL_CSS,
+    DARK_BORDER_PRIMARY_CSS, DARK_BORDER_PRIMARY_HOVER_CSS, DARK_CROSSHAIR_LABEL_CSS,
     DARK_NEGATIVE_CSS, DARK_POSITIVE_CSS, DARK_SEPARATOR_HOVER_CSS, DARK_SURFACE_PRIMARY_CSS,
-    DARK_TEXT_DEFAULT_CSS, DARK_TEXT_SECONDARY_CSS, DEFAULT_BORDER_DIVIDER_CSS,
-    DEFAULT_BORDER_PRIMARY_CSS, DEFAULT_CROSSHAIR_CSS, DEFAULT_CROSSHAIR_LABEL_CSS,
-    DEFAULT_NEGATIVE_CSS, DEFAULT_POSITIVE_CSS, DEFAULT_SEPARATOR_HOVER_CSS,
-    DEFAULT_SURFACE_PRIMARY_CSS, DEFAULT_TEXT_DEFAULT_CSS, DEFAULT_TEXT_SECONDARY_CSS,
-    LIGHT_BORDER_DIVIDER_CSS, LIGHT_BORDER_PRIMARY_CSS, LIGHT_CROSSHAIR_CSS,
-    LIGHT_CROSSHAIR_LABEL_CSS, LIGHT_NEGATIVE_CSS, LIGHT_POSITIVE_CSS, LIGHT_SEPARATOR_HOVER_CSS,
-    LIGHT_SURFACE_PRIMARY_CSS, LIGHT_TEXT_DEFAULT_CSS, LIGHT_TEXT_SECONDARY_CSS,
+    DARK_TEXT_PRIMARY_CSS, DARK_TEXT_SECONDARY_CSS, DEFAULT_BORDER_PRIMARY_CSS,
+    DEFAULT_BORDER_PRIMARY_HOVER_CSS, DEFAULT_CROSSHAIR_LABEL_CSS, DEFAULT_NEGATIVE_CSS,
+    DEFAULT_POSITIVE_CSS, DEFAULT_SEPARATOR_HOVER_CSS, DEFAULT_SURFACE_PRIMARY_CSS,
+    DEFAULT_TEXT_PRIMARY_CSS, DEFAULT_TEXT_SECONDARY_CSS, LIGHT_BORDER_PRIMARY_CSS,
+    LIGHT_BORDER_PRIMARY_HOVER_CSS, LIGHT_CROSSHAIR_LABEL_CSS, LIGHT_NEGATIVE_CSS,
+    LIGHT_POSITIVE_CSS, LIGHT_SEPARATOR_HOVER_CSS, LIGHT_SURFACE_PRIMARY_CSS,
+    LIGHT_TEXT_PRIMARY_CSS, LIGHT_TEXT_SECONDARY_CSS,
 };
 
 /// Aeris-owned application color mode. Hosts select a mode; Aeris resolves every chart color
@@ -56,15 +56,15 @@ impl Default for ChartTheme {
 /// Complete cosmetic patch for one canonical Aeris theme.
 #[must_use]
 pub fn chart_theme_patch(theme: ChartTheme) -> Value {
-    // Design-system roles: the pane is `surface-primary` with `text-default` content text; axis
-    // edges and pane separators are `border-primary` edges whose hover is `border-primary-hover`;
-    // grid lines are hairline rules (`border-divider`); candles use `positive` / `negative`.
+    // Design-system roles (`CSS.md`): the pane is `surface-primary` with `text-primary` content
+    // text; axis edges, pane separators, and hairline grid lines use `border-primary` (hover:
+    // `border-primary-hover`); crosshair lines use `border-primary-hover`; candles use `positive`
+    // / `negative`.
     let (
         surface,
         text,
         secondary_text,
         border,
-        divider,
         separator_hover,
         crosshair_line,
         crosshair_label,
@@ -73,24 +73,22 @@ pub fn chart_theme_patch(theme: ChartTheme) -> Value {
     ) = match theme {
         ChartTheme::Light => (
             LIGHT_SURFACE_PRIMARY_CSS,
-            LIGHT_TEXT_DEFAULT_CSS,
+            LIGHT_TEXT_PRIMARY_CSS,
             LIGHT_TEXT_SECONDARY_CSS,
             LIGHT_BORDER_PRIMARY_CSS,
-            LIGHT_BORDER_DIVIDER_CSS,
             LIGHT_SEPARATOR_HOVER_CSS,
-            LIGHT_CROSSHAIR_CSS,
+            LIGHT_BORDER_PRIMARY_HOVER_CSS,
             LIGHT_CROSSHAIR_LABEL_CSS,
             LIGHT_POSITIVE_CSS,
             LIGHT_NEGATIVE_CSS,
         ),
         ChartTheme::Dark => (
             DARK_SURFACE_PRIMARY_CSS,
-            DARK_TEXT_DEFAULT_CSS,
+            DARK_TEXT_PRIMARY_CSS,
             DARK_TEXT_SECONDARY_CSS,
             DARK_BORDER_PRIMARY_CSS,
-            DARK_BORDER_DIVIDER_CSS,
             DARK_SEPARATOR_HOVER_CSS,
-            DARK_CROSSHAIR_CSS,
+            DARK_BORDER_PRIMARY_HOVER_CSS,
             DARK_CROSSHAIR_LABEL_CSS,
             DARK_POSITIVE_CSS,
             DARK_NEGATIVE_CSS,
@@ -114,8 +112,8 @@ pub fn chart_theme_patch(theme: ChartTheme) -> Value {
             }
         },
         "grid": {
-            "vertLines": { "color": divider },
-            "horzLines": { "color": divider }
+            "vertLines": { "color": border },
+            "horzLines": { "color": border }
         },
         "crosshair": {
             "vertLine": { "color": crosshair_line, "labelBackgroundColor": crosshair_label },
@@ -147,16 +145,16 @@ fn surface_color() -> String {
     DEFAULT_SURFACE_PRIMARY_CSS.into()
 }
 fn text_color() -> String {
-    DEFAULT_TEXT_DEFAULT_CSS.into()
+    DEFAULT_TEXT_PRIMARY_CSS.into()
 }
 fn muted_text_color() -> String {
     DEFAULT_TEXT_SECONDARY_CSS.into()
 }
 fn grid_color() -> String {
-    DEFAULT_BORDER_DIVIDER_CSS.into()
+    DEFAULT_BORDER_PRIMARY_CSS.into()
 }
 fn crosshair_color() -> String {
-    DEFAULT_CROSSHAIR_CSS.into()
+    DEFAULT_BORDER_PRIMARY_HOVER_CSS.into()
 }
 fn crosshair_label_bg() -> String {
     DEFAULT_CROSSHAIR_LABEL_CSS.into()
@@ -919,11 +917,11 @@ mod tests {
     fn defaults_match_aeris_style() {
         let o = ChartOptions::default();
         assert_eq!(o.layout.background.color, DEFAULT_SURFACE_PRIMARY_CSS);
-        assert_eq!(o.layout.text_color, DEFAULT_TEXT_DEFAULT_CSS);
+        assert_eq!(o.layout.text_color, DEFAULT_TEXT_PRIMARY_CSS);
         assert_eq!(o.layout.muted_text_color, DEFAULT_TEXT_SECONDARY_CSS);
         assert_eq!(o.layout.font_size, 12.0);
         assert_eq!(o.layout.font_weight, 400);
-        assert_eq!(o.grid.vert_lines.color, DEFAULT_BORDER_DIVIDER_CSS);
+        assert_eq!(o.grid.vert_lines.color, DEFAULT_BORDER_PRIMARY_CSS);
         assert_eq!(o.grid.horz_lines.style, line_style::DASHED);
         assert!(!o.grid.vert_lines.visible);
         assert!(!o.grid.horz_lines.visible);
@@ -931,7 +929,10 @@ mod tests {
         assert!(!o.crosshair.do_not_snap_to_hidden_series_indices);
         assert_eq!(o.crosshair.vert_line.style, line_style::DASHED);
         assert_eq!(o.crosshair.horz_line.style, line_style::DASHED);
-        assert_eq!(o.crosshair.vert_line.color, DEFAULT_CROSSHAIR_CSS);
+        assert_eq!(
+            o.crosshair.vert_line.color,
+            DEFAULT_BORDER_PRIMARY_HOVER_CSS
+        );
         assert_eq!(
             o.crosshair.horz_line.label_background_color,
             DEFAULT_CROSSHAIR_LABEL_CSS
@@ -963,12 +964,15 @@ mod tests {
         store.apply(&chart_theme_patch(ChartTheme::Light));
         let light = store.get();
         assert_eq!(light.layout.background.color, LIGHT_SURFACE_PRIMARY_CSS);
-        assert_eq!(light.layout.text_color, LIGHT_TEXT_DEFAULT_CSS);
+        assert_eq!(light.layout.text_color, LIGHT_TEXT_PRIMARY_CSS);
         assert_eq!(light.layout.muted_text_color, LIGHT_TEXT_SECONDARY_CSS);
         assert_eq!(light.layout.bullish_color, LIGHT_POSITIVE_CSS);
         assert_eq!(light.layout.bearish_color, LIGHT_NEGATIVE_CSS);
-        assert_eq!(light.grid.vert_lines.color, LIGHT_BORDER_DIVIDER_CSS);
-        assert_eq!(light.crosshair.vert_line.color, LIGHT_CROSSHAIR_CSS);
+        assert_eq!(light.grid.vert_lines.color, LIGHT_BORDER_PRIMARY_CSS);
+        assert_eq!(
+            light.crosshair.vert_line.color,
+            LIGHT_BORDER_PRIMARY_HOVER_CSS
+        );
         assert_eq!(
             light.crosshair.vert_line.label_background_color,
             LIGHT_CROSSHAIR_LABEL_CSS
@@ -979,18 +983,21 @@ mod tests {
         );
         assert_eq!(
             light.right_price_scale.text_color.as_deref(),
-            Some(LIGHT_TEXT_DEFAULT_CSS)
+            Some(LIGHT_TEXT_PRIMARY_CSS)
         );
 
         store.apply(&chart_theme_patch(ChartTheme::Dark));
         let dark = store.get();
         assert_eq!(dark.layout.background.color, DARK_SURFACE_PRIMARY_CSS);
-        assert_eq!(dark.layout.text_color, DARK_TEXT_DEFAULT_CSS);
+        assert_eq!(dark.layout.text_color, DARK_TEXT_PRIMARY_CSS);
         assert_eq!(dark.layout.muted_text_color, DARK_TEXT_SECONDARY_CSS);
         assert_eq!(dark.layout.bullish_color, DARK_POSITIVE_CSS);
         assert_eq!(dark.layout.bearish_color, DARK_NEGATIVE_CSS);
-        assert_eq!(dark.grid.vert_lines.color, DARK_BORDER_DIVIDER_CSS);
-        assert_eq!(dark.crosshair.vert_line.color, DARK_CROSSHAIR_CSS);
+        assert_eq!(dark.grid.vert_lines.color, DARK_BORDER_PRIMARY_CSS);
+        assert_eq!(
+            dark.crosshair.vert_line.color,
+            DARK_BORDER_PRIMARY_HOVER_CSS
+        );
         assert_eq!(
             dark.crosshair.vert_line.label_background_color,
             DARK_CROSSHAIR_LABEL_CSS
@@ -998,7 +1005,7 @@ mod tests {
         assert_eq!(dark.right_price_scale.border_color, DARK_BORDER_PRIMARY_CSS);
         assert_eq!(
             dark.right_price_scale.text_color.as_deref(),
-            Some(DARK_TEXT_DEFAULT_CSS)
+            Some(DARK_TEXT_PRIMARY_CSS)
         );
     }
 
@@ -1046,12 +1053,15 @@ mod tests {
 
         let options = store.get();
         assert_eq!(options.layout.background.color, LIGHT_SURFACE_PRIMARY_CSS);
-        assert_eq!(options.layout.text_color, LIGHT_TEXT_DEFAULT_CSS);
+        assert_eq!(options.layout.text_color, LIGHT_TEXT_PRIMARY_CSS);
         assert_eq!(options.layout.font_size, 12.0);
         assert_eq!(options.layout.panes.separator_color, "");
-        assert_eq!(options.grid.vert_lines.color, LIGHT_BORDER_DIVIDER_CSS);
+        assert_eq!(options.grid.vert_lines.color, LIGHT_BORDER_PRIMARY_CSS);
         assert!(!options.grid.vert_lines.visible);
-        assert_eq!(options.crosshair.vert_line.color, LIGHT_CROSSHAIR_CSS);
+        assert_eq!(
+            options.crosshair.vert_line.color,
+            LIGHT_BORDER_PRIMARY_HOVER_CSS
+        );
         assert_eq!(options.crosshair.vert_line.width, 1.0);
         assert_eq!(options.crosshair.mode, crosshair_mode::HIDDEN);
         assert!(options.crosshair.do_not_snap_to_hidden_series_indices);
@@ -1148,7 +1158,7 @@ mod tests {
         assert_eq!(o.grid.vert_lines.style, line_style::DASHED);
         assert!(!o.grid.vert_lines.visible);
         // ...and the neighbouring family is untouched.
-        assert_eq!(o.grid.horz_lines.color, DEFAULT_BORDER_DIVIDER_CSS);
+        assert_eq!(o.grid.horz_lines.color, DEFAULT_BORDER_PRIMARY_CSS);
     }
 
     #[test]

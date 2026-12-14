@@ -13,7 +13,7 @@ use crate::{
     PANELESS, PriceScaleTarget,
 };
 use aeris_charts_core::style::{
-    DEFAULT_ACCENT_RGB, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_WARNING_RGB,
+    DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB, DEFAULT_PRIMARY_RGB, DEFAULT_WARNING_RGB,
 };
 use aeris_charts_render::color::Color;
 
@@ -422,10 +422,10 @@ pub struct TradingStyle {
 impl Default for TradingStyle {
     fn default() -> Self {
         let rgb = |(r, g, b): (u8, u8, u8)| Color::rgb(r, g, b);
-        let accent = Color::rgb(
-            DEFAULT_ACCENT_RGB.0,
-            DEFAULT_ACCENT_RGB.1,
-            DEFAULT_ACCENT_RGB.2,
+        let primary = Color::rgb(
+            DEFAULT_PRIMARY_RGB.0,
+            DEFAULT_PRIMARY_RGB.1,
+            DEFAULT_PRIMARY_RGB.2,
         );
         let negative = rgb(DEFAULT_NEGATIVE_RGB);
         let warning = Color::rgb(
@@ -434,15 +434,15 @@ impl Default for TradingStyle {
             DEFAULT_WARNING_RGB.2,
         );
         Self {
-            position: accent,
-            working_order: accent,
-            buy: accent,
+            position: primary,
+            working_order: primary,
+            buy: primary,
             sell: negative,
             buy_limit: None,
             sell_limit: None,
             profit: rgb(DEFAULT_POSITIVE_RGB),
             risk: rgb(DEFAULT_NEGATIVE_RGB),
-            take_profit: accent,
+            take_profit: primary,
             stop_loss: negative,
             pending: warning,
             inactive: Color::rgb(
@@ -451,10 +451,10 @@ impl Default for TradingStyle {
                 aeris_charts_core::style::DEFAULT_TEXT_SECONDARY_RGB.2,
             ),
             rejected: rgb(aeris_charts_core::style::DEFAULT_TEXT_TERTIARY_RGB),
-            control: accent,
+            control: primary,
             label: rgb(aeris_charts_core::style::DEFAULT_TEXT_INVERSE_RGB),
-            // Executions are actions: a market buy is `--accent`, a market sell `--danger`.
-            execution_buy: accent,
+            // Executions are actions: a market buy is `--primary`, a market sell `--danger`.
+            execution_buy: primary,
             execution_sell: rgb(aeris_charts_core::style::DEFAULT_DANGER_RGB),
             extend_lines_left: true,
         }
@@ -5699,13 +5699,13 @@ mod tests {
 
     #[test]
     fn resting_limits_use_solid_side_colors_and_outlined_axis_tags() {
-        use aeris_charts_core::style::DEFAULT_ACCENT_RGB;
+        use aeris_charts_core::style::DEFAULT_PRIMARY_RGB;
         let rgb = |c: (u8, u8, u8)| Color::rgb(c.0, c.1, c.2);
         let mut chart = chart_with_market();
         assert_eq!(
             chart.trading_style().buy,
-            rgb(DEFAULT_ACCENT_RGB),
-            "buy is --buy (--primary)"
+            rgb(DEFAULT_PRIMARY_RGB),
+            "buy is --primary"
         );
         let ordinary = |name: &str, side: OrderSide, kind: OrderKind, price: f64| {
             let mut order = order(name, OrderRole::Working, price);

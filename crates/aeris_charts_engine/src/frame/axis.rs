@@ -323,7 +323,7 @@ impl ChartEngine {
     }
 
     pub(crate) fn primary_text_color(&self) -> Color {
-        let fallback = aeris_charts_core::style::DEFAULT_TEXT_DEFAULT_RGB;
+        let fallback = aeris_charts_core::style::DEFAULT_TEXT_PRIMARY_RGB;
         Color::parse_css(&self.options.get().layout.text_color)
             .unwrap_or(Color::rgb(fallback.0, fallback.1, fallback.2))
     }

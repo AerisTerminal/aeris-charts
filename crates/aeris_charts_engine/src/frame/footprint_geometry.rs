@@ -118,8 +118,8 @@ const CANDLE_GAP: f64 = 2.0;
 /// Width (CSS px) of the point-of-control edge badges at `poc_width` 1; each extra width unit adds
 /// one CSS px.
 const POC_BADGE_WIDTH: f64 = 3.0;
-/// Default bar fill opacity: the platform order-book and footprint bars fill at 0.8 inside a
-/// full-opacity border (platform design system, "Shared bars").
+/// Default bar fill opacity: the platform order-book and footprint bars fill at 0.6 with no
+/// border and square corners (`CSS.md` §10).
 pub(crate) const HISTOGRAM_ALPHA: u8 = aeris_charts_core::style::ORDER_BOOK_FILL_ALPHA;
 /// Default tint of a single imbalance's bid or ask; stacked runs are opaque.
 pub(crate) const SINGLE_IMBALANCE_ALPHA: u8 = 150;
@@ -160,11 +160,8 @@ enum FootprintLod {
 struct FootprintTextStyle<'a> {
     fallback_color: Color,
     cell_fill: Color,
-    /// Negative-delta summary text: the untinted sell color, never the light order-book bar pink,
-    /// which is too faint for text on a white pane.
+    /// Negative-delta summary text color.
     negative_text: Color,
-    /// Device-px width of the 1 CSS px border around each volume bar.
-    bar_border: f32,
     size: f32,
     pad: f32,
     family: &'a str,
@@ -317,33 +314,13 @@ impl ClusterColumn {
 
 /// The footprint's visual options with its cell bars resolved for the painted theme. Cell bars
 /// follow the platform order-book bar style: buy bars `--positive`, sell bars the order-book
-/// negative (`#ffacbf` in light, `--negative` in dark). A sell color still at its compiled
-/// `--negative` default takes the theme's value; a host color stays authoritative. The cluster
-/// candle keeps the untouched sell color, so bearish candles stay `--negative` in both themes.
+/// Resolves footprint visual defaults: both themes share `--positive` and `--negative` (`CSS.md`
+/// §10, no separate order-book sell token), and an unset `range_down_color` follows `bid_color`.
 fn themed_footprint_visual(
     visual: &crate::FootprintVisualOptions,
-    theme: crate::ChartTheme,
 ) -> crate::FootprintVisualOptions {
-    use aeris_charts_core::style::{
-        DARK_ORDER_BOOK_NEGATIVE_RGB, DEFAULT_NEGATIVE_RGB, LIGHT_ORDER_BOOK_NEGATIVE_RGB,
-    };
-    let rgb = |(r, g, b): (u8, u8, u8)| Color::rgb(r, g, b);
-    let default_sell = rgb(DEFAULT_NEGATIVE_RGB);
-    let sell = rgb(match theme {
-        crate::ChartTheme::Light => LIGHT_ORDER_BOOK_NEGATIVE_RGB,
-        crate::ChartTheme::Dark => DARK_ORDER_BOOK_NEGATIVE_RGB,
-    });
     let mut themed = visual.clone();
     themed.range_down_color = Some(visual.range_down_color.unwrap_or(visual.bid_color));
-    for color in [
-        &mut themed.bid_color,
-        &mut themed.negative_delta_color,
-        &mut themed.stacked_bid_color,
-    ] {
-        if *color == default_sell {
-            *color = sell;
-        }
-    }
     themed
 }
 
@@ -482,7 +459,7 @@ impl ChartEngine {
             return;
         };
         let mut layers = FootprintLayerOut::default();
-        let themed = themed_footprint_visual(&state.visual, self.surface_theme());
+        let themed = themed_footprint_visual(&state.visual);
         let visual = &themed;
         let mode = visual.cell_mode;
         let plot = self.data.plot(rs.id);
@@ -593,7 +570,6 @@ impl ChartEngine {
         let text_style = FootprintTextStyle {
             fallback_color: fallback_text,
             cell_fill,
-            bar_border: aeris_charts_core::style::border_width_device_px(hpr) as f32,
             negative_text: state.visual.negative_delta_color,
             size: (font_size * vpr) as f32,
             pad: (NUMBER_PAD * hpr).round().max(1.0) as f32,
@@ -1144,8 +1120,7 @@ fn bar_volume_maxima(bar: &FootprintBar) -> VolumeMaxima {
     maxima
 }
 
-/// Device-px row between two prices and its full height before the row gap. A 1px gap separates
-/// stacked rows without a separator primitive per row.
+/// Device-px row between two prices and its full height before the 2 CSS px row gap (`CSS.md` §10).
 fn row_cell(
     scale: &PriceScaleCore,
     base_value: f64,
@@ -1158,10 +1133,9 @@ fn row_cell(
     let top = (upper.min(lower) * vpr).round() as i32;
     let bottom = (upper.max(lower) * vpr).round() as i32;
     let full_height = (bottom - top).max(1);
-    // Rows keep a 1 device px gap (tighter than the order book's 2 px, so dense footprint rows
-    // keep their bar height); the thinnest rows none.
-    let height = if full_height > 2 {
-        full_height - 1
+    let gap = (2.0 * vpr).round().max(1.0) as i32;
+    let height = if full_height > gap + 1 {
+        full_height - gap
     } else {
         full_height
     };
@@ -1352,30 +1326,16 @@ fn push_side_cell(
         } else {
             left
         };
-        if matches!(cell.extent, Extent::Proportional { .. }) {
-            // A volume bar: flat fill with a full-opacity 1 CSS px border in its own color and
-            // square corners, the platform order-book bar.
-            out.push(Prim::RoundRect {
-                x: x as f32,
-                y: row.top as f32,
-                w: fill_width as f32,
-                h: row.height as f32,
-                radii: [0.0; 4],
-                fill: cell.fill,
-                border_width: style.bar_border,
-                border_color: cell.fill.solid(),
-            });
-        } else {
-            out.push(Prim::Rect {
-                rect: IRect {
-                    x,
-                    y: row.top,
-                    w: fill_width,
-                    h: row.height,
-                },
-                color: cell.fill,
-            });
-        }
+        // Flat fill, square corners, no border (`CSS.md` §10).
+        out.push(Prim::Rect {
+            rect: IRect {
+                x,
+                y: row.top,
+                w: fill_width,
+                h: row.height,
+            },
+            color: cell.fill,
+        });
     }
     let Some(text) = text else {
         return fill_width;

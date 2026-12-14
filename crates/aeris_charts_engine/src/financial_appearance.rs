@@ -2,9 +2,10 @@
 
 use crate::{ChartEngine, ChartTheme, SeriesId};
 use aeris_charts_core::style::{
-    DARK_BORDER_PRIMARY_CSS, DARK_CROSSHAIR_CSS, DARK_NEGATIVE_CSS, DARK_POSITIVE_CSS,
-    DARK_SURFACE_PRIMARY_CSS, DARK_TEXT_DEFAULT_CSS, LIGHT_BORDER_PRIMARY_CSS, LIGHT_CROSSHAIR_CSS,
-    LIGHT_NEGATIVE_CSS, LIGHT_POSITIVE_CSS, LIGHT_SURFACE_PRIMARY_CSS, LIGHT_TEXT_DEFAULT_CSS,
+    DARK_BORDER_PRIMARY_CSS, DARK_BORDER_PRIMARY_HOVER_CSS, DARK_NEGATIVE_CSS, DARK_POSITIVE_CSS,
+    DARK_SURFACE_PRIMARY_CSS, DARK_TEXT_PRIMARY_CSS, LIGHT_BORDER_PRIMARY_CSS,
+    LIGHT_BORDER_PRIMARY_HOVER_CSS, LIGHT_NEGATIVE_CSS, LIGHT_POSITIVE_CSS,
+    LIGHT_SURFACE_PRIMARY_CSS, LIGHT_TEXT_PRIMARY_CSS,
 };
 
 /// A color either follows its field's canonical semantic theme role or is explicitly pinned.
@@ -47,17 +48,17 @@ impl FinancialThemeColors {
         match theme {
             ChartTheme::Light => Self {
                 background: LIGHT_SURFACE_PRIMARY_CSS,
-                text: LIGHT_TEXT_DEFAULT_CSS,
+                text: LIGHT_TEXT_PRIMARY_CSS,
                 grid: LIGHT_BORDER_PRIMARY_CSS,
-                crosshair: LIGHT_CROSSHAIR_CSS,
+                crosshair: LIGHT_BORDER_PRIMARY_HOVER_CSS,
                 bullish: LIGHT_POSITIVE_CSS,
                 bearish: LIGHT_NEGATIVE_CSS,
             },
             ChartTheme::Dark => Self {
                 background: DARK_SURFACE_PRIMARY_CSS,
-                text: DARK_TEXT_DEFAULT_CSS,
+                text: DARK_TEXT_PRIMARY_CSS,
                 grid: DARK_BORDER_PRIMARY_CSS,
-                crosshair: DARK_CROSSHAIR_CSS,
+                crosshair: DARK_BORDER_PRIMARY_HOVER_CSS,
                 bullish: DARK_POSITIVE_CSS,
                 bearish: DARK_NEGATIVE_CSS,
             },

@@ -2562,7 +2562,13 @@ fn generic_momentum_histogram_style_uses_the_canonical_four_state_palette() {
         .set_series_data(histogram, &times, &values, &values, &values, &values)
         .unwrap();
     assert!(chart.apply_momentum_histogram_colors(histogram));
-    const PALETTE: [u32; 4] = [0x55b891ff, 0x55b89180, 0xb95d6fff, 0xb95d6f80];
+    let pack = |(r, g, b): (u8, u8, u8), a: u8| u32::from_be_bytes([r, g, b, a]);
+    let palette = [
+        pack(aeris_charts_core::style::DEFAULT_POSITIVE_RGB, 0xff),
+        pack(aeris_charts_core::style::DEFAULT_POSITIVE_RGB, 0x80),
+        pack(aeris_charts_core::style::DEFAULT_NEGATIVE_RGB, 0xff),
+        pack(aeris_charts_core::style::DEFAULT_NEGATIVE_RGB, 0x80),
+    ];
     for row in 0..values.len() {
         let color = chart
             .data
@@ -2572,7 +2578,7 @@ fn generic_momentum_histogram_style_uses_the_canonical_four_state_palette() {
                 row,
             )
             .expect("every histogram row is colored");
-        assert!(PALETTE.contains(&color));
+        assert!(palette.contains(&color));
     }
 
     let values = [f64::NAN, 1.0, 2.0, f64::NAN, -1.0, -2.0];
@@ -2588,11 +2594,11 @@ fn generic_momentum_histogram_style_uses_the_canonical_four_state_palette() {
         )
     };
     assert_eq!(color(0), None);
-    assert_eq!(color(1), Some(0x55b891ff));
-    assert_eq!(color(2), Some(0x55b891ff));
+    assert_eq!(color(1), Some(palette[0]));
+    assert_eq!(color(2), Some(palette[0]));
     assert_eq!(color(3), None);
-    assert_eq!(color(4), Some(0xb95d6f80));
-    assert_eq!(color(5), Some(0xb95d6fff));
+    assert_eq!(color(4), Some(palette[3]));
+    assert_eq!(color(5), Some(palette[2]));
 }
 
 #[test]
@@ -4172,9 +4178,9 @@ fn magnet_treats_whitespace_as_no_bar() {
             Prim::HLine { y, color, .. }
                 if *color
                     == Color::rgba(
-                        aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.0,
-                        aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.1,
-                        aeris_charts_core::style::DEFAULT_CROSSHAIR_RGB.2,
+                        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_HOVER_RGB.0,
+                        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_HOVER_RGB.1,
+                        aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_HOVER_RGB.2,
                         0xff,
                     ) =>
             {
@@ -6130,7 +6136,7 @@ fn theme_switch_uses_aeris_tokens_without_replacing_market_data() {
     );
     assert_eq!(
         light.layout.text_color,
-        aeris_charts_core::style::LIGHT_TEXT_DEFAULT_CSS
+        aeris_charts_core::style::LIGHT_TEXT_PRIMARY_CSS
     );
     assert_eq!(
         light.layout.muted_text_color,
@@ -6142,11 +6148,11 @@ fn theme_switch_uses_aeris_tokens_without_replacing_market_data() {
     );
     assert_eq!(
         light.crosshair.vert_line.color,
-        aeris_charts_core::style::LIGHT_CROSSHAIR_CSS
+        aeris_charts_core::style::LIGHT_BORDER_PRIMARY_HOVER_CSS
     );
     assert_eq!(
         light.crosshair.horz_line.color,
-        aeris_charts_core::style::LIGHT_CROSSHAIR_CSS
+        aeris_charts_core::style::LIGHT_BORDER_PRIMARY_HOVER_CSS
     );
     assert_eq!(
         light.crosshair.horz_line.label_background_color,
@@ -6162,7 +6168,7 @@ fn theme_switch_uses_aeris_tokens_without_replacing_market_data() {
     );
     assert_eq!(
         dark.layout.text_color,
-        aeris_charts_core::style::DARK_TEXT_DEFAULT_CSS
+        aeris_charts_core::style::DARK_TEXT_PRIMARY_CSS
     );
     assert_eq!(
         dark.layout.muted_text_color,
@@ -6174,11 +6180,11 @@ fn theme_switch_uses_aeris_tokens_without_replacing_market_data() {
     );
     assert_eq!(
         dark.crosshair.vert_line.color,
-        aeris_charts_core::style::DARK_CROSSHAIR_CSS
+        aeris_charts_core::style::DARK_BORDER_PRIMARY_HOVER_CSS
     );
     assert_eq!(
         dark.crosshair.horz_line.color,
-        aeris_charts_core::style::DARK_CROSSHAIR_CSS
+        aeris_charts_core::style::DARK_BORDER_PRIMARY_HOVER_CSS
     );
     assert_eq!(
         dark.crosshair.horz_line.label_background_color,
@@ -7363,7 +7369,7 @@ fn reset_style_to_defaults_preserves_runtime_view_and_semantic_state() {
     assert!(!options.grid.vert_lines.visible);
     assert_eq!(
         options.grid.vert_lines.color,
-        aeris_charts_core::style::LIGHT_BORDER_DIVIDER_CSS
+        aeris_charts_core::style::LIGHT_BORDER_PRIMARY_CSS
     );
     assert!(options.watermark.visible);
     assert_eq!(options.watermark.text, "KEEP");

@@ -23,9 +23,9 @@ use aeris_charts_core::model::plot_list::{MismatchDirection, PlotListView, PlotV
 use aeris_charts_core::model::price_range::PriceRange;
 use aeris_charts_core::scale::price_scale_core::{PriceScaleCore, PriceScaleMode};
 use aeris_charts_core::style::{
-    AREA_FILL_FAINT_ALPHA, AREA_FILL_STRONG_ALPHA, DEFAULT_ACCENT_RGB, DEFAULT_BORDER_DIVIDER_RGB,
-    DEFAULT_CROSSHAIR_LABEL_RGB, DEFAULT_CROSSHAIR_RGB, DEFAULT_NEGATIVE_RGB, DEFAULT_POSITIVE_RGB,
-    MARKET_VOLUME_ALPHA,
+    AREA_FILL_FAINT_ALPHA, AREA_FILL_STRONG_ALPHA, DEFAULT_BORDER_PRIMARY_HOVER_RGB,
+    DEFAULT_BORDER_PRIMARY_RGB, DEFAULT_CROSSHAIR_LABEL_RGB, DEFAULT_NEGATIVE_RGB,
+    DEFAULT_POSITIVE_RGB, DEFAULT_PRIMARY_RGB, MARKET_VOLUME_ALPHA,
 };
 use aeris_charts_render::bars::{BarItem, BarsParams, build_bars};
 use aeris_charts_render::candles::{CandleItem, CandlesParams, build_candles};
@@ -89,17 +89,17 @@ const DOWN: Color = Color::rgb(
     DEFAULT_NEGATIVE_RGB.2,
 );
 pub(crate) const ACCENT: Color = Color::rgb(
-    DEFAULT_ACCENT_RGB.0,
-    DEFAULT_ACCENT_RGB.1,
-    DEFAULT_ACCENT_RGB.2,
+    DEFAULT_PRIMARY_RGB.0,
+    DEFAULT_PRIMARY_RGB.1,
+    DEFAULT_PRIMARY_RGB.2,
 );
 /// Neutral position-entry chrome. Position risk/reward colors stay semantic red/green instead of
-/// inheriting the drawing template's primary/accent color.
+/// inheriting the drawing template's primary color.
 const POSITION_ENTRY: Color = Color::rgb(0x78, 0x7b, 0x86);
 const GRID: Color = Color::rgb(
-    DEFAULT_BORDER_DIVIDER_RGB.0,
-    DEFAULT_BORDER_DIVIDER_RGB.1,
-    DEFAULT_BORDER_DIVIDER_RGB.2,
+    DEFAULT_BORDER_PRIMARY_RGB.0,
+    DEFAULT_BORDER_PRIMARY_RGB.1,
+    DEFAULT_BORDER_PRIMARY_RGB.2,
 );
 const LINE: Color = Color::rgb(0x21, 0x96, 0xf3);
 #[cfg(test)]
@@ -176,9 +176,9 @@ impl MarketColors {
 /// Aeris default stroke for line, area, and baseline series (CSS px), matching indicator lines.
 pub(crate) const LINE_WIDTH: f64 = 2.0;
 const CROSSHAIR_COLOR: Color = Color::rgb(
-    DEFAULT_CROSSHAIR_RGB.0,
-    DEFAULT_CROSSHAIR_RGB.1,
-    DEFAULT_CROSSHAIR_RGB.2,
+    DEFAULT_BORDER_PRIMARY_HOVER_RGB.0,
+    DEFAULT_BORDER_PRIMARY_HOVER_RGB.1,
+    DEFAULT_BORDER_PRIMARY_HOVER_RGB.2,
 );
 const CROSSHAIR_LABEL_BG: Color = Color::rgb(
     DEFAULT_CROSSHAIR_LABEL_RGB.0,
@@ -248,9 +248,9 @@ pub(crate) fn series_marker_prim(
     }
 }
 
-/// Floating-layer chrome for tooltips and floating cards, matching the platform tooltip in the
+/// Floating-layer chrome for popovers and floating cards, matching the platform popover in the
 /// painted theme: one box filled with `--surface-secondary` inside a 1 px `--border-secondary`
-/// edge, with `--text-default` and `--text-secondary` text. The border and secondary text are
+/// edge, with `--text-primary` and `--text-secondary` text. The border and secondary text are
 /// opaque projections over that fill.
 pub(crate) struct PopoverTokens {
     pub(crate) surface: Color,
@@ -266,13 +266,13 @@ impl PopoverTokens {
             crate::ChartTheme::Light => (
                 LIGHT_SURFACE_SECONDARY_RGB,
                 LIGHT_BORDER_SECONDARY_RGB,
-                LIGHT_TEXT_DEFAULT_RGB,
+                LIGHT_TEXT_PRIMARY_RGB,
                 LIGHT_TEXT_SECONDARY_RGB,
             ),
             crate::ChartTheme::Dark => (
                 DARK_SURFACE_SECONDARY_RGB,
                 DARK_BORDER_SECONDARY_RGB,
-                DARK_TEXT_DEFAULT_RGB,
+                DARK_TEXT_PRIMARY_RGB,
                 DARK_TEXT_SECONDARY_RGB,
             ),
         };

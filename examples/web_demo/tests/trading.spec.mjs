@@ -253,16 +253,16 @@ test("trading lines use dedicated hits and render semantic colors through the sh
 
   const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
   const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
-  // Accent blue appears only in trading chrome (buy and take-profit orders).
-  expect(count_near(image, [0, 102, 255]), "take-profit pixels").toBeGreaterThan(100);
+  // Primary blue appears only in trading chrome (buy and take-profit orders).
+  expect(count_near(image, [37, 99, 235]), "take-profit pixels").toBeGreaterThan(100);
   // A resting limit defaults to its side color. Only an explicit override uses the subtle fill.
-  expect(count_near(image, [0x00, 0x16, 0x38], 4), "no implicit subtle buy limit").toBeLessThan(100);
+  expect(count_near(image, [0x08, 0x16, 0x34], 4), "no implicit subtle buy limit").toBeLessThan(100);
   const overridden = await page.evaluate(() => {
-    window.__chart.trading().apply_options({ buy_limit: "#001638" });
+    window.__chart.trading().apply_options({ buy_limit: "#081634" });
     return window.__chart.take_screenshot().toDataURL("image/png");
   });
   expect(count_near(PNG.sync.read(Buffer.from(overridden.split(",")[1], "base64")),
-    [0x00, 0x16, 0x38], 4), "explicit subtle buy limit").toBeGreaterThan(100);
+    [0x08, 0x16, 0x34], 4), "explicit subtle buy limit").toBeGreaterThan(100);
   // Read the stop-loss `--negative` from the stop line's own row: the rule spans the pane, which
   // bearish candles in the same color crossing that row cannot fake.
   const pane_px = Math.round(probe.chart_width * probe.dpr);
@@ -270,8 +270,8 @@ test("trading lines use dedicated hits and render semantic colors through the sh
     let count = 0;
     for (let x = 0; x < pane_px; x += 1) {
       const offset = (row * image.width + x) * 4;
-      if (Math.abs(image.data[offset] - 185) <= 12 && Math.abs(image.data[offset + 1] - 93) <= 12
-        && Math.abs(image.data[offset + 2] - 111) <= 12) count += 1;
+      if (Math.abs(image.data[offset] - 247) <= 12 && Math.abs(image.data[offset + 1] - 82) <= 12
+        && Math.abs(image.data[offset + 2] - 95) <= 12) count += 1;
     }
     return count;
   };
@@ -310,16 +310,16 @@ for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
     for (const override of [false, true]) {
       if (override) {
         await page.evaluate((light) => window.__chart.trading().apply_options(light
-          ? { buy_limit: "#e0edff", sell_limit: "#f6e3e7" }
-          : { buy_limit: "#001638", sell_limit: "#2e171c" }), theme === "light");
+          ? { buy_limit: "#e5ecfd", sell_limit: "#feeaec" }
+          : { buy_limit: "#081634", sell_limit: "#311013" }), theme === "light");
       }
       const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
       const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
-      const buy = [0, 102, 255];
-      const sell = [185, 93, 111];
+      const buy = [37, 99, 235];
+      const sell = [247, 82, 95];
       const [buy_fill, sell_fill] = theme === "light"
-        ? [[224, 237, 255], [246, 227, 231]]
-        : [[0, 22, 56], [46, 23, 28]];
+        ? [[229, 236, 253], [254, 234, 236]]
+        : [[8, 22, 52], [49, 16, 19]];
       const colors = [override ? buy_fill : buy, buy, sell, override ? sell_fill : sell];
       for (const [index, { id, y, close }] of probe.rows.entries()) {
         expect(y, `${id} must be visible`).toBeGreaterThan(5);
@@ -643,7 +643,7 @@ test("bracket connector disappears as soon as the host acknowledges the drag", a
     return {
       overlay: { left: overlay.left, top: overlay.top, width: overlay.width, height: overlay.height },
       pane_width: window.__chart.time_scale().width(),
-      connector_color: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+      connector_color: getComputedStyle(document.documentElement).getPropertyValue("--primary").trim(),
       marker_x: window.__marker_x(target.id, window.__main.price_to_coordinate(target.price)),
       from_y: window.__main.price_to_coordinate(target.price),
       to_y: window.__main.price_to_coordinate(target.price + 0.5),

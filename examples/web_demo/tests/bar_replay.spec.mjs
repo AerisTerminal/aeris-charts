@@ -6,7 +6,7 @@ import { PNG } from "pngjs";
 // primary line, the dimmed future), a click that trims, playback on the controller wake, and the
 // Shift+arrow replay keys.
 
-const PRIMARY = [0, 102, 255]; // semantic accent #0066ff
+const PRIMARY = [37, 99, 235]; // semantic primary #2563eb
 const START = 1_700_000_000;
 const BARS = 60;
 

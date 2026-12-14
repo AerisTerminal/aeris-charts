@@ -1,42 +1,37 @@
 /**
  * Aeris's public theme mapping.
  *
- * The core crate's `style_tokens.json` is the backend-consumed projection of the complete host design system in
- * `aeris_charts.css`. The Rust engine compiles its opaque colors and shared radii into defaults,
- * so WebGPU, Canvas2D, GPUI, and the TypeScript package cannot drift while host-only CSS stays out
- * of Rust.
+ * The core crate's `style_tokens.json` is the backend-consumed projection of the complete design
+ * system in `CSS.md` and `aeris_charts.css`. The Rust engine compiles its opaque colors and shared
+ * radii into defaults, so WebGPU, Canvas2D, GPUI, and the TypeScript package cannot drift while
+ * host-only CSS stays out of Rust.
  */
 
 import type { chart_options, deep_partial } from "./types.js";
 import style_tokens from "../../../crates/aeris_charts_core/style_tokens.json";
 
 /**
- * One theme's chart palette, named after the platform design-system tokens.
- * The chart roles at the end are aliases of those tokens.
+ * One theme's chart palette, named after the `CSS.md` design-system tokens.
  */
 export interface chart_theme {
   /** Chart pane background (`--surface-primary`). */
   surface_primary: string;
-  /** Raised surface: tooltips and floating cards (`--surface-secondary`). */
+  /** Raised surface: popovers and floating cards (`--surface-secondary`). */
   surface_secondary: string;
-  /** App content text: axes, prices, values, and boxed labels (`--text-default`). */
-  text_default: string;
+  /** Primary UI & chart text: axes, prices, values, and labels (`--text-primary`). */
   text_primary: string;
   text_secondary: string;
   text_inverse: string;
-  accent: string;
-  accent_active: string;
+  primary: string;
+  primary_active: string;
   hover_bg: string;
   active_bg: string;
+  /** Primary borders, pane separators, and grid hairlines (`--border-primary`). */
   border_primary: string;
+  /** Hover border and crosshair lines (`--border-primary-hover`). */
   border_primary_hover: string;
   border_secondary: string;
-  /** Hairline rules: grid lines (`--border-divider`). */
-  border_divider: string;
-  border_divider_strong: string;
   ring_primary: string;
-  /** Crosshair line: the dedicated `--crosshair` token. */
-  crosshair_line: string;
   /** Crosshair label fill: `--button-inverse-bg` in light, `--active-bg` in dark. */
   crosshair_label: string;
   /** Rising candles, bars, lines, and volume (`--positive`). */
@@ -51,21 +46,17 @@ function palette_from(tokens: theme_tokens, crosshair_label: string): chart_them
   return {
     surface_primary: tokens.surface_primary,
     surface_secondary: tokens.surface_secondary,
-    text_default: tokens.text_default,
     text_primary: tokens.text_primary,
     text_secondary: tokens.text_secondary,
     text_inverse: tokens.text_inverse,
-    accent: tokens.accent,
-    accent_active: tokens.accent_active,
+    primary: tokens.primary,
+    primary_active: tokens.primary_active,
     hover_bg: tokens.hover_bg,
     active_bg: tokens.active_bg,
     border_primary: tokens.border_primary,
     border_primary_hover: tokens.border_primary_hover,
     border_secondary: tokens.border_secondary,
-    border_divider: tokens.border_divider,
-    border_divider_strong: tokens.border_divider_strong,
     ring_primary: tokens.ring_primary,
-    crosshair_line: tokens.crosshair,
     crosshair_label,
     positive: tokens.positive,
     negative: tokens.negative,
@@ -85,13 +76,13 @@ export function theme_palette(name: theme_name): chart_theme {
 }
 
 /**
- * Floating-layer (tooltip) colors: a `--surface-secondary` fill inside a `--border-secondary`
- * edge, with `--text-default` and `--text-secondary` text.
+ * Floating-layer (popover) colors: a `--surface-secondary` fill inside a `--border-secondary`
+ * edge, with `--text-primary` and `--text-secondary` text.
  */
 export interface popover_palette {
   surface_secondary: string;
   border_secondary: string;
-  text_default: string;
+  text_primary: string;
   text_secondary: string;
 }
 
@@ -99,7 +90,7 @@ function popover_tokens(tokens: theme_tokens): popover_palette {
   return {
     surface_secondary: tokens.surface_secondary,
     border_secondary: tokens.border_secondary,
-    text_default: tokens.text_default,
+    text_primary: tokens.text_primary,
     text_secondary: tokens.text_secondary,
   };
 }
@@ -123,7 +114,7 @@ export function theme_options(theme: theme_name | chart_theme): deep_partial<cha
     ...(typeof theme === "string" ? { theme } : {}),
     layout: {
       background: { type: "solid", color: palette.surface_primary },
-      textColor: palette.text_default,
+      textColor: palette.text_primary,
       mutedTextColor: palette.text_secondary,
       bullishColor: palette.positive,
       bearishColor: palette.negative,
@@ -132,16 +123,16 @@ export function theme_options(theme: theme_name | chart_theme): deep_partial<cha
         separatorHoverColor: palette.border_primary_hover,
       },
     },
-    leftPriceScale: { borderColor: palette.border_primary, textColor: palette.text_default },
-    rightPriceScale: { borderColor: palette.border_primary, textColor: palette.text_default },
+    leftPriceScale: { borderColor: palette.border_primary, textColor: palette.text_primary },
+    rightPriceScale: { borderColor: palette.border_primary, textColor: palette.text_primary },
     timeScale: { borderColor: palette.border_primary },
     grid: {
-      vertLines: { color: palette.border_divider },
-      horzLines: { color: palette.border_divider },
+      vertLines: { color: palette.border_primary },
+      horzLines: { color: palette.border_primary },
     },
     crosshair: {
-      vertLine: { color: palette.crosshair_line, labelBackgroundColor: palette.crosshair_label },
-      horzLine: { color: palette.crosshair_line, labelBackgroundColor: palette.crosshair_label },
+      vertLine: { color: palette.border_primary_hover, labelBackgroundColor: palette.crosshair_label },
+      horzLine: { color: palette.border_primary_hover, labelBackgroundColor: palette.crosshair_label },
     },
   };
 }

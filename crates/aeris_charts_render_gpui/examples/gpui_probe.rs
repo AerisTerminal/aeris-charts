@@ -62,15 +62,15 @@ impl DemoTheme {
 
     fn crosshair(self) -> &'static str {
         match self {
-            Self::Light => aeris_charts_core::style::LIGHT_CROSSHAIR_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_CROSSHAIR_CSS,
+            Self::Light => aeris_charts_core::style::LIGHT_BORDER_PRIMARY_HOVER_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_BORDER_PRIMARY_HOVER_CSS,
         }
     }
 
     fn primary(self) -> &'static str {
         match self {
-            Self::Light => aeris_charts_core::style::LIGHT_ACCENT_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_ACCENT_CSS,
+            Self::Light => aeris_charts_core::style::LIGHT_PRIMARY_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_PRIMARY_CSS,
         }
     }
 
@@ -83,8 +83,8 @@ impl DemoTheme {
 
     fn primary_hover(self) -> &'static str {
         match self {
-            Self::Light => aeris_charts_core::style::LIGHT_ACCENT_ACTIVE_CSS,
-            Self::Dark => aeris_charts_core::style::DARK_ACCENT_ACTIVE_CSS,
+            Self::Light => aeris_charts_core::style::LIGHT_PRIMARY_ACTIVE_CSS,
+            Self::Dark => aeris_charts_core::style::DARK_PRIMARY_ACTIVE_CSS,
         }
     }
 
@@ -2076,10 +2076,11 @@ impl InteractiveDemo {
             }),
             DemoAction::CrosshairColor => self.update_root(cx, |p| {
                 let current = &p.engine.options.get().crosshair.vert_line.color;
-                let color = if current == aeris_charts_core::style::DEFAULT_CROSSHAIR_CSS {
+                let color = if current == aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_HOVER_CSS
+                {
                     "#2962ff"
                 } else {
-                    aeris_charts_core::style::DEFAULT_CROSSHAIR_CSS
+                    aeris_charts_core::style::DEFAULT_BORDER_PRIMARY_HOVER_CSS
                 };
                 p.engine.options.apply_str(&format!(r#"{{"crosshair":{{"vertLine":{{"color":"{color}"}},"horzLine":{{"color":"{color}"}}}}}}"#)).unwrap();
             }),

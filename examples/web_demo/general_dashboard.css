@@ -12,10 +12,10 @@
 
 #general_workspace .general-runtime-badge {
   padding: 8px 10px;
-  border: 1px solid var(--border-secondary);
+  border: var(--border-width) solid var(--border-secondary);
   border-radius: var(--radius-full);
   background: var(--surface-secondary);
-  color: var(--text-default);
+  color: var(--text-primary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -32,7 +32,7 @@
 #general_workspace .general-toolbar > h1 {
   margin: 0 8px 0 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 500;
 }
 
 #general_workspace .general-toolbar > .general-spacer { flex: 1; margin: 0; }
@@ -40,18 +40,23 @@
 #general_workspace .general-toolbar button {
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--border-secondary);
+  border: var(--border-width) solid var(--border-secondary);
   border-radius: var(--radius-df);
   background: var(--surface-secondary);
-  color: var(--text-default);
+  color: var(--text-primary);
+  font-weight: 500;
+  transition: color 150ms, background-color 150ms, border-color 150ms;
 }
 
-#general_workspace .general-toolbar button:hover { background: var(--hover-bg); }
+#general_workspace .general-toolbar button:hover:not(:disabled) {
+  border-color: var(--border-secondary-hover);
+  background: var(--hover-bg-secondary);
+}
 
 #general_workspace .general-toolbar button[aria-pressed="true"] {
-  color: var(--demo-accent-text);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border-secondary));
-  background: var(--accent-subtle);
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--primary-subtle);
 }
 
 #general_workspace .general-chart-grid {
@@ -68,7 +73,7 @@
   overflow: hidden;
   contain: layout paint style;
   padding: 12px;
-  border: 1px solid var(--border-primary);
+  border: var(--border-width) solid var(--border-primary);
   border-radius: var(--radius-xl);
   background: var(--surface-primary);
 }
@@ -88,9 +93,9 @@
   display: none;
   margin: 0 0 16px;
   padding: 12px 14px;
-  border: 1px solid var(--danger);
+  border: 0;
   border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface-secondary));
+  background: var(--negative-subtle);
   color: var(--text-danger);
 }
 

@@ -69,7 +69,7 @@ test("volume aligns sparse volume, repairs history, and sits in a separate pane"
   expect(result.volume_panes[1]).toBe(result.volume_panes[0]);
   expect(result.before[0]).toBe(30);
   expect(result.after[0]).toBe(30);
-  expect(result.color.toLowerCase()).toBe("#0066ff");
+  expect(result.color.toLowerCase()).toBe("#2563eb");
   expect(result.before[1]).toBeCloseTo(65 / 3, 8);
   expect(result.after[1]).toBeCloseTo(25, 8);
 });

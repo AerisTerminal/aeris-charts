@@ -745,14 +745,14 @@ export function create_tooltip(chart: chart_api, options: tooltip_options = {}):
     const next = chart.popover_palette();
     if (next === popover) return;
     popover = next;
-    element.style.setProperty("--nc-tooltip-surface", next.surface_secondary);
-    element.style.setProperty("--nc-tooltip-border", next.border_secondary);
-    element.style.setProperty("--nc-tooltip-foreground", next.text_default);
-    element.style.setProperty("--nc-tooltip-muted", next.text_secondary);
+    element.style.setProperty("--aeris-tooltip-surface", next.surface_secondary);
+    element.style.setProperty("--aeris-tooltip-border", next.border_secondary);
+    element.style.setProperty("--aeris-tooltip-foreground", next.text_primary);
+    element.style.setProperty("--aeris-tooltip-muted", next.text_secondary);
   };
   const apply_theme = (): void => {
     const resolved = chart.options() as chart_options;
-    element.style.setProperty("--nc-tooltip-font-family", resolved.layout.fontFamily);
+    element.style.setProperty("--aeris-tooltip-font-family", resolved.layout.fontFamily);
     apply_popover();
   };
   apply_theme();

@@ -3262,7 +3262,7 @@ impl ChartEngine {
             })
             .or_else(|| Color::parse_css(&self.options.get().layout.text_color))
             .unwrap_or_else(|| {
-                let fallback = aeris_charts_core::style::DEFAULT_TEXT_DEFAULT_RGB;
+                let fallback = aeris_charts_core::style::DEFAULT_TEXT_PRIMARY_RGB;
                 Color::rgb(fallback.0, fallback.1, fallback.2)
             })
     }
@@ -5182,7 +5182,7 @@ const INFO_LINE_ICON_CSS: f64 = 16.0;
 const INFO_LINE_ICON_GAP_CSS: f64 = 12.0;
 
 /// On-chart annotation colors from the design tokens of the painted theme (the package CSS's
-/// `--surface`, `--border`, `--text-default`, `--text-secondary`, and accent surface) for the
+/// `--surface-primary`, `--border-primary`, `--text-primary`, `--text-secondary`, and `--hover-bg`) for the
 /// note, signpost and callout boxes. Floating cards such as the Info Line statistics and the
 /// tooltips use [`super::PopoverTokens`] instead.
 struct ChromeTokens {
@@ -5201,14 +5201,14 @@ impl ChromeTokens {
                 LIGHT_SURFACE_PRIMARY_RGB,
                 LIGHT_HOVER_BG_RGB,
                 LIGHT_BORDER_PRIMARY_RGB,
-                LIGHT_TEXT_DEFAULT_RGB,
+                LIGHT_TEXT_PRIMARY_RGB,
                 LIGHT_TEXT_SECONDARY_RGB,
             ),
             crate::ChartTheme::Dark => (
                 DARK_SURFACE_PRIMARY_RGB,
                 DARK_HOVER_BG_RGB,
                 DARK_BORDER_PRIMARY_RGB,
-                DARK_TEXT_DEFAULT_RGB,
+                DARK_TEXT_PRIMARY_RGB,
                 DARK_TEXT_SECONDARY_RGB,
             ),
         };

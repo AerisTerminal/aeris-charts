@@ -2591,7 +2591,7 @@ export interface footprint_series_options {
   cell_mode: "volume_profile" | "bid_ask_profile" | "delta_profile" | "delta_volume_split" | "bid_ask_box" | "volume_box";
   /** Cell number size in CSS px, 6-48. Defaults to 10. */
   font_size: number;
-  /** Sell-aggressor (bid) bars. Defaults to `--negative`, which cell bars paint as the order-book sell colour `#ffacbf` in light. */
+  /** Sell-aggressor (bid) bars. Defaults to `--negative` in both themes (`CSS.md` §10). */
   bid_color: string;
   /** Buy-aggressor (ask) bars. Defaults to `--positive`. */
   ask_color: string;

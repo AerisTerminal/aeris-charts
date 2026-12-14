@@ -74,10 +74,10 @@ for (const backend of ["canvas2d", "webgpu"]) {
 }
 
 function count_anchor_border(png) {
-  // Semantic accent #0066ff, the selection anchor border.
+  // Semantic primary #2563eb, the selection anchor border.
   let n = 0;
   for (let o = 0; o < png.data.length; o += 4) {
-    if (Math.abs(png.data[o]) <= 30 && Math.abs(png.data[o + 1] - 102) <= 30 && Math.abs(png.data[o + 2] - 255) <= 30) n += 1;
+    if (Math.abs(png.data[o] - 37) <= 30 && Math.abs(png.data[o + 1] - 99) <= 30 && Math.abs(png.data[o + 2] - 235) <= 30) n += 1;
   }
   return n;
 }

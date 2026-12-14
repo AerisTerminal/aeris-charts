@@ -1344,7 +1344,7 @@ impl SeriesEntry {
             bid_ask_visible: false,
             bid: None,
             ask: None,
-            bid_color: aeris_charts_core::style::DEFAULT_ACCENT_CSS.to_string(),
+            bid_color: aeris_charts_core::style::DEFAULT_PRIMARY_CSS.to_string(),
             ask_color: aeris_charts_core::style::DEFAULT_NEGATIVE_CSS.to_string(),
             bid_ask_line_width: 1.0,
             bid_ask_line_style: 1,

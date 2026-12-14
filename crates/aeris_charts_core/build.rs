@@ -97,7 +97,6 @@ fn main() {
         ("df", "DF"),
         ("lg", "LG"),
         ("xl", "XL"),
-        ("2xl", "2XL"),
         ("full", "FULL"),
     ] {
         let radius = required_f64(&tokens, &["radius", field]);
@@ -140,11 +139,11 @@ fn main() {
         ));
     }
 
-    // Theme-independent alphas: `accent_hover` is `--accent` at 80% (`color-mix` with
-    // `transparent`), order-book and footprint bars fill at 0.8, volume columns and area gradients
-    // use theirs.
+    // Theme-independent alphas: `primary_hover` is `--primary` at 80% (`color-mix` with
+    // `transparent`), order-book and footprint bars fill at 0.6 (CSS.md §10), volume columns and
+    // area gradients use theirs.
     for (field, name) in [
-        ("accent_hover", "ACCENT_HOVER_ALPHA"),
+        ("primary_hover", "PRIMARY_HOVER_ALPHA"),
         ("order_book_fill", "ORDER_BOOK_FILL_ALPHA"),
         ("volume", "MARKET_VOLUME_ALPHA"),
         ("area_fill_strong", "AREA_FILL_STRONG_ALPHA"),
@@ -156,15 +155,15 @@ fn main() {
 
     // Chart roles that the design system names by use rather than by token. Each is an alias so
     // every backend and host stays attached to the design-system tokens:
-    // - axis text is app content text (`text-default`);
-    // - crosshair labels are the inverse fill in light and the pressed fill in dark;
-    // - a pane separator's hover state is its border's hover token.
+    // - axis text is `--text-primary`;
+    // - crosshair labels are `--button-inverse-bg` in light and `--active-bg` in dark;
+    // - a pane separator's hover state is `--border-primary-hover`.
     for (prefix, label) in [
         ("LIGHT", "LIGHT_BUTTON_INVERSE_BG"),
         ("DARK", "DARK_ACTIVE_BG"),
     ] {
         for (role, token) in [
-            ("AXIS_TEXT", format!("{prefix}_TEXT_DEFAULT")),
+            ("AXIS_TEXT", format!("{prefix}_TEXT_PRIMARY")),
             ("CROSSHAIR_LABEL", label.to_owned()),
             ("SEPARATOR_HOVER", format!("{prefix}_BORDER_PRIMARY_HOVER")),
         ] {

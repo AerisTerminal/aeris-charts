@@ -420,7 +420,7 @@ test("transparent rounded tooltip keeps its outlined interior clear", async ({ b
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const png = PNG.sync.read(await page.locator("#round-rect-host").screenshot());
     const pixel = (x, y) => Array.from(png.data.subarray((y * png.width + x) * 4, (y * png.width + x) * 4 + 3));
-    // Dark `--border-secondary` edge (#555555 around the #0c0c0c tooltip fill); no other horizontal
+    // Dark `--border-secondary` edge (#555555 around the #1c1c1c tooltip fill); no other horizontal
     // run on this chart is that gray.
     const is_border = (x, y) => pixel(x, y).every((channel) => Math.abs(channel - 85) <= 3);
     let top = null;
@@ -434,12 +434,12 @@ test("transparent rounded tooltip keeps its outlined interior clear", async ({ b
     }
     expect(top, `${geometry.backend} must paint the tooltip border`).not.toBe(null);
     // Rows 0-1 are the 1px border at DPR 2. Everything from row 2 down to the text must be the
-    // plain #0c0c0c surface: there is no inner highlight edge, and a border that floods the
+    // plain #1c1c1c surface: there is no inner highlight edge, and a border that floods the
     // interior would lighten it.
     for (let dy = 2; dy < 10; dy += 1) {
       for (let dx = 8; dx < 48; dx += 1) {
         const [r, g, b] = pixel(top.x + dx, top.y + dy);
-        expect(Math.max(Math.abs(r - 12), Math.abs(g - 12), Math.abs(b - 12)), `${geometry.backend} outline leaked into tooltip at ${dx},${dy}`).toBeLessThanOrEqual(3);
+        expect(Math.max(Math.abs(r - 28), Math.abs(g - 28), Math.abs(b - 28)), `${geometry.backend} outline leaked into tooltip at ${dx},${dy}`).toBeLessThanOrEqual(3);
       }
     }
   }
@@ -1596,7 +1596,7 @@ async function drag_position(page, backend, kind, theme) {
     expect([...screenshot.data.subarray(center, center + 3)], "square anchor has an opaque theme fill").toEqual(fill);
     let border_pixels = 0;
     for (let offset = 0; offset < pixels.length; offset += 4) {
-      if (pixels[offset] < 20 && Math.abs(pixels[offset + 1] - 102) < 20 && Math.abs(pixels[offset + 2] - 255) < 20) border_pixels += 1;
+      if (Math.abs(pixels[offset] - 37) < 20 && Math.abs(pixels[offset + 1] - 99) < 20 && Math.abs(pixels[offset + 2] - 235) < 20) border_pixels += 1;
     }
     expect(border_pixels, "square anchor has a visible thin primary border").toBeGreaterThan(12);
     return pixels;
