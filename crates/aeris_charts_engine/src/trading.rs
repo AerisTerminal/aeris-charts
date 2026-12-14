@@ -2531,9 +2531,13 @@ impl ChartEngine {
             style: prior.style,
             inactive_order_actions_enabled: prior.inactive_order_actions_enabled,
             interaction: prior.interaction,
-            feedback_hover: prior.feedback_hover,
-            feedback_pressed: prior.feedback_pressed,
-            tooltip_armed: false,
+            feedback_hover: (!instrument_changed)
+                .then_some(prior.feedback_hover)
+                .flatten(),
+            feedback_pressed: (!instrument_changed)
+                .then_some(prior.feedback_pressed)
+                .flatten(),
+            tooltip_armed: !instrument_changed && prior.tooltip_armed,
             group_visual: prior.group_visual,
             intents: prior.intents,
             next_intent_sequence: prior.next_intent_sequence,
@@ -6604,6 +6608,84 @@ mod tests {
         assert_eq!(chart.input_wake_deadline_ms(), None);
         chart.input_tick(1_000.0);
         assert!(!chart.trading_state.tooltip_armed);
+    }
+
+    #[test]
+    fn trading_snapshot_refresh_keeps_armed_tooltip_until_target_leaves_or_instrument_changes() {
+        let mut chart = chart_with_market();
+        let initial_position = position(PositionSide::Long);
+        let initial_snapshot = TradingSnapshot {
+            instrument: InstrumentMetadata {
+                tick_size: Some(0.5),
+                price_precision: Some(2),
+                ..InstrumentMetadata::default()
+            },
+            positions: vec![initial_position.clone()],
+            ..TradingSnapshot::default()
+        };
+        chart
+            .set_trading_snapshot(initial_snapshot.clone())
+            .unwrap();
+        chart.build_frame();
+
+        let (close_x, y) = cancel_center(
+            &mut chart,
+            TradingObjectId::Position(id("position-1", PositionId::new)),
+        );
+        chart.input_pointer_move(
+            PointerInput {
+                x: close_x,
+                y,
+                timestamp_ms: 100.0,
+                ..PointerInput::default()
+            },
+            false,
+        );
+        assert!(chart.input_tick(100.0 + crate::chart_input::TRADING_TOOLTIP_DWELL_MS));
+        assert!(chart.trading_state.tooltip_armed);
+
+        // A live PnL/quote refresh on the same instrument must not close the armed tooltip.
+        let mut refreshed_position = initial_position.clone();
+        refreshed_position.display_pnl = Some(42.5);
+        let refreshed_snapshot = TradingSnapshot {
+            positions: vec![refreshed_position],
+            ..initial_snapshot.clone()
+        };
+        chart.set_trading_snapshot(refreshed_snapshot).unwrap();
+        assert!(chart.trading_state.tooltip_armed);
+        assert!(chart.trading_state.feedback_hover.is_some());
+
+        // Switching instruments clears hover and disarms the tooltip even if the same id appears.
+        let other_instrument = TradingSnapshot {
+            instrument: InstrumentMetadata {
+                tick_size: Some(0.25),
+                price_precision: Some(2),
+                ..InstrumentMetadata::default()
+            },
+            positions: vec![initial_position],
+            ..TradingSnapshot::default()
+        };
+        chart.set_trading_snapshot(other_instrument).unwrap();
+        assert!(!chart.trading_state.tooltip_armed);
+        assert!(chart.trading_state.feedback_hover.is_none());
+
+        // Re-arm and confirm removing the hovered position clears the tooltip as well.
+        chart.build_frame();
+        assert!(chart.set_trading_hover(close_x, y));
+        assert!(chart.arm_trading_tooltip());
+        assert!(chart.trading_state.tooltip_armed);
+        let emptied = TradingSnapshot {
+            instrument: InstrumentMetadata {
+                tick_size: Some(0.25),
+                price_precision: Some(2),
+                ..InstrumentMetadata::default()
+            },
+            positions: Vec::new(),
+            ..TradingSnapshot::default()
+        };
+        chart.set_trading_snapshot(emptied).unwrap();
+        assert!(!chart.trading_state.tooltip_armed);
+        assert!(chart.trading_state.feedback_hover.is_none());
     }
 
     #[test]
