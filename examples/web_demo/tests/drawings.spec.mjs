@@ -795,6 +795,7 @@ test("hovering a rectangle offers inline text at the right middle without select
   await page.mouse.click(x, y);
   const editor = page.locator("#aeris_charts-text-input");
   await expect(editor).toHaveCount(1);
+  await expect(page.locator("#aeris_charts-text-caret")).toHaveCSS("background-color", "rgb(0, 102, 255)");
   await page.keyboard.type("Zone");
   await page.keyboard.press("Enter");
   await expect(editor).toHaveCount(0);
@@ -1804,6 +1805,45 @@ test("changing style mid-edit never wipes the typed text; font size control appl
   expect(synced.size).toBe("24");
   expect(synced.text).toBe("keep me");
 });
+
+test("rectangle text follows fill until overridden and a new rectangle starts linked", async ({ page }) => {
+  await page.goto("/");
+  await wait_for_chart(page);
+  await page.click('#tool_rail [data-panel-target="drawings"]');
+  const tool = page.locator("#drawings_group [data-tool='rectangle']");
+  const draw = async () => {
+    await tool.click();
+    const box = await page.locator("#chart_container").boundingBox();
+    await page.mouse.click(box.x + 100, box.y + 100);
+    await page.mouse.click(box.x + 400, box.y + 250);
+    await settle_frames(page);
+  };
+  await draw();
+  const ink = page.locator("#drawing_text_color");
+  const first = await page.evaluate(() => window.__chart.drawings()[0].options());
+  await expect(ink).toHaveValue(first.color);
+  await page.click("#open_drawing_settings");
+  const field = (name) => page.locator('#drawing_settings_fields [data-property="' + name + '"]');
+  const change = (input, value) => input.evaluate((el, color) => {
+    el.value = color;
+    el.dispatchEvent(new Event("change"));
+  }, value);
+  await change(field("fill_color"), "#198754");
+  await expect(field("text_color")).toHaveValue("#198754");
+  await expect(ink).toHaveValue("#198754");
+  await change(field("text_color"), "#ad1457");
+  await change(field("fill_color"), "#e28510");
+  await expect(ink).toHaveValue("#ad1457");
+  await page.click("#drawing_settings_close");
+  await draw();
+  const [old, fresh] = await page.evaluate(() => window.__chart.drawings().map((d) => ({
+    text: d.options().text_color, color: d.options().color, ink: window.__chart.drawing_painted_colors(d).text_color,
+  })));
+  expect(old.ink).toBe("#ad1457");
+  expect(fresh.text).toBe("");
+  expect(fresh.ink).toBe(fresh.color);
+});
+
 
 test("tool customization templates new drawings and applies live to the selected one", async ({ page }) => {  // The full demo (toolbar visible) — style/width/color are the drawing customization settings.
   await page.goto("/");

@@ -8965,9 +8965,29 @@ fn painted_colors_report_what_the_frame_paints_for_unset_options() {
     let fill = colors("fill_color").expect("painted fill");
     assert_eq!(colors("color"), Some(Color::rgb(0xff, 0x99, 0x00)));
     assert_eq!((rgb(fill), fill.a()), ((0xff, 0x99, 0x00), 51));
+    assert_eq!(colors("text_color"), Some(Color::rgb(0xff, 0x99, 0x00)));
     assert!(
         rect_rgbs(&mut chart).contains(&fill),
         "the frame paints that fill"
+    );
+    assert!(
+        chart.drawing_apply_options(rectangle, r##"{"fill_color":"#12345633","text":"Zone"}"##)
+    );
+    let ink = Color::rgb(0x12, 0x34, 0x56);
+    assert_eq!(painted(&chart, rectangle)("text_color"), Some(ink));
+    assert!(
+        chart.build_frame().panes[0]
+            .main
+            .iter()
+            .any(|prim| matches!(
+                prim, Prim::Text { text, color, .. } if text == "Zone" && *color == ink
+            ))
+    );
+    assert!(chart.drawing_apply_options(rectangle, r##"{"text_color":"#abcdfe"}"##));
+    assert!(chart.drawing_apply_options(rectangle, r##"{"fill_color":"#99003322"}"##));
+    assert_eq!(
+        painted(&chart, rectangle)("text_color"),
+        Some(Color::rgb(0xab, 0xcd, 0xfe))
     );
 }
 

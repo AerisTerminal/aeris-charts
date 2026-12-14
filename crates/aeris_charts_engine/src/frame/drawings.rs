@@ -3242,21 +3242,23 @@ impl ChartEngine {
         }
     }
 
-    /// The text run's resolved glyph size (bitmap px, placeholder floor included), aligned
-    /// anchor point, and horizontal alignment — shared by the label prim, the container box,
-    /// and the focus/hover chrome so every consumer draws the same geometry.
-    /// Label ink: explicit text color, then a line label's line color, then chart foreground.
+    /// Rectangle labels inherit the fill hue at full opacity. Only an explicit
+    /// text color sets label opacity independently of the area wash.
     pub(crate) fn drawing_text_color(&self, drawing: &Drawing) -> Color {
         drawing
             .text_color
             .as_deref()
             .and_then(Color::parse_css)
             .or_else(|| {
-                drawing
-                    .kind
-                    .has_line_text()
-                    .then(|| Color::parse_css(&drawing.color))
-                    .flatten()
+                if drawing.kind == DrawingKind::Rectangle {
+                    let fill =
+                        area_fill(drawing, Color::parse_css(&drawing.color).unwrap_or(ACCENT));
+                    Some(Color::rgb(fill.r(), fill.g(), fill.b()))
+                } else if drawing.kind.has_line_text() {
+                    Color::parse_css(&drawing.color)
+                } else {
+                    None
+                }
             })
             .or_else(|| Color::parse_css(&self.options.get().layout.text_color))
             .unwrap_or_else(|| {

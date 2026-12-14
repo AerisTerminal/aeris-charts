@@ -1908,8 +1908,9 @@ into the readable half-plane, including a
 deterministic vertical orientation, so endpoint crossing preserves visual left/right and never
 turns glyphs upside down. Top and bottom slots clear the stroke by half of one 1.2em line box
 plus the text padding, and further lines stack away from the stroke. Pointer hits are inverse-transformed into the measured local text
-rectangle. An unset trend-label text color follows the drawing stroke dynamically; an explicit text
-color remains independent. Empty labels use that same resolved RGB at reduced alpha for
+rectangle. An unset line label follows its stroke. An unset rectangle label follows the fill RGB at
+full opacity, including when the fill derives from the stroke. Explicit label colors stay independent
+on that drawing. Empty labels use that same resolved RGB at reduced alpha for
 `+ Add text`; entering or
 leaving the dedicated trend-label editor never converts or deletes the trend line. Middle labels
 split the stroke in segment-parameter space using measured advance plus padding. Selection reserves the
