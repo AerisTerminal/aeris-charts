@@ -54,7 +54,7 @@
 }
 
 #general_workspace .general-toolbar button[aria-pressed="true"] {
-  color: var(--primary);
+  color: var(--text-primary);
   border-color: var(--primary);
   background: var(--primary-subtle);
 }

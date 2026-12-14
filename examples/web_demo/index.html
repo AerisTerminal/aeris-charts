@@ -29,14 +29,14 @@
   .mobile-heading { display: none; }
   .lab-title { margin-top: 2px; color: var(--text-secondary); font-size: 11px; }
   #demo_mode_switch { display: flex; gap: 2px; padding: 3px; background: var(--surface-secondary); border: var(--border-width) solid var(--border-primary); border-radius: var(--radius-df); }
-  #demo_mode_switch button { height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-df); background: transparent; color: var(--text-dim); font-size: 11px; font-weight: 500; transition: color 150ms, background-color 150ms; }
+  #demo_mode_switch button { height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-df); background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 500; transition: color 150ms, background-color 150ms; }
   #demo_mode_switch button:hover:not(:disabled) { background: var(--hover-bg-secondary); color: var(--text-primary); }
   #demo_mode_switch button[aria-pressed="true"] { background: var(--surface-control); color: var(--text-primary); outline: var(--border-width) solid var(--border-primary); outline-offset: calc(var(--border-width) * -1); }
   .market-summary { display: flex; align-items: center; gap: 10px; min-width: 0; padding-left: 16px; border-left: var(--border-width) solid var(--border-primary); }
   .market-symbol { font-size: 13px; font-weight: 500; white-space: nowrap; }
   .market-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); font-size: 11px; white-space: nowrap; }
-  .market-price { min-width: 48px; color: var(--text-positive); font-weight: 500; font-variant-numeric: tabular-nums; }
-  .market-price[data-direction="down"] { color: var(--text-negative); }
+  .market-price { min-width: 48px; padding-left: 6px; border-left: 2px solid var(--positive); color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .market-price[data-direction="down"] { border-left-color: var(--negative); }
   #comparison_controls { display: flex; gap: 6px; align-items: center; margin-left: auto; }
   #comparison_controls select, #comparison_controls button { height: 40px; color: var(--text-primary); background: var(--surface-secondary); border: var(--border-width) solid var(--border-secondary); border-radius: var(--radius-df); transition: color 150ms, background-color 150ms, border-color 150ms; }
   #comparison_controls select { max-width: 148px; padding: 0 8px; font-size: 12px; }
@@ -60,7 +60,7 @@
   #live_speed { padding: 0 6px; font-variant-numeric: tabular-nums; }
   #replay_toggle { display: inline-flex; gap: 6px; align-items: center; height: 40px; padding: 0 10px; color: var(--text-primary); background: var(--surface-secondary); border: var(--border-width) solid var(--border-secondary); border-radius: var(--radius-df); font-size: 12px; font-weight: 500; transition: color 150ms, background-color 150ms, border-color 150ms; }
   #replay_toggle:hover:not(:disabled) { border-color: var(--border-secondary-hover); background: var(--hover-bg-secondary); }
-  #replay_toggle[aria-pressed="true"] { color: var(--primary); border-color: var(--primary); background: var(--primary-subtle); }
+  #replay_toggle[aria-pressed="true"] { color: var(--text-primary); border-color: var(--primary); background: var(--primary-subtle); }
   #replay_toggle svg { width: 18px; height: 18px; color: var(--text-secondary); }
   #replay_toggle:hover:not(:disabled) svg, #replay_toggle[aria-pressed="true"] svg { color: currentColor; }
   #replay_bar { position: absolute; left: 50%; bottom: 44px; z-index: 5; display: flex; gap: 4px; align-items: center; padding: 4px; transform: translateX(-50%); color: var(--text-primary); background: var(--surface-primary); border: var(--border-width) solid var(--border-primary); border-radius: var(--radius-xl); font-size: 12px; white-space: nowrap; }
@@ -113,7 +113,7 @@
   [data-demo-mode="general"] #more_toggle { display: none; }
   #tool_rail { z-index: 12; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px; background: var(--surface-primary); border-right: var(--border-width) solid var(--border-primary); }
   #tool_rail button { width: 60px; min-height: 56px; gap: 4px; padding: 8px 2px; border-radius: var(--radius-df); font-size: 10px; font-weight: 500; }
-  #tool_rail button[aria-current="true"] { color: var(--primary); background: var(--primary-subtle); border-color: var(--primary); }
+  #tool_rail button[aria-current="true"] { color: var(--text-primary); background: var(--primary-subtle); border-color: var(--primary); }
   #tool_rail .rail-spacer { flex: 1; }
   #inspector { z-index: 11; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--surface-primary); border-left: var(--border-width) solid var(--border-primary); }
   #inspector[data-open="false"] { display: none; }
@@ -166,7 +166,7 @@
   .feature-search-wrap svg { position: absolute; top: 11px; left: 12px; width: 18px; height: 18px; color: var(--text-secondary); pointer-events: none; }
   #feature_search { width: 100%; padding: 8px 12px 8px 38px; }
   #feature_filters { display: flex; gap: 4px; width: 100%; margin: 12px 0 16px; padding: 4px; background: var(--surface-secondary); border: var(--border-width) solid var(--border-primary); border-radius: var(--radius-df); }
-  #feature_filters button { flex: 1; min-width: 0; padding: 6px; font-size: 11px; border-color: transparent; background: transparent; color: var(--text-dim); }
+  #feature_filters button { flex: 1; min-width: 0; padding: 6px; font-size: 11px; border-color: transparent; background: transparent; color: var(--text-secondary); }
   #feature_filters button:hover:not(:disabled) { color: var(--text-primary); background: var(--hover-bg-secondary); border-color: transparent; }
   #feature_filters button[aria-pressed="true"] { color: var(--text-primary); background: var(--surface-control); border-color: var(--border-secondary); }
   .scenario-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: 100%; }
