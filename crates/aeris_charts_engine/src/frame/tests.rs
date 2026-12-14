@@ -17138,6 +17138,120 @@ fn stop_first_progress_darkens_only_the_traveled_loss_slice() {
 }
 
 #[test]
+fn right_edge_and_flipped_short_position_still_emit_execution_fill_and_trend() {
+    use super::drawings::PositionRunSide;
+    use crate::drawings::{DrawingKind, DrawingModifiers, DrawingPoint};
+
+    let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+    chart.series[0].kind = SeriesKind::Candlestick;
+    // Steady decline from 120 down to 80 across 40 bars so a ShortPosition placed near the right
+    // edge crosses entry and hits target.
+    let count = 40usize;
+    let times: Vec<f64> = (0..count).map(|i| i as f64 * 60.0).collect();
+    let open: Vec<f64> = (0..count).map(|i| 120.0 - i as f64).collect();
+    let high: Vec<f64> = open.iter().map(|v| v + 2.0).collect();
+    let low: Vec<f64> = open.iter().map(|v| v - 3.0).collect();
+    let close: Vec<f64> = open.iter().map(|v| v - 1.0).collect();
+    chart
+        .set_series_data(0, &times, &open, &high, &low, &close)
+        .unwrap();
+    chart.time_scale.set_width(800.0);
+    chart.fit_content();
+    let _ = chart.build_frame();
+
+    // 1) Click near the right edge so the preset width flips left to stay in view.
+    let click_x = chart.time_scale.logical_to_coordinate(36.0);
+    let base_value = chart.series_base_value(0, 0).unwrap();
+    let click_y = chart.panes[0]
+        .price_scale
+        .price_to_coordinate(95.0, base_value);
+    assert!(chart.set_drawing_tool(Some(DrawingKind::ShortPosition), None, None));
+    let id = chart
+        .drawing_tool_activate(click_x, click_y, DrawingModifiers::default())
+        .created
+        .expect("short position created near right edge");
+    let placed = chart.drawing(id).unwrap().clone();
+    assert!(
+        placed.points[0].logical <= placed.points[1].logical,
+        "right-edge preset must normalize left-to-right anchors: {:?}",
+        placed.points
+    );
+    let run = chart
+        .position_run_progress(&placed)
+        .expect("right-edge short position must fill and resolve progress");
+    assert_eq!(run.side, PositionRunSide::Reward);
+
+    let frame = chart.build_frame();
+    let (pr, pg, pb) = aeris_charts_core::style::DEFAULT_POSITIVE_RGB;
+    let reward_progress = Color::rgba(pr, pg, pb, super::drawings::POSITION_PROGRESS_ALPHA);
+    assert!(
+        frame.panes[0]
+            .main
+            .iter()
+            .any(|prim| matches!(prim, Prim::Rect { color, .. } if *color == reward_progress)),
+        "right-edge short position must emit the reward execution progress fill"
+    );
+    let dashed_runs = frame.panes[0]
+        .main
+        .iter()
+        .filter(|prim| {
+            matches!(
+                prim,
+                Prim::Polyline {
+                    color,
+                    style: LineStyle::Solid,
+                    line_type: LineType::Simple,
+                    ..
+                } if *color == POSITION_ENTRY
+            )
+        })
+        .count();
+    assert!(
+        dashed_runs > 1,
+        "right-edge short position must emit the dashed execution trend line (got {dashed_runs} runs)"
+    );
+
+    // 2) Explicitly reversed horizontal anchors (`extent.logical < entry.logical`, e.g. from
+    // dragging handles across each other or loading saved state) still resolve execution fill.
+    assert!(chart.remove_drawing(id));
+    let reversed_id = chart
+        .add_drawing(
+            DrawingKind::ShortPosition,
+            0,
+            vec![
+                DrawingPoint {
+                    logical: 35.0,
+                    price: 100.0,
+                },
+                DrawingPoint {
+                    logical: 15.0,
+                    price: 88.0,
+                },
+                DrawingPoint {
+                    logical: 35.0,
+                    price: 108.0,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+    let reversed = chart.drawing(reversed_id).unwrap().clone();
+    let reversed_run = chart
+        .position_run_progress(&reversed)
+        .expect("reversed-anchor short position must still resolve progress");
+    assert_eq!(reversed_run.side, PositionRunSide::Reward);
+    assert!(reversed_run.closed);
+    let frame = chart.build_frame();
+    assert!(
+        frame.panes[0]
+            .main
+            .iter()
+            .any(|prim| matches!(prim, Prim::Rect { color, .. } if *color == reward_progress)),
+        "reversed-anchor short position must emit the execution progress fill"
+    );
+}
+
+#[test]
 fn line_visible_false_keeps_area_fill_but_drops_the_stroke() {
     let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
     chart.series[0].kind = SeriesKind::Area;

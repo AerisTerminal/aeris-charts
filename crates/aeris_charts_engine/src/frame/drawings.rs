@@ -4584,7 +4584,8 @@ impl ChartEngine {
                 return None;
             }
             let plot = self.data.plot(series.id);
-            let row = plot.last_non_whitespace_row(target.logical.floor() as i64)?;
+            let right_logical = entry.logical.max(target.logical);
+            let row = plot.last_non_whitespace_row(right_logical.floor() as i64)?;
             let close = plot.value_at(row, PlotValueIndex::Close);
             close.is_finite().then_some(close)
         });
@@ -4808,12 +4809,15 @@ impl ChartEngine {
             || !extent.logical.is_finite()
             || !target_price.is_finite()
             || !stop_price.is_finite()
-            || extent.logical < entry.logical
         {
             return None;
         }
-        let first_index = entry.logical.ceil();
-        let last_index = extent.logical.floor();
+        // Horizontal handles can cross during dragging (or be loaded reversed from saved state).
+        // Progress always evaluates chronologically from the box's left edge to its right edge.
+        let left_logical = entry.logical.min(extent.logical);
+        let right_logical = entry.logical.max(extent.logical);
+        let first_index = left_logical.ceil();
+        let last_index = right_logical.floor();
         if first_index < i64::MIN as f64
             || first_index > i64::MAX as f64
             || last_index < i64::MIN as f64

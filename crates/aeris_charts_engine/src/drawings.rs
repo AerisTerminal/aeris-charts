@@ -8205,14 +8205,21 @@ impl ChartEngine {
             price_scale,
             entry.price + reward_sign * risk_distance * 2.0,
         );
+        // Keep the canonical left-to-right anchor invariant (`entry.logical <= extent.logical`)
+        // even when a click near the right edge flips the preset width leftward to stay in view.
+        let left_logical = entry.logical.min(extent.logical);
+        let right_logical = entry.logical.max(extent.logical);
         Some(vec![
-            entry,
             DrawingPoint {
-                logical: extent.logical,
+                logical: left_logical,
+                price: entry.price,
+            },
+            DrawingPoint {
+                logical: right_logical,
                 price: target_price,
             },
             DrawingPoint {
-                logical: entry.logical,
+                logical: left_logical,
                 price: stop_price,
             },
         ])
