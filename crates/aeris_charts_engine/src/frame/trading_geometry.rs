@@ -49,6 +49,7 @@ struct TradingTooltip {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TradingControlSegmentKind {
+    Role,
     Quantity,
     Pnl,
     OrderType,
@@ -71,17 +72,14 @@ struct TradingControlSegment<'a> {
     text: &'a str,
     width: f64,
     color: Color,
-    filled: bool,
 }
 
-/// One order or position marker: quantity, PnL/order type, and a trailing integrated close cell
-/// inside one solid-outlined pill. Every segment before `Cancel` is a readout cell.
+/// One order or position marker: role, quantity, PnL/order type, and a trailing integrated close
+/// cell inside one square, solid-filled block. Every segment before `Cancel` is a readout cell.
 struct TradingControlCluster<'a> {
     segments: &'a [TradingControlSegment<'a>],
     left: f64,
-    color: Color,
-    /// Resting limit body and rails use `fill` while text/icons use the stronger `color`.
-    fill: Option<Color>,
+    fill: Color,
 }
 
 struct TradingTriggerLine {
@@ -130,23 +128,14 @@ const PROTECTION_BUTTON_GAP: f64 = 3.0;
 /// Separation between independent annotation chips.
 const ANNOTATION_GAP: f64 = 5.0;
 const ORDER_MARKER_SPAN: f64 = 304.0;
-/// Corner radius of every marker control, in CSS px.
-const MARKER_RADIUS: f64 = 2.0;
+/// Corner radius of every marker control, in CSS px (`--radius-df`).
+const MARKER_RADIUS: f64 = RADIUS_DF;
 /// Vertical air around marker text: 12px text in a 20px control at the canonical 12px font.
 const CONTROL_PAD_Y: f64 = 8.0;
-/// Text weight of the TP/SL buttons; quantity and value text stay regular.
-const MARKER_STRONG_WEIGHT: u16 = 600;
+/// Strictly two CSS.md weights: Medium (`500`) for role labels & TP/SL buttons, Regular (`400`)
+/// for quantities and values.
+const MARKER_STRONG_WEIGHT: u16 = 500;
 const MARKER_REGULAR_WEIGHT: u16 = 400;
-
-/// Opaque `t` mix of `color` over `surface`, the CSS `color-mix(in srgb, …)` of a tint.
-fn mix_over(color: Color, surface: Color, t: f64) -> Color {
-    let blend = |a: u8, b: u8| (f64::from(a) * t + f64::from(b) * (1.0 - t)).round() as u8;
-    Color::rgb(
-        blend(color.r(), surface.r()),
-        blend(color.g(), surface.g()),
-        blend(color.b(), surface.b()),
-    )
-}
 
 /// Protection semantics take precedence over their broker-side implementation: an SL keeps the
 /// stop-loss token and a TP the take-profit token.
@@ -548,6 +537,22 @@ impl ChartEngine {
             .solid()
     }
 
+    /// Opaque Solid Block button surface: 100% role color at rest, 80% over `--surface-primary` on
+    /// hover (matching `--primary-hover`), and 65% over `--surface-primary` on press. Always opaque
+    /// so the 1px order line behind the control never reads through.
+    fn solid_block_surface(fill: Color, surface: Color, feedback: TradingControlFeedback) -> Color {
+        let solid = fill.solid();
+        match feedback {
+            TradingControlFeedback::Idle => solid,
+            TradingControlFeedback::Hovered => {
+                Color::rgba(solid.r(), solid.g(), solid.b(), 204).composite_over(surface)
+            }
+            TradingControlFeedback::Pressed => {
+                Color::rgba(solid.r(), solid.g(), solid.b(), 166).composite_over(surface)
+            }
+        }
+    }
+
     /// Engine border width (1 CSS px) on the device grid with browser border semantics: whole
     /// device pixels, rounded down, never thinner than one device pixel.
     pub(super) fn trading_border_width(vpr: f64) -> f64 {
@@ -660,6 +665,14 @@ impl ChartEngine {
         )
     }
 
+    /// Role cells carry the short semantic keyword (`LONG`, `SHORT`, `BUY`, `SELL`, `TP`, `SL`)
+    /// in Medium weight (`500`).
+    fn trading_role_width(&self, text: &str) -> f64 {
+        (self.trading_marker_text_width(text, MARKER_STRONG_WEIGHT) + CELL_PAD_X * 2.0)
+            .ceil()
+            .clamp(self.trading_control_height(), MAX_QUANTITY_WIDTH)
+    }
+
     /// Quantity cells fit their formatted text instead of reserving a fixed-width box. The upper
     /// bound keeps extreme finite magnitudes from expanding a marker without limit.
     fn trading_quantity_width(&self, text: &str) -> f64 {
@@ -669,7 +682,7 @@ impl ChartEngine {
     }
 
     fn trading_value_width(&self, text: &str) -> f64 {
-        (self.trading_marker_text_width(text, 400) + CELL_PAD_X * 2.0)
+        (self.trading_marker_text_width(text, MARKER_REGULAR_WEIGHT) + CELL_PAD_X * 2.0)
             .ceil()
             .clamp(VALUE_MIN_WIDTH, MAX_VALUE_WIDTH)
     }
@@ -680,12 +693,7 @@ impl ChartEngine {
     }
 
     fn trading_position_quantity_text(&self, position: &crate::TradingPosition) -> String {
-        let signed_quantity = if position.side == PositionSide::Long {
-            position.quantity
-        } else {
-            -position.quantity
-        };
-        self.format_trading_quantity(signed_quantity)
+        self.format_trading_quantity(position.quantity)
     }
 
     fn trading_side_label(&self, side: OrderSide) -> &'static str {
@@ -696,64 +704,70 @@ impl ChartEngine {
         .text(self.language)
     }
 
-    /// The value cell of an order: a working order names itself, a protection order reports the
-    /// PnL it would realise in the sign's own token. A drag drops the side from the name because
-    /// the drag tag ahead of the marker already states it.
+    fn trading_position_role_text(&self, side: PositionSide) -> String {
+        match side {
+            PositionSide::Long => crate::text::trading::LONG,
+            PositionSide::Short => crate::text::trading::SHORT,
+        }
+        .text(self.language)
+        .to_uppercase()
+    }
+
+    fn trading_order_role_text(&self, order: &crate::WorkingOrder) -> String {
+        match order.role {
+            OrderRole::TakeProfit => "TP".to_string(),
+            OrderRole::StopLoss => "SL".to_string(),
+            OrderRole::Working => self.trading_side_label(order.side).to_uppercase(),
+        }
+    }
+
+    fn trading_order_kind_label(&self, kind: crate::OrderKind) -> &'static str {
+        match kind {
+            crate::OrderKind::Market => crate::text::trading::MARKET,
+            crate::OrderKind::Limit => crate::text::trading::LIMIT,
+            crate::OrderKind::Stop => crate::text::trading::STOP,
+            crate::OrderKind::StopLimit => crate::text::trading::STOP_LIMIT,
+        }
+        .text(self.language)
+    }
+
+    /// The value cell of an order: a working order names its order kind (the leading role cell
+    /// already names the side), and a protection order reports its projected PnL (falling back to
+    /// the order kind when PnL cannot be projected).
     fn trading_order_detail(
         &self,
         order: &crate::WorkingOrder,
-    ) -> (TradingControlSegmentKind, String, Option<Color>) {
+    ) -> (TradingControlSegmentKind, String) {
         if order.status == OrderStatus::Inactive {
             return (
                 TradingControlSegmentKind::OrderType,
                 crate::text::trading::INACTIVE
                     .text(self.language)
                     .to_string(),
-                None,
             );
         }
-        if order.role != OrderRole::Working {
-            let role = if order.role == OrderRole::TakeProfit {
-                "TP"
-            } else {
-                "SL"
-            };
-            let (text, color) = self
-                .trading_protection_pnl(order, self.trading_effective_order_price(order))
-                .unwrap_or_else(|| (role.to_string(), self.primary_text_color()));
-            return (TradingControlSegmentKind::Pnl, text, Some(color));
+        if order.role != OrderRole::Working
+            && let Some(text) =
+                self.trading_protection_pnl(order, self.trading_effective_order_price(order))
+        {
+            return (TradingControlSegmentKind::Pnl, text);
         }
-        let kind = match order.kind {
-            crate::OrderKind::Market => crate::text::trading::MARKET,
-            crate::OrderKind::Limit => crate::text::trading::LIMIT,
-            crate::OrderKind::Stop => crate::text::trading::STOP,
-            crate::OrderKind::StopLimit => crate::text::trading::STOP_LIMIT,
-        }
-        .text(self.language);
-        let text = if self.trading_order_preview(order).is_some() {
-            kind.to_string()
-        } else {
-            format!("{} {kind}", self.trading_side_label(order.side))
-        };
-        (TradingControlSegmentKind::OrderType, text, None)
+        (
+            TradingControlSegmentKind::OrderType,
+            self.trading_order_kind_label(order.kind).to_string(),
+        )
     }
 
-    fn trading_position_detail(&self, position: &crate::TradingPosition) -> (String, Color) {
+    fn trading_position_detail(&self, position: &crate::TradingPosition) -> String {
         match position.display_pnl {
-            Some(value) => (
-                self.trading_pnl_text(value, position.currency.as_deref()),
-                if value >= 0.0 {
-                    self.trading_style().profit
-                } else {
-                    self.trading_style().risk
-                },
-            ),
-            None => ("—".to_string(), self.primary_text_color()),
+            Some(value) => self.trading_pnl_text(value, position.currency.as_deref()),
+            None => "—".to_string(),
         }
     }
 
     pub(crate) fn trading_order_cluster_width(&self, order: &crate::WorkingOrder) -> f64 {
-        self.trading_quantity_width(&self.trading_order_quantity_text(order))
+        self.trading_role_width(&self.trading_order_role_text(order))
+            + self.trading_quantity_width(&self.trading_order_quantity_text(order))
             + self.trading_value_width(&self.trading_order_detail(order).1)
             + if self.trading_order_actionable(order.status) {
                 self.trading_close_width()
@@ -763,8 +777,9 @@ impl ChartEngine {
     }
 
     pub(crate) fn trading_position_cluster_width(&self, position: &crate::TradingPosition) -> f64 {
-        self.trading_quantity_width(&self.trading_position_quantity_text(position))
-            + self.trading_value_width(&self.trading_position_detail(position).0)
+        self.trading_role_width(&self.trading_position_role_text(position.side))
+            + self.trading_quantity_width(&self.trading_position_quantity_text(position))
+            + self.trading_value_width(&self.trading_position_detail(position))
             + self.trading_close_width()
     }
 
@@ -779,42 +794,25 @@ impl ChartEngine {
             - buttons as f64 * (PROTECTION_BUTTON_WIDTH + PROTECTION_BUTTON_GAP)
     }
 
-    /// Width of the side tag a dragged order shows ahead of its other controls.
-    pub(crate) fn trading_drag_tag_width(&self, side: OrderSide) -> f64 {
-        self.trading_quantity_width(self.trading_side_label(side))
-    }
-
-    /// Where a marker line begins: the pane's left edge, or with `extend_lines_left` off, the
-    /// leftmost control on the line, so the line runs only from its controls to the right edge.
-    fn trading_line_start(&self, controls_start: f64) -> f64 {
-        if self.trading_style().extend_lines_left {
-            0.0
-        } else {
-            controls_start
-        }
-    }
-
+    /// Where an order's partial line begins: at its leftmost control (`TP`/`SL` buttons when
+    /// offered, otherwise the marker itself), running rightward to the price scale.
     pub(crate) fn trading_order_line_start(&self, order: &crate::WorkingOrder) -> f64 {
-        let mut start = self.trading_protection_buttons_start(
+        self.trading_protection_buttons_start(
             self.trading_order_protection_preview(order, OrderRole::TakeProfit)
                 .is_some(),
             self.trading_order_protection_preview(order, OrderRole::StopLoss)
                 .is_some(),
-        );
-        if self.trading_order_preview(order).is_some() {
-            start -= self.trading_drag_tag_width(order.side) + PROTECTION_BUTTON_GAP;
-        }
-        self.trading_line_start(start)
+        )
     }
 
+    /// Where a position's partial line begins: at its leftmost control (`TP`/`SL` buttons when
+    /// offered, otherwise the marker itself), running rightward to the price scale.
     pub(crate) fn trading_position_line_start(&self, position: &crate::TradingPosition) -> f64 {
-        self.trading_line_start(
-            self.trading_protection_buttons_start(
-                self.trading_position_protection_preview(position, OrderRole::TakeProfit)
-                    .is_some(),
-                self.trading_position_protection_preview(position, OrderRole::StopLoss)
-                    .is_some(),
-            ),
+        self.trading_protection_buttons_start(
+            self.trading_position_protection_preview(position, OrderRole::TakeProfit)
+                .is_some(),
+            self.trading_position_protection_preview(position, OrderRole::StopLoss)
+                .is_some(),
         )
     }
 
@@ -1004,7 +1002,7 @@ impl ChartEngine {
         };
         lines.push(Prim::HLine {
             y: (y * vpr).round() as i32,
-            x0: (self.trading_line_start(self.trading_marker_start()) * hpr).round() as i32,
+            x0: (self.trading_marker_start() * hpr).round() as i32,
             x1: (self.pane_w * hpr).round() as i32,
             width: vpr.floor().max(1.0) as i32,
             style: LineStyle::Dotted,
@@ -1081,9 +1079,9 @@ impl ChartEngine {
         });
     }
 
-    /// A standalone control: a solid tag in the line color with label text, or a hollow chip on
-    /// the chart surface with a one-device-pixel border and text in the line color. Only hollow
-    /// chips are buttons, so only they tint toward their color under hover and press.
+    /// A standalone Solid Block control (`TP`/`SL` protection buttons and trigger chips): square
+    /// (radius 0), borderless solid role fill with `--text-inverse` (`contrast_text`) label, and
+    /// opaque 80% / 65% fade over `--surface-primary` on hover / press.
     fn push_trading_segment(
         &self,
         out: &mut Vec<Prim>,
@@ -1096,53 +1094,33 @@ impl ChartEngine {
             text,
             width,
             color,
-            filled,
         } = segment;
         let TradingChipLayout { x, y, hpr, vpr } = layout;
         let ([left, top, right, bottom], text_y) = self.trading_control_rect(x, width, y, hpr, vpr);
-        let radius = Self::trading_marker_radius(hpr, vpr, bottom - top) as f32;
-        let (fill, border_width, text_color, weight) = if filled {
-            (
-                color.solid(),
-                0.0,
-                self.trading_style().label,
-                MARKER_REGULAR_WEIGHT,
-            )
+        let surface = self.trading_chip_background();
+        let fill = Self::solid_block_surface(color, surface, feedback);
+        let ink = color.solid().contrast_text();
+        let weight = if matches!(
+            kind,
+            TradingControlSegmentKind::Role
+                | TradingControlSegmentKind::TakeProfit
+                | TradingControlSegmentKind::StopLoss
+        ) {
+            MARKER_STRONG_WEIGHT
         } else {
-            let surface = self.trading_chip_background();
-            let fill = match feedback {
-                TradingControlFeedback::Idle => surface,
-                TradingControlFeedback::Hovered => mix_over(color, surface, 0.18),
-                TradingControlFeedback::Pressed => mix_over(color, surface, 0.30),
-            };
-            let weight = if matches!(
-                kind,
-                TradingControlSegmentKind::TakeProfit | TradingControlSegmentKind::StopLoss
-            ) {
-                MARKER_STRONG_WEIGHT
-            } else {
-                MARKER_REGULAR_WEIGHT
-            };
-            (fill, Self::trading_border_width(vpr), color, weight)
+            MARKER_REGULAR_WEIGHT
         };
         out.push(Prim::RoundRect {
             x: left as f32,
             y: top as f32,
             w: (right - left) as f32,
             h: (bottom - top) as f32,
-            radii: [radius; 4],
+            radii: [0.0; 4],
             fill,
-            border_width: border_width as f32,
-            border_color: color,
+            border_width: 0.0,
+            border_color: fill,
         });
-        self.push_trading_marker_text(
-            out,
-            text,
-            ((left + right) / 2.0, text_y),
-            text_color,
-            weight,
-            vpr,
-        );
+        self.push_trading_marker_text(out, text, ((left + right) / 2.0, text_y), ink, weight, vpr);
     }
 
     fn push_trading_protection_buttons(
@@ -1190,7 +1168,6 @@ impl ChartEngine {
                     text: label,
                     width: PROTECTION_BUTTON_WIDTH,
                     color,
-                    filled: false,
                 },
                 feedback,
                 TradingChipLayout {
@@ -1243,10 +1220,11 @@ impl ChartEngine {
         }
     }
 
-    /// One marker: a solid body in the line color whose readout cell is cut hollow onto the chart
-    /// surface, leaving one-device-pixel rails of the line color above and below it. Solid cells
-    /// carry label text; the hollow cell carries its own text color (PnL in the sign's token).
-    /// Only the close cell reacts to the pointer; the readout is information, not a button.
+    /// Solid Block marker (Style A): one square (radius 0), borderless container filled solid with
+    /// the order or position's role color, `--text-inverse` (`contrast_text`) across every cell,
+    /// and 1px `--surface-primary` vertical cell dividers. Only the close cell reacts to hover and
+    /// press with an opaque 80% / 65% fade over `--surface-primary` while keeping its inverse icon.
+    #[allow(clippy::too_many_arguments)]
     fn push_trading_cluster(
         &self,
         out: &mut Vec<Prim>,
@@ -1257,32 +1235,31 @@ impl ChartEngine {
         layout: TradingChipLayout,
     ) {
         let TradingChipLayout { y, hpr, vpr, .. } = layout;
-        let color = cluster.color.solid();
-        let body = cluster.fill.map_or(color, |fill| fill.solid());
-        let label = if cluster.fill.is_some() {
-            color
-        } else {
-            self.trading_style().label
-        };
+        let surface = self.trading_chip_background();
+        let fill = cluster.fill.solid();
+        let ink = fill.contrast_text();
         let left = cluster.start();
-        // Snap the marker to whole device pixels once. Every cell edge and the text anchor derive
-        // from this rect, so the rails stay one crisp device pixel and every cell's text keeps
+        // Snap the marker to whole device pixels once. Every divider edge and text anchor derive
+        // from this rect so cell gaps stay one crisp device pixel and every cell's text keeps
         // equal padding above and below at every pixel ratio.
         let ([marker_left, top, marker_right, bottom], text_y) =
             self.trading_control_rect(left, cluster.width(), y, hpr, vpr);
-        let radius = Self::trading_marker_radius(hpr, vpr, bottom - top);
+        let height_px = (bottom - top).max(1.0);
+        let divider_w = Self::trading_border_width(hpr);
+        let divider_w_i32 = divider_w.round().max(1.0) as i32;
+        let top_i32 = top as i32;
+        let height_i32 = height_px.round().max(1.0) as i32;
         let center_y = (top + bottom) / 2.0;
         out.push(Prim::RoundRect {
             x: marker_left as f32,
             y: top as f32,
             w: (marker_right - marker_left) as f32,
-            h: (bottom - top) as f32,
-            radii: [radius as f32; 4],
-            fill: body,
+            h: height_px as f32,
+            radii: [0.0; 4],
+            fill,
             border_width: 0.0,
-            border_color: body,
+            border_color: fill,
         });
-        let border = Self::trading_border_width(vpr);
         let last = cluster.segments.len() - 1;
         let mut cursor = left;
         for (index, segment) in cluster.body().iter().enumerate() {
@@ -1296,41 +1273,27 @@ impl ChartEngine {
             } else {
                 ((cursor + segment.width) * hpr).round()
             };
-            if !segment.filled {
-                // A hollow cell at an end of the marker keeps the outer rail on that side too,
-                // with corners concentric to the marker's.
-                let start = index == 0;
-                let end = index == last;
-                let hollow_left = cell_left + if start { border } else { 0.0 };
-                let hollow_right = cell_right - if end { border } else { 0.0 };
-                let inner = (radius - border).max(0.0) as f32;
-                let surface = self.trading_chip_background();
-                out.push(Prim::RoundRect {
-                    x: hollow_left as f32,
-                    y: (top + border) as f32,
-                    w: (hollow_right - hollow_left) as f32,
-                    h: (bottom - top - 2.0 * border) as f32,
-                    radii: [
-                        if start { inner } else { 0.0 },
-                        if end { inner } else { 0.0 },
-                        if end { inner } else { 0.0 },
-                        if start { inner } else { 0.0 },
-                    ],
-                    fill: surface,
-                    border_width: 0.0,
-                    border_color: surface,
+            if index > 0 {
+                out.push(Prim::Rect {
+                    rect: IRect {
+                        x: cell_left as i32,
+                        y: top_i32,
+                        w: divider_w_i32,
+                        h: height_i32,
+                    },
+                    color: surface,
                 });
             }
-            let (text_color, weight) = if segment.filled {
-                (label, MARKER_REGULAR_WEIGHT)
+            let weight = if segment.kind == TradingControlSegmentKind::Role {
+                MARKER_STRONG_WEIGHT
             } else {
-                (segment.color, MARKER_REGULAR_WEIGHT)
+                MARKER_REGULAR_WEIGHT
             };
             self.push_trading_marker_text(
                 out,
                 segment.text,
                 ((cell_left + cell_right) / 2.0, text_y),
-                text_color,
+                ink,
                 weight,
                 vpr,
             );
@@ -1338,31 +1301,43 @@ impl ChartEngine {
         }
         if let Some(close) = cluster.close() {
             let close_left = ((left + cluster.body_width()) * hpr).round();
-            let feedback = match (pressed == Some(close.kind), hovered == Some(close.kind)) {
-                (true, _) if body != color => Some(mix_over(color, body, 0.30)),
-                (true, _) => Some(color.darken(0.75)),
-                (false, true) if body != color => Some(mix_over(color, body, 0.18)),
-                (false, true) => Some(color.lighten(0.2)),
-                (false, false) => None,
-            };
-            if let Some(fill) = feedback {
-                let r = radius as f32;
-                out.push(Prim::RoundRect {
-                    x: close_left as f32,
-                    y: top as f32,
-                    w: (marker_right - close_left) as f32,
-                    h: (bottom - top) as f32,
-                    radii: [0.0, r, r, 0.0],
+            let close_pressed = pressed == Some(close.kind);
+            let close_hovered = hovered == Some(close.kind);
+            if close_pressed || close_hovered {
+                let close_fill = Self::solid_block_surface(
                     fill,
+                    surface,
+                    if close_pressed {
+                        TradingControlFeedback::Pressed
+                    } else {
+                        TradingControlFeedback::Hovered
+                    },
+                );
+                out.push(Prim::RoundRect {
+                    x: (close_left + divider_w) as f32,
+                    y: top as f32,
+                    w: (marker_right - (close_left + divider_w)).max(1.0) as f32,
+                    h: height_px as f32,
+                    radii: [0.0; 4],
+                    fill: close_fill,
                     border_width: 0.0,
-                    border_color: fill,
+                    border_color: close_fill,
                 });
             }
+            out.push(Prim::Rect {
+                rect: IRect {
+                    x: close_left as i32,
+                    y: top_i32,
+                    w: divider_w_i32,
+                    h: height_i32,
+                },
+                color: surface,
+            });
             self.push_trading_close_icon(
                 out,
                 points,
                 ((close_left + marker_right) / 2.0, center_y),
-                label,
+                ink,
                 hpr,
                 vpr,
             );
@@ -1376,11 +1351,7 @@ impl ChartEngine {
         }
     }
 
-    fn trading_protection_pnl(
-        &self,
-        order: &crate::WorkingOrder,
-        price: f64,
-    ) -> Option<(String, Color)> {
+    fn trading_protection_pnl(&self, order: &crate::WorkingOrder, price: f64) -> Option<String> {
         let position = self
             .trading_state
             .positions
@@ -1393,15 +1364,7 @@ impl ChartEngine {
             .trading_state
             .instrument
             .projected_pnl(anchor, price, long, quantity)?;
-        let color = if value >= 0.0 {
-            self.trading_style().profit
-        } else {
-            self.trading_style().risk
-        };
-        Some((
-            self.trading_pnl_text(value, position.and_then(|p| p.currency.as_deref())),
-            color,
-        ))
+        Some(self.trading_pnl_text(value, position.and_then(|p| p.currency.as_deref())))
     }
 
     fn push_trading_endpoint(&self, out: &mut Vec<Prim>, y: f64, color: Color, hpr: f64, vpr: f64) {
@@ -1914,38 +1877,39 @@ impl ChartEngine {
                     if hovered.is_some() {
                         self.push_trading_endpoint(lines, y, position_color, hpr, vpr);
                     }
+                    let role = self.trading_position_role_text(position.side);
                     let quantity = self.trading_position_quantity_text(position);
-                    let (pnl, pnl_color) = self.trading_position_detail(position);
+                    let pnl = self.trading_position_detail(position);
                     let segments = [
+                        TradingControlSegment {
+                            kind: TradingControlSegmentKind::Role,
+                            text: role.as_str(),
+                            width: self.trading_role_width(&role),
+                            color: position_color,
+                        },
                         TradingControlSegment {
                             kind: TradingControlSegmentKind::Quantity,
                             text: quantity.as_str(),
                             width: self.trading_quantity_width(&quantity),
                             color: position_color,
-                            filled: true,
                         },
-                        // The PnL text keeps its profit/loss token; the solid body around it is
-                        // what carries the position's direction color.
                         TradingControlSegment {
                             kind: TradingControlSegmentKind::Pnl,
                             text: pnl.as_str(),
                             width: self.trading_value_width(&pnl),
-                            color: pnl_color,
-                            filled: false,
+                            color: position_color,
                         },
                         TradingControlSegment {
                             kind: TradingControlSegmentKind::Cancel,
                             text: "",
                             width: self.trading_close_width(),
                             color: position_color,
-                            filled: false,
                         },
                     ];
                     let cluster = TradingControlCluster {
                         segments: &segments,
                         left: self.trading_marker_start(),
-                        color: position_color,
-                        fill: None,
+                        fill: position_color,
                     };
                     let hovered_segment =
                         hovered.and_then(|hit| Self::trading_control_kind(hit.kind));
@@ -2015,18 +1979,6 @@ impl ChartEngine {
                         continue;
                     };
                     let preview = self.trading_order_preview(order);
-                    let creating_protection =
-                        self.trading_state
-                            .interaction
-                            .preview()
-                            .is_some_and(|preview| {
-                                matches!(
-                                    &preview.source,
-                                    crate::TradingPreviewSource::OrderStopLoss { order_id }
-                                        | crate::TradingPreviewSource::OrderTakeProfit { order_id }
-                                        if order_id == &order.id
-                                )
-                            });
                     let base_color = trading_order_color(
                         &self.trading_style(),
                         order.kind,
@@ -2053,30 +2005,16 @@ impl ChartEngine {
                         y: (y * vpr).round() as i32,
                         x0: (self.trading_order_line_start(order) * hpr).round() as i32,
                         x1: (self.trading_marker_end() * hpr).round() as i32,
-                        // Hover is communicated by the dash pattern, not a thickness jump. Dash metrics
-                        // scale with stroke width in every executor, so keeping the hairline also keeps
-                        // the hover dashes compact and consistent across DPRs.
+                        // Strictly 1 CSS px solid partial hairline (`min_line_width`).
                         width: min_line_width,
-                        style: if order.status == OrderStatus::Inactive || creating_protection {
-                            LineStyle::Dashed
-                        } else if preview.is_some()
-                            || matches!(
-                                order.status,
-                                OrderStatus::PendingSubmit
-                                    | OrderStatus::PendingModify
-                                    | OrderStatus::PendingCancel
-                            )
-                        {
-                            LineStyle::Dotted
-                        } else {
-                            LineStyle::Solid
-                        },
+                        style: LineStyle::Solid,
                         color,
                     });
                     if hovered.is_some() {
                         self.push_trading_endpoint(lines, y, color, hpr, vpr);
                     }
                     let remaining = (order.quantity - order.filled_quantity).max(0.0);
+                    let role = self.trading_order_role_text(order);
                     let quantity = self.trading_order_quantity_text(order);
                     let main_x = self.trading_marker_start();
                     let show_take_profit = self
@@ -2085,74 +2023,45 @@ impl ChartEngine {
                     let show_stop_loss = self
                         .trading_order_protection_preview(order, OrderRole::StopLoss)
                         .is_some();
-                    // A drag names its side ahead of every other control on the line so the
-                    // pointer never hides which way the order goes. Release commits the
-                    // modification directly — a host that wants a confirmation step runs it
-                    // around the emitted intent, not inside the chart.
-                    if preview.is_some() {
-                        let width = self.trading_drag_tag_width(order.side);
-                        self.push_trading_segment(
-                            lines,
-                            TradingControlSegment {
-                                kind: TradingControlSegmentKind::Quantity,
-                                text: self.trading_side_label(order.side),
-                                width,
-                                color: base_color,
-                                filled: true,
-                            },
-                            TradingControlFeedback::Idle,
-                            TradingChipLayout {
-                                x: self.trading_protection_buttons_start(
-                                    show_take_profit,
-                                    show_stop_loss,
-                                ) - PROTECTION_BUTTON_GAP
-                                    - width,
-                                y,
-                                hpr,
-                                vpr,
-                            },
-                        );
-                    }
                     let hovered_segment =
                         hovered.and_then(|hit| Self::trading_control_kind(hit.kind));
                     let pressed_segment =
                         pressed.and_then(|hit| Self::trading_control_kind(hit.kind));
-                    let (detail_kind, detail_text, detail_color) = self.trading_order_detail(order);
-                    // Order names follow the strong side/status color even with a subtle fill.
-                    // Protection P&L keeps its own sign color.
-                    let detail_color = detail_color.unwrap_or(base_color);
+                    let (detail_kind, detail_text) = self.trading_order_detail(order);
                     let segments = [
+                        TradingControlSegment {
+                            kind: TradingControlSegmentKind::Role,
+                            text: role.as_str(),
+                            width: self.trading_role_width(&role),
+                            color: line_color,
+                        },
                         TradingControlSegment {
                             kind: TradingControlSegmentKind::Quantity,
                             text: quantity.as_str(),
                             width: self.trading_quantity_width(&quantity),
-                            color: base_color,
-                            filled: true,
+                            color: line_color,
                         },
                         TradingControlSegment {
                             kind: detail_kind,
                             text: detail_text.as_str(),
                             width: self.trading_value_width(&detail_text),
-                            color: detail_color,
-                            filled: false,
+                            color: line_color,
                         },
                         TradingControlSegment {
                             kind: TradingControlSegmentKind::Cancel,
                             text: "",
                             width: self.trading_close_width(),
-                            color: base_color,
-                            filled: false,
+                            color: line_color,
                         },
                     ];
                     let cluster = TradingControlCluster {
                         segments: if self.trading_order_actionable(order.status) {
                             &segments
                         } else {
-                            &segments[..2]
+                            &segments[..3]
                         },
                         left: main_x,
-                        color: base_color,
-                        fill: limit_color,
+                        fill: line_color,
                     };
                     self.push_trading_protection_buttons(
                         lines,
@@ -2239,7 +2148,7 @@ impl ChartEngine {
                     {
                         lines.push(Prim::HLine {
                             y: (stop_y * vpr).round() as i32,
-                            x0: (self.trading_line_start(main_x) * hpr).round() as i32,
+                            x0: (main_x * hpr).round() as i32,
                             x1: (self.pane_w * hpr).round() as i32,
                             width: min_line_width,
                             style: LineStyle::Dotted,
@@ -2255,8 +2164,7 @@ impl ChartEngine {
                                 kind: TradingControlSegmentKind::OrderType,
                                 text: &trigger,
                                 width: self.trading_value_width(&trigger),
-                                color,
-                                filled: false,
+                                color: line_color,
                             },
                             TradingControlFeedback::Idle,
                             TradingChipLayout {
@@ -2313,10 +2221,10 @@ impl ChartEngine {
                 };
                 lines.push(Prim::HLine {
                     y: (preview_y * vpr).round() as i32,
-                    x0: (self.trading_line_start(self.trading_marker_start()) * hpr).round() as i32,
+                    x0: (self.trading_marker_start() * hpr).round() as i32,
                     x1: (self.trading_marker_end() * hpr).round() as i32,
                     width: min_line_width,
-                    style: LineStyle::Dotted,
+                    style: LineStyle::Solid,
                     color: semantic,
                 });
                 let quantity = self.format_trading_quantity(preview.quantity);
@@ -2325,7 +2233,7 @@ impl ChartEngine {
                 } else {
                     "SL"
                 };
-                let detail = self
+                let (detail_kind, detail_text) = self
                     .trading_preview_relation(preview)
                     .and_then(|(entry, long)| {
                         self.trading_state.instrument.projected_pnl(
@@ -2335,29 +2243,47 @@ impl ChartEngine {
                             preview.quantity,
                         )
                     })
-                    .map(|value| format!("{role}  {}", self.trading_pnl_text(value, None)));
-                let role = detail.as_deref().unwrap_or(role);
+                    .map(|value| {
+                        (
+                            TradingControlSegmentKind::Pnl,
+                            self.trading_pnl_text(value, None),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        let kind = if preview.role == OrderRole::TakeProfit {
+                            crate::OrderKind::Limit
+                        } else {
+                            crate::OrderKind::Stop
+                        };
+                        (
+                            TradingControlSegmentKind::OrderType,
+                            self.trading_order_kind_label(kind).to_string(),
+                        )
+                    });
                 let segments = [
+                    TradingControlSegment {
+                        kind: TradingControlSegmentKind::Role,
+                        text: role,
+                        width: self.trading_role_width(role),
+                        color: semantic,
+                    },
                     TradingControlSegment {
                         kind: TradingControlSegmentKind::Quantity,
                         text: quantity.as_str(),
                         width: self.trading_quantity_width(&quantity),
                         color: semantic,
-                        filled: true,
                     },
                     TradingControlSegment {
-                        kind: TradingControlSegmentKind::OrderType,
-                        text: role,
-                        width: self.trading_value_width(role),
-                        color: self.primary_text_color(),
-                        filled: false,
+                        kind: detail_kind,
+                        text: detail_text.as_str(),
+                        width: self.trading_value_width(&detail_text),
+                        color: semantic,
                     },
                 ];
                 let cluster = TradingControlCluster {
                     segments: &segments,
                     left: self.trading_marker_start(),
-                    color: semantic,
-                    fill: None,
+                    fill: semantic,
                 };
                 self.push_trading_cluster(
                     lines,

@@ -414,9 +414,6 @@ pub struct TradingStyle {
     /// Execution arrows use their own blue/red pair so a past fill never reads as a live order.
     pub execution_buy: Color,
     pub execution_sell: Color,
-    /// Whether order and position lines run from the pane's left edge to their marker. When
-    /// false a line starts at its leftmost control, so only the marker and its right side show.
-    pub extend_lines_left: bool,
 }
 
 impl Default for TradingStyle {
@@ -442,7 +439,7 @@ impl Default for TradingStyle {
             sell_limit: None,
             profit: rgb(DEFAULT_POSITIVE_RGB),
             risk: rgb(DEFAULT_NEGATIVE_RGB),
-            take_profit: primary,
+            take_profit: rgb(DEFAULT_POSITIVE_RGB),
             stop_loss: negative,
             pending: warning,
             inactive: Color::rgb(
@@ -456,7 +453,6 @@ impl Default for TradingStyle {
             // Executions are actions: a market buy is `--primary`, a market sell `--danger`.
             execution_buy: primary,
             execution_sell: rgb(aeris_charts_core::style::DEFAULT_DANGER_RGB),
-            extend_lines_left: true,
         }
     }
 }
@@ -481,7 +477,6 @@ pub struct TradingStyleOptions {
     pub label: Option<String>,
     pub execution_buy: Option<String>,
     pub execution_sell: Option<String>,
-    pub extend_lines_left: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2708,9 +2703,6 @@ impl ChartEngine {
         apply!(label);
         apply!(execution_buy);
         apply!(execution_sell);
-        if let Some(extend) = options.extend_lines_left {
-            style.extend_lines_left = extend;
-        }
         self.trading_state.style = style;
         self.invalidate_frame_trading();
         Ok(())
@@ -3316,7 +3308,7 @@ mod tests {
             assert_eq!(
                 axis.labels
                     .iter()
-                    .filter(|label| label.text == "101.00" && label.border.is_some())
+                    .filter(|label| label.text == "101.00" && label.background.is_some())
                     .count(),
                 1
             );
@@ -3342,7 +3334,7 @@ mod tests {
         assert!(trading.iter().any(|primitive| matches!(
             primitive,
             Prim::HLine {
-                style: LineStyle::Dashed,
+                style: LineStyle::Solid,
                 ..
             }
         )));
@@ -3534,11 +3526,12 @@ mod tests {
             ("99.00", chart.trading_style().stop_loss),
             ("103.00", chart.trading_style().take_profit),
         ] {
-            assert!(
-                axis.labels
-                    .iter()
-                    .any(|label| label.text == price && label.border == Some((1.0, color)))
-            );
+            assert!(axis.labels.iter().any(|label| {
+                label.text == price
+                    && label.border.is_none()
+                    && label.background.is_some_and(|bg| bg.4 == color.solid())
+                    && label.background_corners == crate::AxisLabelCorners::for_align(label.align)
+            }));
         }
         let mut axis_primitives = Vec::new();
         chart.build_axis_primitives_into(&axis, &mut axis_primitives);
@@ -3549,23 +3542,29 @@ mod tests {
             assert!(
                 axis_primitives.iter().any(|primitive| matches!(
                     primitive,
-                    Prim::RoundRect { fill, border_width, .. }
-                        if *fill == color && *border_width == 0.0
+                    Prim::RoundRect { fill, border_width, radii, .. }
+                        if *fill == color.solid()
+                            && *border_width == 0.0
+                            && radii.iter().any(|r| *r > 0.0)
                 )),
-                "{name} axis tag must paint a same-color outer border"
+                "{name} axis tag must paint a solid role-colored pill with standard axis corners"
             );
         }
+        let position_color = chart.trading_position_color(PositionSide::Long);
         let position_label = axis
             .labels
             .iter()
             .find(|label| {
                 label.text == "101.00"
-                    && label.background.is_some_and(|(_, _, _, _, color)| {
-                        color == chart.trading_position_color(PositionSide::Long)
-                    })
+                    && label.border.is_none()
+                    && label.color == position_color.contrast_text()
             })
-            .expect("solid position price label");
-        assert!(position_label.border.is_none());
+            .expect("solid role-colored position price label");
+        assert_eq!(position_label.background.unwrap().4, position_color.solid());
+        assert_eq!(
+            position_label.background_corners,
+            crate::AxisLabelCorners::for_align(position_label.align)
+        );
     }
 
     fn fill(name: &str, side: OrderSide, time: i64, price: f64, quantity: f64) -> TradingExecution {
@@ -3957,8 +3956,8 @@ mod tests {
             let y = chart
                 .trading_price_coordinate(0, TradingPriceScale::Right, take_profit)
                 .unwrap();
-            let line_x = 24.0;
-            assert!(line_x < chart.trading_marker_start());
+            let line_x = chart.trading_marker_start() + 4.0;
+            assert!(chart.trading_hit_at(24.0, y).is_none());
             let hit = chart.trading_hit_at(line_x, y).unwrap();
             assert_eq!(hit.kind, TradingHitKind::OrderLine);
             assert!(matches!(hit.object, TradingObjectId::Order(_)));
@@ -4081,7 +4080,12 @@ mod tests {
             .find(|label| label.text == "99.00" && label.background.is_some())
             .expect("separated position tag");
         assert!(separated.border.is_none());
-        assert_eq!(separated.background.unwrap().4, color);
+        assert_eq!(separated.color, color.contrast_text());
+        assert_eq!(separated.background.unwrap().4, color.solid());
+        assert_eq!(
+            separated.background_corners,
+            crate::AxisLabelCorners::for_align(separated.align)
+        );
     }
 
     fn axis_measure(text: &str, _bold: bool) -> f64 {
@@ -4311,15 +4315,30 @@ mod tests {
             .unwrap();
         let axis = chart.build_axis_frame(100.0, axis_measure, countdown_measure);
         let position_color = chart.trading_position_color(PositionSide::Long);
-        let tags = tags_named(&axis, "100.00");
-        assert_eq!(tags.len(), 2, "both tags readable");
-        let held_tag = tags.iter().find(|tag| tag.2 == position_color).unwrap();
-        let order_tag = tags.iter().find(|tag| tag.2 != position_color).unwrap();
-        assert!((held_tag.1 + tag_height / 2.0 - exact).abs() <= 1e-9);
-        assert!(
-            order_tag.0 < held_tag.0,
-            "the position paints over the order"
-        );
+        let tp_color = chart.trading_style().take_profit;
+        let matching: Vec<_> = axis
+            .labels
+            .iter()
+            .enumerate()
+            .filter(|(_, label)| label.text == "100.00" && label.background.is_some())
+            .collect();
+        assert_eq!(matching.len(), 2, "both tags readable");
+        let (held_idx, held_label) = matching
+            .iter()
+            .find(|(_, label)| {
+                label
+                    .background
+                    .is_some_and(|bg| bg.4 == position_color.solid())
+            })
+            .copied()
+            .expect("position axis tag");
+        let (order_idx, _) = matching
+            .iter()
+            .find(|(_, label)| label.background.is_some_and(|bg| bg.4 == tp_color.solid()))
+            .copied()
+            .expect("take-profit axis tag");
+        assert!((held_label.background.unwrap().1 + tag_height / 2.0 - exact).abs() <= 1e-9);
+        assert!(order_idx < held_idx, "the position paints over the order");
         assert_no_tag_overlap(&axis);
     }
 
@@ -4349,22 +4368,24 @@ mod tests {
         };
         let position_id = TradingObjectId::Position(id("position-1", PositionId::new));
         let stop_id = TradingObjectId::Order(id("sl-1", OrderId::new));
-        let position_color = chart.trading_position_color(PositionSide::Long);
-        let stop_color = chart.trading_style().stop_loss;
-        // Whether the position's marker body paints after (over) the stop's on the shared row.
+        let position_ink = chart
+            .trading_position_color(PositionSide::Long)
+            .contrast_text();
+        let stop_ink = chart.trading_style().stop_loss.contrast_text();
+        // Whether the position's role text paints after (over) the stop's on the shared row.
         let position_body_on_top = |chart: &mut ChartEngine| {
             let frame = chart.build_frame();
             let segments = chart.frame_pane_segments(0).unwrap();
-            let last_body = |color: Color| {
+            let last_role = |role_text: &str, color: Color| {
                 frame.panes[0].main[segments.drawings_end..segments.trading_end]
                     .iter()
                     .rposition(|primitive| {
-                        matches!(primitive, Prim::RoundRect { y: top, h, fill, .. }
-                            if *fill == color && f64::from(*top) <= y && f64::from(top + h) >= y)
+                        matches!(primitive, Prim::Text { text, y: text_y, color: c, .. }
+                            if text == role_text && *c == color && (f64::from(*text_y) - y).abs() <= 8.0)
                     })
                     .expect("both markers paint on the shared price")
             };
-            last_body(position_color) > last_body(stop_color)
+            last_role("LONG", position_ink) > last_role("SL", stop_ink)
         };
 
         // At rest the live position stays on top of the stop resting on its price.
@@ -4714,22 +4735,9 @@ mod tests {
                 .expect("marker line")
         };
 
-        // By default every line reaches the pane's left edge and answers there.
-        let starts = line_starts(&mut chart);
-        for y in [position_y, order_y, stop_y] {
-            assert_eq!(start_at(&starts, y), 0);
-        }
-        assert!(chart.trading_hit_at(4.0, position_y).is_some());
-
-        chart
-            .apply_trading_style(TradingStyleOptions {
-                extend_lines_left: Some(false),
-                ..TradingStyleOptions::default()
-            })
-            .unwrap();
-        assert!(!chart.trading_style().extend_lines_left);
-        // Each line begins at its leftmost control: the working order offers TP and SL, the
-        // position only TP (its SL exists), and the stop loss itself offers neither.
+        // Every order and position line is partial-only and begins at its leftmost control: the
+        // working order offers TP and SL, the position only TP (its SL exists), and the stop loss
+        // itself offers neither.
         let both = chart.trading_protection_buttons_start(true, true);
         let take_profit_only = chart.trading_protection_buttons_start(true, false);
         let marker_start = chart.trading_marker_start();
@@ -4758,27 +4766,21 @@ mod tests {
             Some(TradingHitKind::PositionLine)
         );
 
-        // A dragged protection order names its side ahead of the marker, and its line grows to
-        // meet that tag instead of leaving it floating.
+        // A dragged protection order already carries its leading `SL` role cell inside the
+        // marker, so its preview line stays anchored at `marker_start`.
         assert!(chart.trading_drag_start_at(marker_start + 4.0, stop_y));
         let target_y = y_of(&chart, 98.5);
         assert!(chart.trading_drag_to(target_y));
-        let tag_left = marker_start - 3.0 - chart.trading_drag_tag_width(OrderSide::Sell);
         let frame = chart.build_frame();
         let segments = chart.frame_pane_segments(0).unwrap();
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
         assert!(trading.iter().any(|primitive| matches!(
             primitive,
-            Prim::RoundRect { x, .. } if *x == tag_left.round() as f32
+            Prim::Text { text, .. } if text == "SL"
         )));
-        assert!(
-            trading
-                .iter()
-                .any(|primitive| matches!(primitive, Prim::Text { text, .. } if text == "Sell"))
-        );
         assert_eq!(
             start_at(&line_starts(&mut chart), target_y),
-            tag_left.round() as i32
+            marker_start.round() as i32
         );
     }
 
@@ -4894,9 +4896,9 @@ mod tests {
 
     #[test]
     fn working_orders_use_compact_labels_and_dedicated_tp_sl_controls() {
-        for (side, kind, expected) in [
-            (OrderSide::Buy, OrderKind::Limit, "Buy Limit"),
-            (OrderSide::Sell, OrderKind::Stop, "Sell Stop"),
+        for (side, kind, expected_role, expected_kind) in [
+            (OrderSide::Buy, OrderKind::Limit, "BUY", "Limit"),
+            (OrderSide::Sell, OrderKind::Stop, "SELL", "Stop"),
         ] {
             let mut chart = chart_with_market();
             let mut working = order("working-1", OrderRole::Working, 102.0);
@@ -4915,9 +4917,18 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            for text in ["1", expected] {
+            for text in [expected_role, "1", expected_kind] {
                 assert!(texts.contains(&text), "missing segment {text:?}: {texts:?}");
             }
+            // Order lines are strictly 1px solid partial hairlines (no dashes).
+            assert!(trading.iter().any(|primitive| matches!(
+                primitive,
+                Prim::HLine {
+                    width: 1,
+                    style: aeris_charts_render::draw_list::LineStyle::Solid,
+                    ..
+                }
+            )));
             for text in ["TP", "SL"] {
                 assert!(texts.contains(&text), "missing protection control {text:?}");
             }
@@ -4976,8 +4987,8 @@ mod tests {
         assert!(chart.trading_drag_start_at(take_profit_x, start_y));
         assert!(chart.trading_drag_to(target_y));
 
-        // The entry becomes dashed and the TP preview is dotted; no Confirm/Discard surface is
-        // inserted into the engine-owned marker.
+        // The TP preview uses a 1px solid partial line; no Confirm/Discard surface is inserted
+        // into the engine-owned marker.
         let dragging = chart.build_frame();
         let segments = chart.frame_pane_segments(0).unwrap();
         let trading = &dragging.panes[0].main[segments.drawings_end..segments.trading_end];
@@ -4990,12 +5001,15 @@ mod tests {
             primitive,
             Prim::Text { text, .. } if matches!(text.as_str(), "Confirm" | "Discard")
         )));
+        let preview_y = target_y.round() as i32;
         assert!(trading.iter().any(|primitive| matches!(
             primitive,
             Prim::HLine {
-                style: aeris_charts_render::draw_list::LineStyle::Dotted,
+                y,
+                width: 1,
+                style: aeris_charts_render::draw_list::LineStyle::Solid,
                 ..
-            }
+            } if *y == preview_y
         )));
 
         // Release emits creation directly. The broker-owned entry never moves.
@@ -5169,7 +5183,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_close_cell_reacts_to_the_pointer_in_the_line_color() {
+    fn only_the_close_cell_fades_on_hover_and_press_in_solid_block() {
         let mut chart = chart_with_market();
         chart
             .update_trading_position(position(PositionSide::Long))
@@ -5178,35 +5192,54 @@ mod tests {
             &mut chart,
             TradingObjectId::Position(id("position-1", PositionId::new)),
         );
-        let line = chart.trading_position_color(PositionSide::Long).solid();
-        let round_rects = |chart: &mut ChartEngine| {
+        let surface = chart.trading_chip_background();
+        let role_fill = chart.trading_position_color(PositionSide::Long).solid();
+        let hover_bg =
+            Color::rgba(role_fill.r(), role_fill.g(), role_fill.b(), 204).composite_over(surface);
+        let active_bg =
+            Color::rgba(role_fill.r(), role_fill.g(), role_fill.b(), 166).composite_over(surface);
+        let marker_start = chart.trading_marker_start() as f32;
+        type RoundRectSnap = (f32, f32, f32, f32, [f32; 4], Color, f32);
+        let round_rects = |chart: &mut ChartEngine| -> Vec<RoundRectSnap> {
             let frame = chart.build_frame();
             let segments = chart.frame_pane_segments(0).unwrap();
             frame.panes[0].main[segments.drawings_end..segments.trading_end]
                 .iter()
                 .filter_map(|primitive| match primitive {
                     Prim::RoundRect {
-                        x, y, w, h, fill, ..
-                    } => Some((*x, *y, *w, *h, *fill)),
+                        x,
+                        y,
+                        w,
+                        h,
+                        radii,
+                        fill,
+                        border_width,
+                        ..
+                    } => Some((*x, *y, *w, *h, *radii, *fill, *border_width)),
                     _ => None,
                 })
-                .collect::<Vec<_>>()
+                .collect()
         };
-        let close_surface = |rects: &[(f32, f32, f32, f32, Color)]| {
-            rects.iter().find_map(|(x, _, w, h, fill)| {
-                (w == h && f64::from(*x) <= cancel_x && f64::from(x + w) >= cancel_x)
+        let close_surface = |rects: &[RoundRectSnap]| {
+            rects.iter().find_map(|(x, _, w, _, _, fill, bw)| {
+                (*bw == 0.0
+                    && (*x - marker_start).abs() > 1.0
+                    && f64::from(*x) <= cancel_x
+                    && f64::from(x + w) >= cancel_x)
                     .then_some(*fill)
             })
         };
         let rest = round_rects(&mut chart);
-        // At rest the close cell is part of the solid body and paints nothing of its own.
+        assert!(
+            rest.iter()
+                .all(|(_, _, _, _, radii, _, bw)| *radii == [0.0; 4] && *bw == 0.0)
+        );
         assert_eq!(close_surface(&rest), None);
 
-        // The quantity and value cells are readouts, not buttons: hovering or pressing them
-        // leaves every control surface exactly as it was.
-        let quantity_x = chart.trading_marker_start() + 4.0;
+        // Hovering or pressing readout cells paints no overlay fill inside the Solid Block.
+        let role_x = chart.trading_marker_start() + 4.0;
         let value_x = cancel_x - chart.trading_close_width();
-        for x in [quantity_x, value_x] {
+        for x in [role_x, value_x] {
             chart.set_trading_hover(x, cancel_y);
             assert!(chart.trading_state.feedback_hover.is_some(), "hover at {x}");
             assert_eq!(round_rects(&mut chart), rest, "hover at {x}");
@@ -5219,69 +5252,74 @@ mod tests {
             chart.clear_trading_pressed();
         }
 
+        // Only the close cell fades (80% hover / 65% press over `--surface-primary`).
         assert!(chart.set_trading_hover(cancel_x, cancel_y));
-        assert_eq!(
-            close_surface(&round_rects(&mut chart)),
-            Some(line.lighten(0.2))
-        );
+        assert_eq!(close_surface(&round_rects(&mut chart)), Some(hover_bg));
         assert!(chart.set_trading_pressed(cancel_x, cancel_y));
-        assert_eq!(
-            close_surface(&round_rects(&mut chart)),
-            Some(line.darken(0.75))
-        );
+        assert_eq!(close_surface(&round_rects(&mut chart)), Some(active_bg));
     }
 
     #[test]
-    fn marker_body_is_solid_with_one_device_pixel_rails_at_every_dpr() {
+    fn solid_block_marker_is_square_borderless_with_surface_dividers_at_every_dpr() {
+        use aeris_charts_core::style::*;
         let mut chart = chart_with_market();
         chart
             .update_trading_position(position(PositionSide::Long))
             .unwrap();
         chart.build_frame();
-        let line = chart.trading_position_color(PositionSide::Long).solid();
-        let surface = chart.trading_chip_background();
-        for vpr in [1.0_f64, 1.25, 1.5, 2.0, 3.0] {
-            let rail = aeris_charts_core::style::border_width_device_px(vpr) as f32;
-            let (mut regions, mut out) = (Vec::new(), Vec::new());
-            chart.build_trading_frame_for_test(0, vpr, vpr, &mut regions, &mut out);
-            let rects = out
-                .iter()
-                .filter_map(|primitive| match primitive {
-                    Prim::RoundRect {
-                        x,
-                        y,
-                        w,
-                        h,
-                        fill,
-                        border_width,
-                        ..
-                    } => Some((*x, *y, *w, *h, *fill, *border_width)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let body = rects
-                .iter()
-                .find(|(x, .., fill, border)| {
-                    *fill == line
-                        && *border == 0.0
-                        && (f64::from(*x) - chart.trading_marker_start() * vpr).abs() <= 0.5
-                })
-                .expect("solid marker body");
-            let hollow = rects
-                .iter()
-                .find(|(x, _, w, .., fill, border)| {
-                    *fill == surface && *border == 0.0 && *x > body.0 && *x + *w < body.0 + body.2
-                })
-                .expect("hollow value cell inside the body");
-            // The value cell is cut out of the body, leaving rails of exactly one border width.
-            assert_eq!(hollow.1, body.1 + rail, "top rail at dpr {vpr}");
-            assert_eq!(
-                hollow.1 + hollow.3,
-                body.1 + body.3 - rail,
-                "bottom rail at dpr {vpr}"
-            );
-            for edge in [body.0, body.1, body.0 + body.2, body.1 + body.3, hollow.0] {
-                assert_eq!(edge.fract(), 0.0, "edge {edge} at dpr {vpr}");
+        let role_fill = chart.trading_position_color(PositionSide::Long).solid();
+        for theme in [crate::ChartTheme::Dark, crate::ChartTheme::Light] {
+            chart.set_theme(theme);
+            let surface = chart.trading_chip_background();
+            for vpr in [1.0_f64, 1.25, 1.5, 2.0, 3.0] {
+                let hairline = border_width_device_px(vpr) as f32;
+                let (mut regions, mut out) = (Vec::new(), Vec::new());
+                chart.build_trading_frame_for_test(0, vpr, vpr, &mut regions, &mut out);
+                let body = out
+                    .iter()
+                    .find_map(|primitive| match primitive {
+                        Prim::RoundRect {
+                            x,
+                            y,
+                            w,
+                            h,
+                            radii,
+                            fill,
+                            border_width,
+                            ..
+                        } if *fill == role_fill
+                            && *border_width == 0.0
+                            && *radii == [0.0; 4]
+                            && (f64::from(*x) - chart.trading_marker_start() * vpr).abs()
+                                <= 0.5 =>
+                        {
+                            Some((*x, *y, *w, *h))
+                        }
+                        _ => None,
+                    })
+                    .expect("solid block marker container");
+                for edge in [body.0, body.1, body.0 + body.2, body.1 + body.3] {
+                    assert_eq!(edge.fract(), 0.0, "edge {edge} at dpr {vpr}");
+                }
+                // Three full-height 1px `--surface-primary` vertical dividers separate
+                // [LONG | qty | PnL | close].
+                let dividers: Vec<_> = out
+                    .iter()
+                    .filter_map(|primitive| match primitive {
+                        Prim::Rect { rect, color } if *color == surface => Some(*rect),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(dividers.len(), 3, "three cell dividers at dpr {vpr}");
+                for div in dividers {
+                    assert_eq!(div.w, hairline as i32, "divider width at dpr {vpr}");
+                    assert_eq!(div.y, body.1 as i32, "divider top at dpr {vpr}");
+                    assert_eq!(
+                        div.y + div.h,
+                        (body.1 + body.3) as i32,
+                        "divider bottom at dpr {vpr}"
+                    );
+                }
             }
         }
     }
@@ -5378,7 +5416,6 @@ mod tests {
             .update_trading_position(position(PositionSide::Long))
             .unwrap();
         chart.build_frame();
-        let body = chart.trading_position_color(PositionSide::Long).solid();
         // Sweep line positions so the line lands on fractional device pixels at several DPRs.
         for price in [100.13, 100.37, 100.5, 100.71, 101.0] {
             let mut position = position(PositionSide::Long);
@@ -5393,10 +5430,10 @@ mod tests {
                         Prim::RoundRect {
                             y,
                             h,
+                            radii,
                             border_width,
-                            fill,
                             ..
-                        } if *border_width > 0.0 || *fill == body => Some((*y, *h)),
+                        } if *border_width == 0.0 && *radii == [0.0; 4] => Some((*y, *h)),
                         _ => None,
                     })
                     .collect();
@@ -5516,14 +5553,15 @@ mod tests {
         let segments = chart.frame_pane_segments(0).unwrap();
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
         let marker_end = chart.trading_marker_end().round() as i32;
+        let line_start = chart.trading_protection_buttons_start(true, true).round() as i32;
         for primitive in trading {
             match primitive {
                 Prim::HLine {
                     y, x0, x1, color, ..
                 } if *color == chart.trading_position_color(PositionSide::Long) => {
                     assert_eq!(*y, entry_y.round() as i32);
-                    // Marker rules extend across the whole pane; only the marker is interactive.
-                    assert_eq!(*x0, 0);
+                    // Partial rule starts at the leftmost control and runs to the price scale.
+                    assert_eq!(*x0, line_start);
                     assert_eq!(*x1, marker_end);
                     assert_eq!(*x1, chart.pane_w.round() as i32);
                 }
@@ -5551,7 +5589,7 @@ mod tests {
                     Prim::HLine { y, x0, x1, color, .. }
                         if *color == chart.trading_position_color(PositionSide::Long)
                             && *y == reprojected_entry.round() as i32
-                            && *x0 == 0
+                            && *x0 == line_start
                             && *x1 == marker_end
                 ))
         );
@@ -5676,13 +5714,14 @@ mod tests {
             );
         }
 
-        // The price tag is solid only once the order is actually filled.
+        // All order price tags are solid role-colored pills with standard axis corners, flipping
+        // hollow only when colliding with the live price (`103.00` is the last bar's close).
         let axis = chart.build_axis_frame(
             100.0,
             |text, _bold| text.len() as f64 * 7.0,
             |text, _bold| text.len() as f64 * 6.0,
         );
-        for (price, filled) in [("103.00", false), ("100.50", false), ("99.00", true)] {
+        for (price, expected_solid) in [("103.00", false), ("100.50", true), ("99.00", true)] {
             // Plain scale ticks carry the same text; the action tag is the one with a chip.
             let label = axis
                 .labels
@@ -5691,15 +5730,19 @@ mod tests {
                 .unwrap_or_else(|| panic!("axis tag for {price}"));
             assert_eq!(
                 label.border.is_none(),
-                filled,
-                "{price} tag solidity does not follow its fill state"
+                expected_solid,
+                "{price} axis tag solidity (live-price collision flips hollow)"
+            );
+            assert_eq!(
+                label.background_corners,
+                crate::AxisLabelCorners::for_align(label.align)
             );
         }
     }
 
     #[test]
-    fn resting_limits_use_solid_side_colors_and_outlined_axis_tags() {
-        use aeris_charts_core::style::DEFAULT_PRIMARY_RGB;
+    fn resting_limits_use_solid_block_solid_lines_and_solid_axis_tags() {
+        use aeris_charts_core::style::{DEFAULT_POSITIVE_RGB, DEFAULT_PRIMARY_RGB};
         let rgb = |c: (u8, u8, u8)| Color::rgb(c.0, c.1, c.2);
         let mut chart = chart_with_market();
         assert_eq!(
@@ -5732,8 +5775,12 @@ mod tests {
             .unwrap();
         let style = chart.trading_style();
 
-        // (body fill, quantity text color, detail text color) of the marker on `price`'s row.
-        let marker = |chart: &mut ChartEngine, price: f64, detail: &str| -> (Color, Color, Color) {
+        // (container fill, role text color, quantity text color, detail text color) on `price`'s row.
+        let marker = |chart: &mut ChartEngine,
+                      price: f64,
+                      role: &str,
+                      detail: &str|
+         -> (Color, Color, Color, Color) {
             let frame = chart.build_frame();
             let segments = chart.frame_pane_segments(0).unwrap();
             let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
@@ -5744,20 +5791,48 @@ mod tests {
             let body = trading
                 .iter()
                 .find_map(|primitive| match primitive {
-                    Prim::RoundRect { x, y, h, fill, .. }
-                        if (*x - start).abs() < 1.0 && *y <= row && *y + *h >= row =>
+                    Prim::RoundRect {
+                        x,
+                        y,
+                        h,
+                        radii,
+                        fill,
+                        border_width,
+                        ..
+                    } if (*x - start).abs() < 1.0
+                        && *y <= row
+                        && *y + *h >= row
+                        && *radii == [0.0; 4]
+                        && *border_width == 0.0 =>
                     {
                         Some(*fill)
                     }
                     _ => None,
                 })
-                .expect("marker body");
-            let text = trading
+                .expect("solid block marker body");
+            let role_color = trading
                 .iter()
                 .find_map(|primitive| match primitive {
-                    Prim::Text { text, y, color, .. } if text == "12" && (*y - row).abs() < 8.0 => {
-                        Some(*color)
-                    }
+                    Prim::Text {
+                        text,
+                        y,
+                        color,
+                        weight,
+                        ..
+                    } if text == role && *weight == 500 && (*y - row).abs() < 8.0 => Some(*color),
+                    _ => None,
+                })
+                .expect("role text");
+            let qty_color = trading
+                .iter()
+                .find_map(|primitive| match primitive {
+                    Prim::Text {
+                        text,
+                        y,
+                        color,
+                        weight,
+                        ..
+                    } if text == "12" && *weight == 400 && (*y - row).abs() < 8.0 => Some(*color),
                     _ => None,
                 })
                 .expect("quantity text");
@@ -5772,24 +5847,25 @@ mod tests {
                     _ => None,
                 })
                 .expect("order-type text");
-            (body, text, detail_color)
+            (body, role_color, qty_color, detail_color)
         };
+        let buy_ink = style.buy.contrast_text();
+        let sell_ink = style.sell.contrast_text();
         assert_eq!(
-            marker(&mut chart, 100.5, "Buy Limit"),
-            (style.buy, style.label, style.buy)
+            marker(&mut chart, 100.5, "BUY", "Limit"),
+            (style.buy, buy_ink, buy_ink, buy_ink)
         );
         assert_eq!(
-            marker(&mut chart, 99.25, "Sell Limit"),
-            (style.sell, style.label, style.sell)
+            marker(&mut chart, 99.25, "SELL", "Limit"),
+            (style.sell, sell_ink, sell_ink, sell_ink)
         );
         assert_eq!(
-            marker(&mut chart, 103.0, "Sell Stop Limit"),
-            (style.sell, style.label, style.sell)
+            marker(&mut chart, 103.0, "SELL", "Stop Limit"),
+            (style.sell, sell_ink, sell_ink, sell_ink)
         );
         assert_eq!(
-            marker(&mut chart, 101.5, "Buy Stop"),
-            (style.buy, style.label, style.buy),
-            "a stop (market on trigger) stays solid"
+            marker(&mut chart, 101.5, "BUY", "Stop"),
+            (style.buy, buy_ink, buy_ink, buy_ink),
         );
 
         let frame = chart.build_frame();
@@ -5803,14 +5879,18 @@ mod tests {
             assert!(
                 trading.iter().any(|primitive| matches!(
                     primitive,
-                    Prim::HLine { y: line_y, color: line_color, .. }
-                        if *line_y == y && *line_color == color
+                    Prim::HLine {
+                        y: line_y,
+                        width: 1,
+                        style: aeris_charts_render::draw_list::LineStyle::Solid,
+                        color: line_color,
+                        ..
+                    } if *line_y == y && *line_color == color
                 )),
-                "limit line at {price} uses its side color"
+                "order line at {price} uses a 1px solid partial line in its side color"
             );
         }
-        // Like buy/sell stops, limits have no tinted fill on the axis. Their text and outline
-        // use the strong side color over the chart surface, including the stop-limit trigger tag.
+        // Price-axis tags are solid role-colored pills with standard axis corner propagation.
         let axis = chart.build_axis_frame(
             100.0,
             |text, _bold| text.len() as f64 * 7.0,
@@ -5822,37 +5902,37 @@ mod tests {
                 .find(|label| label.text == text && label.background.is_some())
                 .unwrap_or_else(|| panic!("axis tag for {text}"))
         };
-        let surface = chart.trading_chip_background();
         for (limit, stop, strong) in [
             ("100.50", "101.50", style.buy),
             ("99.25", "102.00", style.sell),
-            ("103.00", "102.00", style.sell),
         ] {
             let limit = tag(limit);
             let stop = tag(stop);
-            assert_eq!(limit.color, strong);
+            assert_eq!(limit.color, strong.contrast_text());
             assert_eq!(limit.color, stop.color, "limit and stop text match");
-            assert_eq!(
-                limit.background.unwrap().4,
-                surface,
-                "no tinted price-tag fill"
-            );
+            assert_eq!(limit.background.unwrap().4, strong.solid());
             assert_eq!(limit.background.unwrap().4, stop.background.unwrap().4);
-            assert_eq!(limit.border, stop.border, "limit and stop outlines match");
+            assert!(limit.border.is_none());
+            assert_eq!(
+                limit.background_corners,
+                crate::AxisLabelCorners::for_align(limit.align)
+            );
         }
-        assert_eq!(tag("103.50").background.unwrap().4, surface);
-        assert_eq!(tag("103.50").color, style.sell);
+        // `103.00` collides with the live close price, so `hollow_at_live_price` outlines it.
+        assert_eq!(tag("103.00").border, Some((1.0, style.sell)));
+        assert_eq!(tag("103.50").background.unwrap().4, style.sell.solid());
+        assert_eq!(tag("103.50").color, style.sell.contrast_text());
 
         chart.set_theme(crate::ChartTheme::Light);
         assert_eq!(
-            marker(&mut chart, 100.5, "Buy Limit"),
-            (style.buy, style.label, style.buy)
+            marker(&mut chart, 100.5, "BUY", "Limit"),
+            (style.buy, buy_ink, buy_ink, buy_ink)
         );
         assert_eq!(
-            marker(&mut chart, 99.25, "Sell Limit"),
-            (style.sell, style.label, style.sell)
+            marker(&mut chart, 99.25, "SELL", "Limit"),
+            (style.sell, sell_ink, sell_ink, sell_ink)
         );
-        assert_eq!(style.take_profit, style.buy);
+        assert_eq!(style.take_profit, rgb(DEFAULT_POSITIVE_RGB));
         assert_eq!(style.stop_loss, style.sell);
     }
 
@@ -5884,10 +5964,9 @@ mod tests {
         let frame = chart.build_frame();
         let segments = chart.frame_pane_segments(0).unwrap();
         let trading = &frame.panes[0].main[segments.drawings_end..segments.trading_end];
-        // One solid body contains quantity, value, and the integrated close cell for every
-        // marker, all starting at the shared marker start with the shared 2px corner.
+        // One square (radius 0) Solid Block container holds role, quantity, value, and the
+        // integrated close cell for every marker, all starting at the shared marker start.
         let marker_start = chart.trading_marker_start() as f32;
-        let surface = chart.trading_chip_background();
         let bodies = trading
             .iter()
             .filter_map(|primitive| match primitive {
@@ -5895,47 +5974,39 @@ mod tests {
                     x,
                     w,
                     radii,
-                    fill,
                     border_width,
                     ..
-                } if *border_width == 0.0
-                    && *fill != surface
-                    && (*x - marker_start).abs() <= 0.5 =>
-                {
-                    Some((*w, *radii))
-                }
+                } if *border_width == 0.0 && (*x - marker_start).abs() <= 0.5 => Some((*w, *radii)),
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(bodies.len(), 4);
         for (width, radii) in &bodies {
             assert!(*width > 0.0);
-            assert_eq!(*radii, [2.0; 4], "markers use the shared 2px corner");
+            assert_eq!(*radii, [0.0; 4], "Solid Block markers have 0 radius");
         }
-        // Each marker cuts one hollow value cell out of its body.
+        // Each 4-cell marker emits 3 vertical cell dividers (12 total across 4 markers).
         assert_eq!(
             trading
                 .iter()
-                .filter(|primitive| matches!(
-                    primitive,
-                    Prim::RoundRect { x, fill, border_width, .. }
-                        if *border_width == 0.0 && *fill == surface && *x > marker_start
-                ))
+                .filter(|primitive| matches!(primitive, Prim::Rect { rect, .. } if rect.w == 1))
                 .count(),
-            4
+            12
         );
-        for expected in ["Buy Limit", "+24.00 USD", "-24.00 USD"] {
+        for expected in [
+            "LONG",
+            "BUY",
+            "Limit",
+            "+24.00 USD",
+            "-24.00 USD",
+            "TP",
+            "SL",
+        ] {
             assert!(
                 trading.iter().any(
                     |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)
-                )
-            );
-        }
-        for expected in ["TP", "SL"] {
-            assert!(
-                trading.iter().any(
-                    |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)
-                )
+                ),
+                "missing text {expected:?}"
             );
         }
         assert!(trading
@@ -5947,16 +6018,17 @@ mod tests {
             304.0,
             "the complete marker cluster moves left with its line"
         );
+        let min_start = chart.trading_protection_buttons_start(true, true).round() as i32;
         assert_eq!(
             trading
                 .iter()
                 .filter(|primitive| matches!(
                     primitive,
-                    Prim::HLine { x0, x1, .. } if *x0 == 0 && *x1 == marker_end
+                    Prim::HLine { x0, x1, .. } if *x0 >= min_start && *x1 == marker_end
                 ))
                 .count(),
             4,
-            "every marker line must extend from the pane's left edge to its marker"
+            "every marker line must start at its leftmost control and run to the price scale"
         );
         let working_y = chart
             .trading_price_coordinate(0, TradingPriceScale::Right, 102.0)
@@ -5984,15 +6056,21 @@ mod tests {
             frame.panes[0].main[segments.drawings_end..segments.trading_end]
                 .iter()
                 .find_map(|primitive| match primitive {
-                    Prim::RoundRect { x, w, fill, .. }
-                        if *fill == chart.trading_position_color(PositionSide::Long).solid()
-                            && (f64::from(*x) - chart.trading_marker_start()).abs() <= 0.5 =>
+                    Prim::RoundRect {
+                        x,
+                        w,
+                        radii,
+                        border_width,
+                        ..
+                    } if *border_width == 0.0
+                        && *radii == [0.0; 4]
+                        && (f64::from(*x) - chart.trading_marker_start()).abs() <= 0.5 =>
                     {
                         Some(*w)
                     }
                     _ => None,
                 })
-                .expect("solid marker body")
+                .expect("solid block marker container")
         };
 
         let short = position(PositionSide::Long);
@@ -6108,15 +6186,21 @@ mod tests {
         chart
             .update_trading_position(position(PositionSide::Short))
             .unwrap();
-        let body = chart.trading_position_color(PositionSide::Short).solid();
         let baseline = chart.build_frame();
         let pane_segments = chart.frame_pane_segments(0).unwrap();
         let bounds = baseline.panes[0].main[pane_segments.drawings_end..pane_segments.trading_end]
             .iter()
             .find_map(|primitive| match primitive {
                 Prim::RoundRect {
-                    x, y, w, h, fill, ..
-                } if *fill == body
+                    x,
+                    y,
+                    w,
+                    h,
+                    radii,
+                    border_width,
+                    ..
+                } if *radii == [0.0; 4]
+                    && *border_width == 0.0
                     && (f64::from(*x) - chart.trading_marker_start()).abs() <= 0.5 =>
                 {
                     Some((*x, *y, *w, *h))
@@ -6151,14 +6235,27 @@ mod tests {
         assert!(
             trading
                 .iter()
-                .any(|primitive| matches!(primitive, Prim::Text { text, .. } if text == "-12"))
+                .any(|primitive| matches!(primitive, Prim::Text { text, .. } if text == "SHORT"))
+        );
+        assert!(
+            trading
+                .iter()
+                .any(|primitive| matches!(primitive, Prim::Text { text, .. } if text == "12"))
         );
         let hovered_bounds = trading
             .iter()
             .find_map(|primitive| match primitive {
                 Prim::RoundRect {
-                    x, y, w, h, fill, ..
-                } if *fill == body && (*w - bounds.2).abs() <= 0.5 => Some((*x, *y, *w, *h)),
+                    x,
+                    y,
+                    w,
+                    h,
+                    radii,
+                    border_width,
+                    ..
+                } if *radii == [0.0; 4] && *border_width == 0.0 && (*w - bounds.2).abs() <= 0.5 => {
+                    Some((*x, *y, *w, *h))
+                }
                 _ => None,
             })
             .unwrap();
@@ -6269,8 +6366,9 @@ mod tests {
                 ..
             })
         ));
+        assert!(chart.trading_hit_at(20.0, line_y).is_none());
         assert!(matches!(
-            chart.trading_hit_at(20.0, line_y),
+            chart.trading_hit_at(chart.trading_marker_start() + 4.0, line_y),
             Some(TradingHit {
                 kind: TradingHitKind::PositionLine,
                 ..
@@ -6283,36 +6381,14 @@ mod tests {
             frame.panes[0].main[segments.drawings_end..segments.trading_end].to_vec()
         };
         let trading = marker(&mut chart);
-        let line_color = chart.trading_position_color(PositionSide::Long);
-        let body_fill = line_color.solid();
         let surface = chart.trading_chip_background();
+        let role_fill = chart.trading_position_color(PositionSide::Long).solid();
+        let ink = role_fill.contrast_text();
+        let hover_bg =
+            Color::rgba(role_fill.r(), role_fill.g(), role_fill.b(), 204).composite_over(surface);
+        let active_bg =
+            Color::rgba(role_fill.r(), role_fill.g(), role_fill.b(), 166).composite_over(surface);
         let (container_x, container_y, container_w, container_h) = trading
-            .iter()
-            .find_map(|primitive| match primitive {
-                Prim::RoundRect {
-                    x,
-                    y,
-                    w,
-                    h,
-                    fill,
-                    border_width,
-                    ..
-                } if *fill == body_fill
-                    && *border_width == 0.0
-                    && (f64::from(*x) - chart.trading_marker_start()).abs() <= 0.5 =>
-                {
-                    Some((*x, *y, *w, *h))
-                }
-                _ => None,
-            })
-            .expect("solid marker body");
-        // The close cell is integrated at the body's right edge, immediately after the PnL.
-        let close_left = f64::from(container_x + container_w) - chart.trading_close_width();
-        assert!((cancel_x - (close_left + chart.trading_close_width() / 2.0)).abs() <= 0.5);
-        assert!((f64::from(container_x) - chart.trading_marker_start()).abs() <= 0.5);
-        // The value cell is cut hollow between the solid quantity and close cells, leaving one
-        // pixel rails of the line color above and below it at DPR 1.
-        let (hx, hy, hw, hh, hradii) = trading
             .iter()
             .find_map(|primitive| match primitive {
                 Prim::RoundRect {
@@ -6324,33 +6400,60 @@ mod tests {
                     fill,
                     border_width,
                     ..
-                } if *fill == surface && *border_width == 0.0 => Some((*x, *y, *w, *h, *radii)),
+                } if *fill == role_fill
+                    && *border_width == 0.0
+                    && *radii == [0.0; 4]
+                    && (f64::from(*x) - chart.trading_marker_start()).abs() <= 0.5 =>
+                {
+                    Some((*x, *y, *w, *h))
+                }
                 _ => None,
             })
-            .expect("hollow value cell");
-        assert!(hx > container_x);
-        assert_eq!(hy, container_y + 1.0);
-        assert_eq!(hy + hh, container_y + container_h - 1.0);
-        assert_eq!(f64::from(hx + hw), close_left);
-        assert_eq!(hradii, [0.0; 4]);
-        // The TP/SL buttons are separate hollow chips with a one-pixel border in their tokens.
-        for color in [
-            chart.trading_style().take_profit,
-            chart.trading_style().stop_loss,
+            .expect("solid block marker container");
+        // The close cell is integrated at the container's right edge, immediately after PnL.
+        let close_left = f64::from(container_x + container_w) - chart.trading_close_width();
+        assert!((cancel_x - (close_left + chart.trading_close_width() / 2.0)).abs() <= 0.5);
+        assert!((f64::from(container_x) - chart.trading_marker_start()).abs() <= 0.5);
+        // Three full-height 1px vertical `--surface-primary` dividers separate [LONG | qty | PnL | close].
+        let dividers: Vec<_> = trading
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Prim::Rect { rect, color } if *color == surface && rect.w == 1 => Some(*rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dividers.len(), 3);
+        for div in &dividers {
+            assert_eq!(div.y, container_y as i32);
+            assert_eq!(div.y + div.h, (container_y + container_h) as i32);
+        }
+        assert_eq!(dividers.last().unwrap().x, close_left.round() as i32);
+        // The TP/SL buttons are separate square (radius 0) Solid Block controls.
+        let tp_sl_boxes = trading
+            .iter()
+            .filter(|primitive| {
+                matches!(
+                    primitive,
+                    Prim::RoundRect { x, radii, border_width, fill, .. }
+                        if *border_width == 0.0
+                            && *radii == [0.0; 4]
+                            && (*fill == chart.trading_style().take_profit.solid()
+                                || *fill == chart.trading_style().stop_loss.solid())
+                            && *x < container_x
+                )
+            })
+            .count();
+        assert_eq!(tp_sl_boxes, 2);
+
+        for (expected, color) in [
+            ("TP", chart.trading_style().take_profit),
+            ("SL", chart.trading_style().stop_loss),
         ] {
             assert!(trading.iter().any(|primitive| matches!(
                 primitive,
-                Prim::RoundRect { border_width, border_color, fill, .. }
-                    if *border_width == 1.0 && *border_color == color && *fill == surface
+                Prim::Text { text, color: c, weight: 500, .. }
+                    if text == expected && *c == color.contrast_text()
             )));
-        }
-
-        for expected in ["TP", "SL"] {
-            assert!(
-                trading.iter().any(
-                    |primitive| matches!(primitive, Prim::Text { text, .. } if text == expected)
-                )
-            );
         }
         // The close icon is stroked geometry — never a font glyph the host's `font_family`
         // might not carry.
@@ -6358,9 +6461,7 @@ mod tests {
             primitive,
             Prim::Text { text, .. } if matches!(text.as_str(), "×" | "✕" | "↕")
         )));
-        // The close icon is two anti-aliased strokes in the label color on the solid close cell.
-        // Separate triangles and cap discs rendered unevenly across executors.
-        let label = chart.trading_style().label;
+        // The close icon is two anti-aliased strokes in `--text-inverse` (`contrast_text`).
         assert!(
             !trading
                 .iter()
@@ -6375,7 +6476,7 @@ mod tests {
                     point_count: 2,
                     color,
                     ..
-                } if *color == label => Some(*first_point as usize),
+                } if *color == ink => Some(*first_point as usize),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -6390,24 +6491,19 @@ mod tests {
                 );
             }
         }
-        // The solid quantity cell prints regular-weight label text, like the value text.
+        // Role uses Medium weight (500) and quantity Regular weight (400), both in `--text-inverse`.
         assert!(trading.iter().any(|primitive| matches!(
             primitive,
-            Prim::Text { text, weight, color, .. }
-                if text == "12" && *weight == 400 && *color == label
+            Prim::Text { text, weight: 500, color, .. }
+                if text == "LONG" && *color == ink
+        )));
+        assert!(trading.iter().any(|primitive| matches!(
+            primitive,
+            Prim::Text { text, weight: 400, color, .. }
+                if text == "12" && *color == ink
         )));
 
-        // At rest the marker paints exactly its body and the hollow value cell.
-        assert_eq!(
-            trading
-                .iter()
-                .filter(|primitive| matches!(
-                    primitive,
-                    Prim::RoundRect { border_width, .. } if *border_width == 0.0
-                ))
-                .count(),
-            2
-        );
+        // At rest the close cell paints no fill of its own.
         let close_fill = |primitives: &[Prim]| {
             primitives.iter().find_map(|primitive| match primitive {
                 Prim::RoundRect {
@@ -6415,7 +6511,7 @@ mod tests {
                     fill,
                     border_width,
                     ..
-                } if *border_width == 0.0 && (f64::from(*x) - close_left).abs() <= 0.5 => {
+                } if *border_width == 0.0 && (f64::from(*x) - (close_left + 1.0)).abs() <= 0.5 => {
                     Some(*fill)
                 }
                 _ => None,
@@ -6424,11 +6520,10 @@ mod tests {
         assert_eq!(close_fill(&trading), None);
 
         assert!(chart.set_trading_hover(cancel_x, cancel_y));
-        let hover_fill = close_fill(&marker(&mut chart)).expect("hover surface");
+        assert_eq!(close_fill(&marker(&mut chart)), Some(hover_bg));
 
         assert!(chart.set_trading_pressed(cancel_x, cancel_y));
-        let pressed_fill = close_fill(&marker(&mut chart)).expect("pressed surface");
-        assert_ne!(pressed_fill, hover_fill);
+        assert_eq!(close_fill(&marker(&mut chart)), Some(active_bg));
         assert!(chart.clear_trading_pressed());
     }
 
@@ -6603,20 +6698,13 @@ mod tests {
             let mut tooltip = false;
             for primitive in &out {
                 match primitive {
-                    Prim::RoundRect {
-                        x,
-                        y,
-                        w,
-                        h,
-                        border_width,
-                        ..
-                    } if *border_width > 0.0 => {
+                    Prim::RoundRect { x, y, w, h, .. } => {
                         boxes += 1;
                         for edge in [*x, *y, *x + *w, *y + *h] {
                             assert_eq!(
                                 edge.fract(),
                                 0.0,
-                                "bordered box {x},{y} {w}x{h} at ratio {ratio}"
+                                "trading box {x},{y} {w}x{h} at ratio {ratio}"
                             );
                         }
                     }

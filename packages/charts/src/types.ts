@@ -4297,8 +4297,7 @@ export interface trading_style_options {
   buy: string;
   sell: string;
   /** Optional marker and line overrides for working limit and stop-limit orders.
-   * Each defaults to its side color. Text and outlined axis tags keep the
-   * side color even when the marker fill is overridden. */
+   * Each defaults to its side color. */
   buy_limit: string;
   sell_limit: string;
   profit: string;
@@ -4312,9 +4311,6 @@ export interface trading_style_options {
   /** Execution arrow colors; default blue buy and red sell. */
   execution_buy: string;
   execution_sell: string;
-  /** Whether order and position lines run from the pane's left edge; default `true`. When
-   * `false`, each line starts at its leftmost control (the TP/SL buttons or the marker). */
-  extend_lines_left: boolean;
 }
 
 /** First-party, broker-neutral runtime trading state. Live objects are never chart-persisted. */

@@ -2231,7 +2231,7 @@ impl ChartEngine {
                     self.trading_effective_order_price(order),
                 ),
                 color,
-                order.status == crate::OrderStatus::Filled,
+                true,
                 true,
                 false,
             );
@@ -2246,7 +2246,7 @@ impl ChartEngine {
                     stop_price,
                     self.format_trading_price(order.pane_index, order.price_scale, stop_price),
                     color,
-                    false,
+                    true,
                     true,
                     false,
                 );

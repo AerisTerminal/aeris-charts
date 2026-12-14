@@ -1,6 +1,8 @@
 # Die Handelsüberlagerung: Order- und Positionschips, Schaltflächen und Ausführungsmarken.
 buy = Kaufen
 sell = Verkaufen
+long = Long
+short = Short
 market = Market
 limit = Limit
 stop = Stop

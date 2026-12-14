@@ -1,6 +1,8 @@
 # La capa de trading: etiquetas de órdenes y posiciones, botones y marcadores de ejecución.
 buy = Comprar
 sell = Vender
+long = Largo
+short = Corto
 market = Mercado
 limit = Limitada
 stop = Stop

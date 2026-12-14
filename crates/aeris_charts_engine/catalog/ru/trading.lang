@@ -1,6 +1,8 @@
 # The trading overlay: order and position chips, buttons and execution markers.
 buy = Покупка
 sell = Продажа
+long = Лонг
+short = Шорт
 market = Рынок
 limit = Лимит
 stop = Стоп

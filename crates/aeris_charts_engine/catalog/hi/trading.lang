@@ -1,6 +1,8 @@
 # The trading overlay: order and position chips, buttons and execution markers.
 buy = खरीदें
 sell = बेचें
+long = लॉन्ग
+short = शॉर्ट
 market = मार्केट
 limit = लिमिट
 stop = स्टॉप

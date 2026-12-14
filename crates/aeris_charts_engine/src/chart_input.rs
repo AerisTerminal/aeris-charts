@@ -5293,7 +5293,8 @@ mod tests {
     fn a_selected_position_anchor_on_an_order_line_drags_the_drawing_on_both_axes() {
         let (mut chart, y) = chart_with_stop_on_its_entry();
         assert!(chart.set_drawing_tool(Some(DrawingKind::LongPosition), None, None));
-        click(&mut chart, 200.0, y);
+        let place_x = chart.trading_marker_start() + 20.0;
+        click(&mut chart, place_x, y);
         let id = chart.drawings()[0].id;
         chart.set_selected_drawing(Some(id));
         chart.build_frame();
@@ -5317,10 +5318,9 @@ mod tests {
         assert!(chart.take_trading_intents().is_empty());
 
         chart.set_selected_drawing(None);
-        // Left of the position drawing, so neither the drawing nor the order marker's controls
-        // sit under the pointer.
-        let bare_x = ax - 100.0;
-        assert!(bare_x > 0.0 && bare_x < chart.trading_marker_start());
+        // Right of the marker on the partial order rule, away from the moved drawing handle.
+        let bare_x = chart.trading_marker_end() - 12.0;
+        assert!(bare_x > chart.trading_marker_start());
         chart.input_pointer_move(at(bare_x, y), false);
         assert_eq!(
             chart.input_cursor(),
@@ -5332,7 +5332,7 @@ mod tests {
     #[test]
     fn a_stop_on_its_entry_line_is_the_one_the_pointer_hovers_and_drags() {
         let (mut chart, y) = chart_with_stop_on_its_entry();
-        let line_x = 200.0;
+        let line_x = chart.trading_marker_end() - 12.0;
         let chip_x = chart.trading_marker_start() + 4.0;
         assert_eq!(hit_order(&chart, line_x, y).as_deref(), Some("sl-1"));
         assert_eq!(hit_order(&chart, chip_x, y).as_deref(), Some("sl-1"));
@@ -5347,9 +5347,9 @@ mod tests {
             .iter()
             .rev()
             .find_map(|prim| match prim {
-                aeris_charts_render::draw_list::Prim::HLine {
-                    y, x0: 0, color, ..
-                } if *y == row => Some(*color),
+                aeris_charts_render::draw_list::Prim::HLine { y, color, .. } if *y == row => {
+                    Some(*color)
+                }
                 _ => None,
             })
             .expect("order rules at the shared price");
@@ -5430,7 +5430,7 @@ mod tests {
         let y = chart
             .trading_price_coordinate(0, TradingPriceScale::Right, 103.0)
             .unwrap();
-        let x = 200.0;
+        let x = chart.trading_marker_end() - 12.0;
         assert!(
             chart.trading_hit_at(x, y).is_some(),
             "the press is on the line"

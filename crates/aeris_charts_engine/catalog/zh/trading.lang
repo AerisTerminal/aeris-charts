@@ -1,6 +1,8 @@
 # 交易叠加层：订单和持仓标签、按钮及成交标记。
 buy = 买入
 sell = 卖出
+long = 多头
+short = 空头
 market = 市价
 limit = 限价
 stop = 止损

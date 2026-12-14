@@ -1,6 +1,8 @@
 # 트레이딩 오버레이: 주문 및 포지션 칩, 버튼, 체결 표시.
 buy = 매수
 sell = 매도
+long = 롱
+short = 숏
 market = 시장가
 limit = 지정가
 stop = 스톱

@@ -223,6 +223,7 @@ test("trading lines use dedicated hits and render semantic colors through the sh
     return {
       left_line: trading.hit_at(40, target_y),
       chart_width: width,
+      target_y,
       stop_y: window.__main.price_to_coordinate(stop.price),
       dpr: window.devicePixelRatio,
       order: trading.hit_at(window.__marker_x(target.id, target_y), target_y),
@@ -233,8 +234,9 @@ test("trading lines use dedicated hits and render semantic colors through the sh
       exact_axis_controls,
     };
   });
-  // A confirmed protection order is draggable from its complete visible rule, not only the marker.
-  expect(probe.left_line).toMatchObject({ id: "demo-target", kind: "order_line" });
+  // Order and position lines are partial-only: nothing left of the controls answers, while the
+  // marker and rightward rule remain interactive.
+  expect(probe.left_line, "no extended line left of the marker").toBeNull();
   expect(probe.order).toMatchObject({
     object_type: "order",
     id: "demo-target",
@@ -242,7 +244,7 @@ test("trading lines use dedicated hits and render semantic colors through the sh
   });
   expect(probe.position).toMatchObject({ object_type: "position", kind: "position_line" });
   expect(probe.position_start, "order and position rules share one interactive start").toBe(probe.order_start);
-  expect(probe.order_start, "the complete visible rule is interactive, not only its marker").toBeLessThan(40);
+  expect(probe.order_start, "partial rule starts at its marker, not the left edge").toBeGreaterThan(200);
   expect(probe.close).toMatchObject({ object_type: "position", kind: "cancel_button" });
   for (const control of probe.exact_axis_controls) {
     expect(control.hit, `${control.id} close control must remain on its exact price coordinate`).toMatchObject({
@@ -253,8 +255,8 @@ test("trading lines use dedicated hits and render semantic colors through the sh
 
   const url = await page.evaluate(() => window.__chart.take_screenshot().toDataURL("image/png"));
   const image = PNG.sync.read(Buffer.from(url.split(",")[1], "base64"));
-  // Primary blue appears only in trading chrome (buy and take-profit orders).
-  expect(count_near(image, [37, 99, 235]), "take-profit pixels").toBeGreaterThan(100);
+  // Primary blue appears in position and resting buy-limit Solid Block chrome.
+  expect(count_near(image, [37, 99, 235]), "position and buy-limit primary pixels").toBeGreaterThan(100);
   // A resting limit defaults to its side color. Only an explicit override uses the subtle fill.
   expect(count_near(image, [0x08, 0x16, 0x34], 4), "no implicit subtle buy limit").toBeLessThan(100);
   const overridden = await page.evaluate(() => {
@@ -263,21 +265,33 @@ test("trading lines use dedicated hits and render semantic colors through the sh
   });
   expect(count_near(PNG.sync.read(Buffer.from(overridden.split(",")[1], "base64")),
     [0x08, 0x16, 0x34], 4), "explicit subtle buy limit").toBeGreaterThan(100);
-  // Read the stop-loss `--negative` from the stop line's own row: the rule spans the pane, which
-  // bearish candles in the same color crossing that row cannot fake.
+  // Read the stop-loss `--negative` and take-profit `--positive` solid 1px partial rules on their
+  // own rows from marker start to the right edge of the pane (no dashes).
   const pane_px = Math.round(probe.chart_width * probe.dpr);
-  const row_negative = (row) => {
+  const start_px = Math.round(probe.order_start * probe.dpr);
+  const row_color = (row, rgb, from_x, to_x) => {
     let count = 0;
-    for (let x = 0; x < pane_px; x += 1) {
+    for (let x = from_x; x < to_x; x += 1) {
       const offset = (row * image.width + x) * 4;
-      if (Math.abs(image.data[offset] - 247) <= 12 && Math.abs(image.data[offset + 1] - 82) <= 12
-        && Math.abs(image.data[offset + 2] - 95) <= 12) count += 1;
+      if (Math.abs(image.data[offset] - rgb[0]) <= 12 && Math.abs(image.data[offset + 1] - rgb[1]) <= 12
+        && Math.abs(image.data[offset + 2] - rgb[2]) <= 12) count += 1;
     }
     return count;
   };
   const stop_row = Math.floor(probe.stop_y * probe.dpr);
-  const stop_line = Math.max(row_negative(stop_row - 1), row_negative(stop_row), row_negative(stop_row + 1));
-  expect(stop_line, "stop-loss rule pixels").toBeGreaterThan(pane_px * 0.5);
+  const stop_line = Math.max(
+    row_color(stop_row - 1, [247, 82, 95], start_px, pane_px),
+    row_color(stop_row, [247, 82, 95], start_px, pane_px),
+    row_color(stop_row + 1, [247, 82, 95], start_px, pane_px),
+  );
+  expect(stop_line, "stop-loss solid partial rule + marker pixels").toBeGreaterThan((pane_px - start_px) * 0.7);
+  const target_row = Math.floor(probe.target_y * probe.dpr);
+  const target_line = Math.max(
+    row_color(target_row - 1, [8, 153, 129], start_px, pane_px),
+    row_color(target_row, [8, 153, 129], start_px, pane_px),
+    row_color(target_row + 1, [8, 153, 129], start_px, pane_px),
+  );
+  expect(target_line, "take-profit solid partial rule + marker pixels (--positive)").toBeGreaterThan((pane_px - start_px) * 0.7);
 });
 
 for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
@@ -326,38 +340,46 @@ for (const [backend, theme] of [["canvas2d", "light"], ["webgpu", "dark"]]) {
         expect(y).toBeLessThan(image.height / probe.dpr - 5);
         const row = Math.round(y * probe.dpr);
         const expected = colors[index];
+        expect(close).not.toBeNull();
+        // Partial solid line runs rightward from the close cell to the price scale.
+        const line_from = Math.round((close.last + 3) * probe.dpr);
+        const line_to = Math.round((probe.pane - 2) * probe.dpr);
         let pixels = 0;
-        for (let x = 40 * probe.dpr; x < Math.min(220 * probe.dpr, probe.pane * probe.dpr); x += 1) {
+        for (let x = line_from; x < line_to; x += 1) {
           for (let dy = -1; dy <= 1; dy += 1) {
             const offset = ((row + dy) * image.width + x) * 4;
             if (expected.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 8)) pixels++;
           }
         }
-        expect(pixels, `${id} line uses its exact token`).toBeGreaterThan(30);
+        expect(pixels, `${id} partial solid line uses its exact token`).toBeGreaterThan(20);
         if (id.startsWith("limit-")) {
-          const text = id.endsWith("-buy") ? buy : sell;
-          // The order type occupies the hollow cell immediately left of the close button.
-          expect(close).not.toBeNull();
+          // Solid Block fills the entire marker container with the role/override color and paints
+          // contrasting text (`--text-inverse` white on dark/saturated fills, black on light overrides).
+          const ink = override && theme === "light" ? [0, 0, 0] : [255, 255, 255];
           const right = close.first * probe.dpr;
-          let middle_text_pixels = 0;
-          for (let x = Math.round(right - 70 * probe.dpr); x < right - 6 * probe.dpr; x += 1) {
+          let fill_pixels = 0;
+          let text_pixels = 0;
+          for (let x = Math.round(right - 140 * probe.dpr); x < right - 4 * probe.dpr; x += 1) {
             for (let dy = -7 * probe.dpr; dy <= 7 * probe.dpr; dy += 1) {
               const offset = ((row + Math.round(dy)) * image.width + x) * 4;
-              if (text.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 8)) {
-                middle_text_pixels++;
+              if (expected.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 10)) {
+                fill_pixels++;
+              }
+              if (ink.every((channel, i) => Math.abs(image.data[offset + i] - channel) <= 16)) {
+                text_pixels++;
               }
             }
           }
-          expect(middle_text_pixels, `${id} order type uses its expected text color (override=${override})`).toBeGreaterThan(5);
+          expect(fill_pixels, `${id} solid block fill uses its token (override=${override})`).toBeGreaterThan(200);
+          expect(text_pixels, `${id} solid block text uses contrasting ink (override=${override})`).toBeGreaterThan(10);
         }
       }
     }
   });
 }
 
-test("lines can start at their marker instead of the pane edge", async ({ page }) => {
-  await open_trading_demo(page, "canvas2d", "&tradingLines=marker");
-  expect(await page.evaluate(() => window.__demo_catalogs.lab.active_ids())).toContain("trading-lines-from-marker");
+test("order and position lines are partial-only and start at their controls", async ({ page }) => {
+  await open_trading_demo(page, "canvas2d");
   const probe = await page.evaluate(() => {
     const trading = window.__chart.trading();
     const target = trading.state().orders.find((order) => order.id === "demo-target");
@@ -370,28 +392,26 @@ test("lines can start at their marker instead of the pane edge", async ({ page }
       }
     }
     const marker = trading.hit_at(window.__marker_x(target.id, y), y);
-    // The lab's activate toggles: a second call runs the card's cleanup.
-    window.__demo_catalogs.lab.activate("trading-lines-from-marker");
-    const restored_y = window.__main.price_to_coordinate(target.price);
-    return { start, marker, restored: trading.hit_at(40, restored_y) };
+    return { start, marker, left_edge: trading.hit_at(40, y) };
   });
-  expect(probe.start, "the rule no longer reaches the left edge").toBeGreaterThan(200);
+  expect(probe.start, "the rule starts at its marker, not the left edge").toBeGreaterThan(200);
   expect(probe.marker).toMatchObject({ id: "demo-target", kind: "order_line" });
-  expect(probe.restored, "turning the card off restores the full rule").toMatchObject({ id: "demo-target", kind: "order_line" });
+  expect(probe.left_edge, "nothing left of the controls answers").toBeNull();
 });
 
 test("trading-line hover and drag apply the engine cursor", async ({ page }) => {
   await open_trading_demo(page);
-  const y = await page.evaluate(() => {
+  const { x, y } = await page.evaluate(() => {
     const order = window.__chart.trading().state().orders.find((entry) => entry.id === "demo-target");
-    return window.__main.price_to_coordinate(order.price);
+    const coord = window.__main.price_to_coordinate(order.price);
+    return { x: window.__marker_x(order.id, coord), y: coord };
   });
   const overlay = page.locator("#chart_container canvas:last-of-type");
   const box = await overlay.boundingBox();
-  await page.mouse.move(box.x + 40, box.y + y);
+  await page.mouse.move(box.x + x, box.y + y);
   expect(await overlay.evaluate((element) => element.style.cursor)).toBe("grab");
   await page.mouse.down();
-  await page.mouse.move(box.x + 40, box.y + y - 20);
+  await page.mouse.move(box.x + x, box.y + y - 20);
   expect(await overlay.evaluate((element) => element.style.cursor)).toBe("grabbing");
   await page.mouse.up();
 });
@@ -741,7 +761,7 @@ test("dedicated entry TP and SL buttons create fixed-role protection", async ({ 
       },
     };
   });
-  expect(probe.hits.empty_left).toMatchObject({ id: "buy-limit", kind: "order_line" });
+  expect(probe.hits.empty_left, "partial order line does not extend to the left edge").toBeNull();
   expect(probe.hits.marker).toMatchObject({ id: "buy-limit", kind: "order_line" });
   expect(probe.hits.cancel).toMatchObject({ id: "buy-limit", kind: "cancel_button" });
 
@@ -875,7 +895,7 @@ for (const backend of ["canvas2d", "webgpu"]) {
         close: trading.hit_at(window.__close_x("position-only", entry_y), entry_y),
       };
     });
-    expect(probe.left_line).toMatchObject({ id: "position-only", kind: "position_line" });
+    expect(probe.left_line, "partial position line does not extend left of its controls").toBeNull();
     expect(probe.marker).toMatchObject({ id: "position-only", kind: "position_line" });
     expect(probe.close).toMatchObject({ id: "position-only", kind: "cancel_button" });
 

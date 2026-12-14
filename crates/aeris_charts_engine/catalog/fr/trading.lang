@@ -1,6 +1,8 @@
 # La surcouche de trading : pastilles d'ordres et de positions, boutons et marqueurs d'exécution.
 buy = Achat
 sell = Vente
+long = Long
+short = Short
 market = Marché
 limit = Limite
 stop = Stop

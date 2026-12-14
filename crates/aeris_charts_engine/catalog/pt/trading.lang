@@ -1,6 +1,8 @@
 # A sobreposição de negociação: chips de ordens e posições, botões e marcadores de execução.
 buy = Compra
 sell = Venda
+long = Long
+short = Short
 market = Mercado
 limit = Limitada
 stop = Stop
