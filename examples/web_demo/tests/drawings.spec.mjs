@@ -1366,6 +1366,38 @@ test("Ctrl magnets an anchor drag to a bar's OHLC (and never straightens)", asyn
   expect(points[1].price).not.toBeCloseTo(points[0].price, 6);
 });
 
+for (const backend of ["canvas2d", "webgpu"]) {
+  test(`horizontal trend stays on the pointer bar after an off-center drag (${backend})`, async ({ page }) => {
+    await goto_fixture(page, backend);
+    await page.evaluate(() => window.__chart.time_scale().set_visible_logical_range({ from: 350, to: 368 }));
+    await settle_frames(page);
+    const { l0, l1, p_mid } = await anchor_spots(page);
+    const left = await spot(page, l0, p_mid);
+    const right = await spot(page, l1, p_mid);
+    await page.evaluate(() => window.__chart.set_drawing_tool("trend_line"));
+    await page.mouse.click(right.x, right.y);
+    await page.keyboard.down("Shift");
+    await page.mouse.click(left.x, left.y + 45);
+    await page.keyboard.up("Shift");
+    await settle_frames(page);
+    const line = (await drawings(page))[0];
+    expect(line.points[1].logical).toBe(l0);
+    expect(line.points[1].price).toBe(line.points[0].price);
+    const start = await spot(page, l0, line.points[1].price);
+    await page.mouse.click((start.x + right.x) / 2, start.y);
+    await page.mouse.move(start.x + 4, start.y);
+    await page.mouse.down();
+    const spacing = await bar_spacing(page);
+    for (const offset of [1, 2, 1]) {
+      await page.mouse.move(start.x + (offset - 0.5) * spacing + 2, start.y);
+      await settle_frames(page);
+      expect((await drawings(page))[0].points[1].logical).toBe(l0 + offset);
+    }
+    await page.mouse.up();
+    expect((await drawings(page))[0].points[1].logical).toBe(l0 + 1);
+  });
+}
+
 test("Shift straightens a trend anchor drag to 45°", async ({ page }) => {
   await goto_fixture(page);
   const s = await anchor_spots(page);
@@ -1399,6 +1431,7 @@ test("Shift straightens a trend anchor drag to 45°", async ({ page }) => {
   await page.mouse.up();
   await page.keyboard.up("Shift");
   points = (await drawings(page))[0].points;
+  expect(Number.isInteger(points[1].logical)).toBe(true);
   const pa = {
     x: await x_of(page, points[0].logical),
     y: await page.evaluate((p) => window.__main.price_to_coordinate(p), points[0].price),

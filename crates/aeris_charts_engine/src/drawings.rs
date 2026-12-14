@@ -3556,8 +3556,8 @@ impl ChartEngine {
     }
 
     /// Reference-informed straighten behavior (Shift held): recompute the dragged anchor of a two-anchor tool
-    /// so the segment from the FIXED anchor snaps to the nearest 0°/45°/90° direction at the
-    /// dragged pixel distance; a rectangle instead becomes a square (the larger dragged side
+    /// so the segment from the fixed anchor snaps to the nearest 0°/45°/90° direction without
+    /// pushing its endpoint off the bar grid. A rectangle becomes a square (the larger dragged side
     /// wins, the drag quadrant's signs kept). Angles are visual, so the math runs in media-px
     /// space (screen coordinates, y down — the 45° snap set is symmetric). One-anchor kinds
     /// pass through (already straight). `None` when either anchor fails to convert.
@@ -3574,15 +3574,31 @@ impl ChartEngine {
         let (mut vx, mut vy) = (dx - fx, dy - fy);
         match kind.spec().straighten {
             DrawingStraightenMode::Segment45 => {
-                let distance = vx.hypot(vy);
-                if distance == 0.0 {
-                    return Some(dragged);
+                // Split octants at tan(22.5°). Preserving radial distance here would
+                // turn a whole bar back into a fractional one, even for horizontal lines.
+                let cutoff = std::f64::consts::SQRT_2 - 1.0;
+                if vy.abs() <= vx.abs() * cutoff {
+                    return Some(DrawingPoint {
+                        price: fixed.price,
+                        ..dragged
+                    });
                 }
-                let angle = vy.atan2(vx);
-                let snapped =
-                    (angle / std::f64::consts::FRAC_PI_4).round() * std::f64::consts::FRAC_PI_4;
-                vx = distance * snapped.cos();
-                vy = distance * snapped.sin();
+                if vx.abs() <= vy.abs() * cutoff {
+                    return Some(DrawingPoint {
+                        logical: fixed.logical,
+                        ..dragged
+                    });
+                }
+                let diagonal = self.drawing_from_px_for(
+                    pane_index,
+                    price_scale,
+                    dx,
+                    fy + vx.abs().copysign(vy),
+                )?;
+                return Some(DrawingPoint {
+                    price: diagonal.price,
+                    ..dragged
+                });
             }
             DrawingStraightenMode::Square => {
                 let side = vx.abs().max(vy.abs());
@@ -7198,9 +7214,15 @@ impl ChartEngine {
                         DrawingMovementAxis::Both => snapped,
                     };
                 }
-                let anchor_x = start_px.get(index).map_or(x, |&(px, _)| px + dx);
+                // A handle can be grabbed several pixels from its center. Use the
+                // pointer's slot so it crosses bar boundaries with the crosshair.
+                let snap_x = if kind.spec().movement_axis == DrawingMovementAxis::VerticalOnly {
+                    start_px[index].0
+                } else {
+                    x
+                };
                 point =
-                    self.grid_snap_point(kind, pane, price_scale, anchor_x, point, magnet_engaged);
+                    self.grid_snap_point(kind, pane, price_scale, snap_x, point, magnet_engaged);
                 // Shift-straightening is an explicit geometric constraint, so it runs after the
                 // bar snap and keeps its exact angle/square.
                 if modifiers.straighten && points.len() == 2 {
@@ -7240,7 +7262,12 @@ impl ChartEngine {
                     let Some(mut point) = convert(index, dx, dy) else {
                         return;
                     };
-                    point.logical = slot.logical + time_steps;
+                    point.logical = if kind == DrawingKind::VerticalLine && dx != 0.0 {
+                        // At tight zoom the hit area can span several bars.
+                        self.snapped_crosshair_index(x) as f64
+                    } else {
+                        slot.logical + time_steps
+                    };
                     if snap_time_to_data {
                         let Some(snapped) = self.snap_drawing_time_to_data(point) else {
                             return;

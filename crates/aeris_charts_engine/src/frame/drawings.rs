@@ -1372,6 +1372,10 @@ impl ChartEngine {
                 self.build_annotation_prims(drawing, px, color, vpr, out, points);
             }
             DrawingBodyGeometry::Segment { a, b } => {
+                // The wick and crosshair use the rounded bitmap column. Round only
+                // the final endpoints, after resolving extensions in media precision.
+                let a = (a.0.round(), a.1);
+                let b = (b.0.round(), b.1);
                 let cutout = self.line_text_cutout(drawing, px, pane_w_px, vpr, a, b);
                 for (from, to) in cut_segment(a, b, cutout) {
                     push_segment(from, to, drawing, color, vpr, out, points);

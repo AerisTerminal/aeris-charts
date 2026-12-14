@@ -583,6 +583,45 @@ fn drawings_step_by_price_ticks_vertically_like_bars_horizontally() {
 }
 
 #[test]
+fn vertical_line_grabbed_in_neighboring_slot_follows_pointer() {
+    let mut chart = settled_chart();
+    chart.time_scale.set_bar_spacing(4.0);
+    let id = chart
+        .add_drawing(
+            DrawingKind::VerticalLine,
+            0,
+            vec![DrawingPoint {
+                logical: 4.0,
+                price: 11.0,
+            }],
+            None,
+        )
+        .unwrap();
+    let grab = x_at(&chart, 4.0) + 3.0;
+    assert_eq!(chart.snapped_crosshair_index(grab), 5);
+    assert!(chart.drawing_drag_start_at(grab, 250.0));
+    chart.drawing_drag_to(x_at(&chart, 7.0), 250.0, DrawingModifiers::default());
+    chart.drawing_drag_end();
+    assert_eq!(chart.drawing(id).unwrap().points[0].logical, 7.0);
+}
+
+#[test]
+fn off_center_handle_drag_changes_bars_with_the_crosshair() {
+    let mut chart = settled_chart();
+    let id = add_trend(&mut chart);
+    chart.set_selected_drawing(Some(id));
+    let (x, y) = chart.drawing_point_to_coordinate(id, 0).unwrap();
+    assert!(chart.drawing_drag_start_at(x + 3.0, y));
+    for logical in [3.0, 4.0, 3.0, 2.0] {
+        let cursor = x_at(&chart, logical) - chart.bar_spacing() / 2.0 + 1.0;
+        chart.drawing_drag_to(cursor, y, DrawingModifiers::default());
+        assert_eq!(chart.snapped_crosshair_index(cursor) as f64, logical);
+        assert_eq!(chart.drawing(id).unwrap().points[0].logical, logical);
+    }
+    chart.drawing_drag_end();
+}
+
+#[test]
 fn drawings_move_bar_by_bar_horizontally_and_land_prices_on_the_scale_tick() {
     let mut chart = settled_chart();
     let bar = chart.bar_spacing();
@@ -3485,6 +3524,10 @@ fn straighten_snaps_a_trend_anchor_drag_to_0_45_90() {
     chart.drawing_drag_to(x2 + 60.0, y1 + 6.0, STRAIGHTEN);
     chart.drawing_drag_end();
     let points = &chart.drawing(id).unwrap().points;
+    assert_eq!(
+        points[1].logical,
+        chart.snapped_crosshair_index(x2 + 60.0) as f64
+    );
     assert!(
         (points[0].price - points[1].price).abs() < 1e-6,
         "near-horizontal drag straightens to horizontal: {points:?}"
@@ -3509,6 +3552,7 @@ fn straighten_snaps_a_trend_anchor_drag_to_0_45_90() {
     chart.drawing_drag_to(x1 + 4.0 * spacing, y1 - 3.6 * spacing, STRAIGHTEN);
     chart.drawing_drag_end();
     let drawing = chart.drawing(id).unwrap();
+    assert_eq!(drawing.points[1].logical, 6.0);
     let (ax, ay) = chart.drawing_to_px(0, drawing.points[0]).unwrap();
     let (bx, by) = chart.drawing_to_px(0, drawing.points[1]).unwrap();
     assert!(

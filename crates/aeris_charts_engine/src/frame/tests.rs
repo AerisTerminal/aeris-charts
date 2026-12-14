@@ -14083,6 +14083,7 @@ fn drawing_hover_and_drag_suppress_the_visual_crosshair_but_creation_keeps_it() 
 
 #[test]
 fn crosshair_column_contains_the_wick_column_at_any_dpr() {
+    use crate::drawings::{DrawingKind, DrawingPoint};
     // The vertical crosshair must land exactly on the hovered candle's wick at every device
     // pixel ratio — including sub-1 browser zoom (75%/80%), where floor(dpr) = 0 once
     // collapsed the wick one column left of the crosshair.
@@ -14105,6 +14106,23 @@ fn crosshair_column_contains_the_wick_column_at_any_dpr() {
             .unwrap();
         let idx = 10i64;
         let x_css = chart.time_scale.index_to_coordinate(idx);
+        chart
+            .add_drawing(
+                DrawingKind::TrendLine,
+                0,
+                vec![
+                    DrawingPoint {
+                        logical: idx as f64,
+                        price: 100.0,
+                    },
+                    DrawingPoint {
+                        logical: 14.0,
+                        price: 100.0,
+                    },
+                ],
+                Some(r##"{"color":"#ff00ff"}"##),
+            )
+            .unwrap();
         chart.crosshair = Some((x_css, 250.0));
         let frame = chart.build_frame();
         let (cross_x, cross_w) = frame.panes[0]
@@ -14115,6 +14133,14 @@ fn crosshair_column_contains_the_wick_column_at_any_dpr() {
                 _ => None,
             })
             .expect("crosshair vertical line");
+        let pane = &frame.panes[0];
+        let endpoint = pane.main.iter().find_map(|prim| match prim {
+            Prim::Polyline {
+                first_point, color, ..
+            } if *color == Color::rgb(255, 0, 255) => Some(pane.points[*first_point as usize][0]),
+            _ => None,
+        });
+        assert_eq!(endpoint, Some(cross_x as f32), "dpr {dpr}");
         // The target bar's wick: the narrow rect columns nearest the bar's device center.
         let center_dev = (x_css * dpr).round() as i32;
         let wicks: Vec<aeris_charts_render::draw_list::IRect> = frame.panes[0]
