@@ -2015,7 +2015,9 @@ keep their exact shape), the magnet's chosen bar and OHLC price win over the slo
 an endpoint follows the pointer's bar even when grabbed off center. Shift-straightened segments
 keep the pointer's snapped bar for horizontal and diagonal lines, deriving the diagonal price
 from the horizontal distance. Vertical segments keep the fixed bar. The frame rounds segment
-endpoint X coordinates to the same device columns as wicks and crosshairs. Keyboard nudges step
+endpoint X coordinates to the same device columns as wicks and crosshairs. A horizontal
+segment with a plain right end includes that whole column in its half-open stroke span.
+Arrowheads, circles, and label gaps keep their geometric positions. Keyboard nudges step
 one bar (ten with Shift) horizontally and pixels vertically, but at least one tick. Every catalog tool defaults to a 1 px line except the 4 px brush and the 22 px highlighter.
 Placement tools are one-shot and disarm after a commit; freehand tools (brush, highlighter) stay
 armed so strokes follow one another until Escape or a secondary click disarms them. A secondary

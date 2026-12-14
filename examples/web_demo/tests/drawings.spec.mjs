@@ -1367,6 +1367,43 @@ test("Ctrl magnets an anchor drag to a bar's OHLC (and never straightens)", asyn
 });
 
 for (const backend of ["canvas2d", "webgpu"]) {
+  test(`horizontal trend paints both anchor columns in either direction (${backend})`, async ({ page }) => {
+    await goto_fixture(page, backend);
+    await page.evaluate(() => window.__chart.time_scale().set_visible_logical_range({ from: 350, to: 355 }));
+    await settle_frames(page);
+    const { l0, l1 } = await anchor_spots(page);
+    const left = Math.round(await x_of(page, l0) * PR);
+    const right = Math.round(await x_of(page, l1) * PR);
+    // Idle drawings sit behind price bars. Keep the strokes clear of the candles.
+    await page.evaluate(({ l0, l1 }) => {
+      for (const [start, end, y] of [[l0, l1, 45], [l1, l0, 625]]) {
+        const price = window.__main.coordinate_to_price(y);
+        window.__chart.add_drawing("trend_line", [
+          { logical: start, price }, { logical: end, price },
+        ], { color: "#ff00ff", width: 2 });
+      }
+    }, { l0, l1 });
+    await settle_frames(page);
+    // Read the presented surface. The chart screenshot API replays WebGPU via Canvas2D.
+    const png = PNG.sync.read(await page.screenshot());
+    for (const center of [left, right]) {
+      // In this fixture only the wick extends beyond the body in the center column.
+      const candlePixels = (x) => {
+        let count = 0;
+        for (let row = 100; row < 900; row++) {
+          const o = (row * png.width + x) * 4;
+          if (Math.abs(png.data[o] - png.data[o + 1]) > 45) count++;
+        }
+        return count;
+      };
+      expect(candlePixels(center)).toBeGreaterThan(Math.max(candlePixels(center - 1), candlePixels(center + 1)));
+    }
+    for (const y of [45, 625]) {
+      const painted = (x) => count_color(crop_around(png, x + 0.5, y * PR, 1, 8), [255, 0, 255], 60) > 0;
+      expect([left - 1, left, right, right + 1].map(painted)).toEqual([false, true, true, false]);
+    }
+  });
+
   test(`horizontal trend stays on the pointer bar after an off-center drag (${backend})`, async ({ page }) => {
     await goto_fixture(page, backend);
     await page.evaluate(() => window.__chart.time_scale().set_visible_logical_range({ from: 350, to: 368 }));

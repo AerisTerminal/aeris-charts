@@ -14137,7 +14137,12 @@ fn crosshair_column_contains_the_wick_column_at_any_dpr() {
         let endpoint = pane.main.iter().find_map(|prim| match prim {
             Prim::Polyline {
                 first_point, color, ..
-            } if *color == Color::rgb(255, 0, 255) => Some(pane.points[*first_point as usize][0]),
+            } if *color == Color::rgb(255, 0, 255) => {
+                let right = pane.points[*first_point as usize + 1][0];
+                let right_column = (chart.time_scale.index_to_coordinate(14) * dpr).round();
+                assert_eq!(right, right_column as f32 + 1.0);
+                Some(pane.points[*first_point as usize][0])
+            }
             _ => None,
         });
         assert_eq!(endpoint, Some(cross_x as f32), "dpr {dpr}");

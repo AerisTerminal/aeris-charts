@@ -1377,7 +1377,22 @@ impl ChartEngine {
                 let a = (a.0.round(), a.1);
                 let b = (b.0.round(), b.1);
                 let cutout = self.line_text_cutout(drawing, px, pane_w_px, vpr, a, b);
-                for (from, to) in cut_segment(a, b, cutout) {
+                for (mut from, mut to) in cut_segment(a, b, cutout) {
+                    // A horizontal butt stroke covers [left, right). Include the
+                    // right anchor's pixel without extending a label gap or cap.
+                    if a.1 == b.1 && from.0 != to.0 {
+                        let (right, anchor, cap) = if a.0 > b.0 {
+                            (&mut from, a, drawing.stroke_start)
+                        } else {
+                            (&mut to, b, drawing.stroke_end)
+                        };
+                        if *right == anchor
+                            && cap == crate::DrawingLineCap::None
+                            && (0.0..f64::from(pane_w_px)).contains(&right.0)
+                        {
+                            right.0 += 1.0;
+                        }
+                    }
                     push_segment(from, to, drawing, color, vpr, out, points);
                 }
                 push_drawing_cap(
