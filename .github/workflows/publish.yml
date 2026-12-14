@@ -3,6 +3,10 @@ name: Publish
 on:
   push:
     tags: ["v*"]
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types: [completed]
 
 env:
   CARGO_TERM_COLOR: always
@@ -10,44 +14,89 @@ env:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
   id-token: write
 
 concurrency:
-  group: publish-${{ github.ref }}
+  group: publish-npm
   cancel-in-progress: false
 
 jobs:
   package:
     name: npm publish
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
           fetch-depth: 0
+      - name: Check release status
+        id: release
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          version=$(node -e "process.stdout.write(require('./packages/charts/package.json').version)")
+          tag="v${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sha=${RELEASE_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            if [[ "$GITHUB_REF_NAME" != "$tag" ]]; then
+              echo "tag ${GITHUB_REF_NAME} does not match package ${tag}" >&2
+              exit 1
+            fi
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "Tag ${tag} already exists; skipping auto-publish."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if npm view "@aeristerminal/aeris-charts@${version}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "@aeristerminal/aeris-charts@${version} is already published on npm; skipping auto-publish."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "New unpublished version ${version} detected on main after CI success; proceeding to publish."
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@master
+        if: steps.release.outputs.should_publish == 'true'
         with:
           toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        if: steps.release.outputs.should_publish == 'true'
       - uses: actions/setup-node@v7
+        if: steps.release.outputs.should_publish == 'true'
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           scope: "@aeristerminal"
       - name: Install wasm-pack
+        if: steps.release.outputs.should_publish == 'true'
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
       - name: Install package deps
+        if: steps.release.outputs.should_publish == 'true'
         working-directory: packages/charts
         run: npm ci
-      - name: Verify tag matches package version
-        working-directory: packages/charts
-        run: node -e "const p=require('./package.json');if(process.env.GITHUB_REF_NAME !== 'v'+p.version)throw new Error('tag '+process.env.GITHUB_REF_NAME+' does not match package v'+p.version)"
       - name: Verify source passed CI
+        if: steps.release.outputs.should_publish == 'true'
         shell: bash
         run: |
           validated=""
-          for sha in $(git rev-list "$GITHUB_SHA"); do
+          for sha in $(git rev-list "$RELEASE_SHA"); do
             count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f head_sha="$sha" -f status=success -f per_page=1 --jq '.total_count')
             if [[ "$count" -gt 0 ]]; then
               validated="$sha"
@@ -58,7 +107,7 @@ jobs:
             echo "No successful CI run found for the release source or its ancestors" >&2
             exit 1
           fi
-          unexpected=$(git diff --name-only "$validated" "$GITHUB_SHA" | grep -Ev '^(\.github/workflows/|packages/charts/scripts/release_gate_guard\.mjs$)' || true)
+          unexpected=$(git diff --name-only "$validated" "$RELEASE_SHA" | grep -Ev '^(\.github/workflows/|packages/charts/scripts/release_gate_guard\.mjs$)' || true)
           if [[ -n "$unexpected" ]]; then
             echo "Release contains unvalidated source changes:" >&2
             echo "$unexpected" >&2
@@ -66,10 +115,25 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
       - name: Publish latest (prepublishOnly rebuilds + pack-smokes first)
+        if: steps.release.outputs.should_publish == 'true'
         working-directory: packages/charts
         # Trusted publishing authenticates through the id-token permission. NPM_TOKEN is only needed
         # until the npm trusted publisher is configured for this workflow.
         run: npm publish --provenance --access public --tag latest
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Create and push release tag
+        if: steps.release.outputs.should_publish == 'true' && github.event_name == 'workflow_run'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/${RELEASE_TAG}" \
+              -f sha="${RELEASE_SHA}"
+          fi

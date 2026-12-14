@@ -33,8 +33,10 @@ function verify(ciSource, publishSource) {
     "SSR imports of both React entries must block CI");
   assert.match(publishSource, /tags: \["v\*"\]/,
     "version tags must trigger publication");
-  assert.match(publishSource, /actions: read[\s\S]*contents: read[\s\S]*id-token: write/,
-    "publication must be able to verify CI, read the release source, and mint an npm OIDC token");
+  assert.match(publishSource, /workflow_run:[\s\S]*workflows: \["CI"\][\s\S]*branches: \[main\]/,
+    "successful CI runs on main must trigger automatic publication");
+  assert.match(publishSource, /actions: read[\s\S]*contents: write[\s\S]*id-token: write/,
+    "publication must be able to verify CI, push release tags, and mint an npm OIDC token");
   assert.match(publishSource, /registry-url: https:\/\/registry\.npmjs\.org/,
     "the browser package must publish to the public npm registry so installs need no configuration");
   assert.match(publishSource, /scope: "@aeristerminal"/,
@@ -74,8 +76,9 @@ for (const [brokenCi, brokenPublish] of [
   [ci.replace("AERIS_CHARTS_PERF_STRICT: \"1\"", "AERIS_CHARTS_PERF_STRICT: \"0\""), publish],
   [ci.replace("node benchmarks/benchmark.mjs size", "node benchmarks/benchmark.mjs test"), publish],
   [ci.replace("id: portable-browser-suite", "id: portable-browser-suite\n        continue-on-error: true"), publish],
+  [ci, publish.replace('workflows: ["CI"]', 'workflows: ["Other"]')],
   [ci, publish.replace("actions/workflows/ci.yml/runs", "actions/workflows/missing.yml/runs")],
-  [ci, publish.replace("https://registry.npmjs.org", "https://npm.pkg.github.com")],
+  [ci, publish.replaceAll("https://registry.npmjs.org", "https://npm.pkg.github.com")],
   [ci, publish.replace("id-token: write", "id-token: none")],
   [ci, publish.replace("npm publish --provenance --access public --tag latest", "npm publish")],
 ]) {

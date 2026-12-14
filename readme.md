@@ -73,9 +73,9 @@ Families that both builds contain behave identically. Creating a complete-only f
 standard build throws an `AerisChartsError` with code `complete_build_required` that names the
 `/complete` entry. Use one build per page, because each build loads its own WebAssembly module.
 
-Version tags publish automatically, with npm provenance, when the tag matches
-`packages/charts/package.json` exactly
-(for example, package version `0.9.0` is released from tag `v0.9.0`).
+Bumping the version in `packages/charts/package.json` on `main` publishes automatically, with npm
+provenance, once `CI` passes and creates the matching `v<version>` tag (manual `v*` tags matching
+`packages/charts/package.json` also trigger publication).
 
 Create a chart with the asynchronous camel-case API:
 
