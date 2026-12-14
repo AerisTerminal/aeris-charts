@@ -5945,6 +5945,76 @@ mod tests {
     }
 
     #[test]
+    fn empty_footprint_with_history_series_autoscales_and_draws_placeholders() {
+        let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+        let times = [0.0, 60.0, 120.0, 180.0];
+        let whitespace = [f64::NAN; 4];
+        chart
+            .set_series_data(
+                0,
+                &times,
+                &whitespace,
+                &whitespace,
+                &whitespace,
+                &whitespace,
+            )
+            .unwrap();
+        chart.convert_series_kind(0, SeriesKind::Candlestick);
+
+        let history = chart.add_series(SeriesKind::Candlestick);
+        chart
+            .set_series_data(
+                history,
+                &times,
+                &[100.0; 4],
+                &[103.0; 4],
+                &[99.0; 4],
+                &[102.0; 4],
+            )
+            .unwrap();
+        chart.set_series_visible(history, false);
+        chart.set_series_price_scale(history, crate::PriceScaleTarget::Overlay);
+
+        let footprint = chart
+            .add_footprint_series(FootprintSeriesOptions {
+                aggregation: FootprintAggregationOptions {
+                    tick_size: 1.0,
+                    ticks_per_row: 1,
+                    bars: FootprintBarAggregation::Time {
+                        interval_micros: 60_000_000,
+                        anchor_micros: 0,
+                    },
+                    ..FootprintAggregationOptions::default()
+                },
+                visual: FootprintVisualOptions {
+                    font_size: 9.0,
+                    ..FootprintVisualOptions::default()
+                },
+            })
+            .unwrap();
+        chart
+            .set_footprint_history_series(footprint, Some(history))
+            .unwrap();
+        chart.time_scale.set_width(800.0);
+        chart.fit_content();
+        chart.set_bar_spacing(120.0);
+
+        let frame = chart.build_frame();
+        assert_eq!(chart.series_base_value(footprint, 0), Some(102.0));
+        let (min, max) = chart
+            .price_scale_visible_range_for(0, crate::PriceScaleTarget::Right)
+            .expect("empty footprint with history autoscales the right price axis");
+        assert!(min < 99.0 && max > 103.0, "unexpected range ({min}, {max})");
+        let segment = chart
+            .frame_series_segments(0)
+            .iter()
+            .find(|segment| segment.series_id == Some(footprint))
+            .map(|segment| segment.start..segment.end)
+            .expect("footprint draws placeholder clusters without own trades");
+        assert!(!frame.panes[0].main[segment].is_empty());
+    }
+
+    #[test]
     fn footprint_histogram_rows_grow_with_volume_on_one_baseline() {
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
         let visual = FootprintVisualOptions {

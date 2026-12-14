@@ -800,7 +800,9 @@ impl ChartEngine {
     /// plot list never contains them, so its first-value search lands on a real bar). A custom
     /// series' rows are time-only, so its first value is the host-recorded frame value (the
     /// plugin's `priceValueBuilder` current value of the first visible non-whitespace item —
-    /// reference `firstValue` reads the custom plot row's Close slot).
+    /// reference `firstValue` reads the custom plot row's Close slot). A footprint series without
+    /// own bars falls back to its linked OHLC history series so autoscale and placeholder clusters
+    /// stay live before the first print arrives.
     pub(crate) fn series_base_value(&self, id: SeriesId, visible_from: i64) -> Option<f64> {
         let series = self.series_entry(id)?;
         if series.kind == SeriesKind::Custom {
@@ -809,6 +811,15 @@ impl ChartEngine {
                 .first_value
                 .filter(|value| value.is_finite());
         }
+        if let Some(value) = self.plot_base_value(id, visible_from) {
+            return Some(value);
+        }
+        let history = self.footprint_history_series(id)?;
+        let offset = i64::from(self.series_entry(history)?.bar_offset);
+        self.plot_base_value(history, visible_from.saturating_sub(offset))
+    }
+
+    fn plot_base_value(&self, id: SeriesId, visible_from: i64) -> Option<f64> {
         let plot = self.data.plot(id);
         let row = self
             .comparison_anchor
