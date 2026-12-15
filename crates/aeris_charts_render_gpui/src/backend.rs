@@ -611,7 +611,7 @@ impl GpuiChartRenderer {
         window: &mut Window,
         cx: &mut App,
     ) -> GpuiFrameMetrics {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         self.shaped_text.reset_counters();
         self.images.prepared_bytes = 0;
         frame.metrics.reset_submission();

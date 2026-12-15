@@ -6,7 +6,8 @@
 //! [`ChartCursor`] onto one GPUI cursor. Every GPUI chart host uses it unchanged, so a host binds
 //! listeners with one call each and never re-implements chart routing.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use aeris_charts_engine::{
     CHART_KEY_BINDINGS, ChartCursor, ChartEngine, ChartKey, DrawingTextEditKey, InputModifiers,
