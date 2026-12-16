@@ -173,7 +173,6 @@ dependencies = [
  "sha2",
  "smallvec",
  "tiny-skia",
- "web-time",
 ]
 
 [[package]]

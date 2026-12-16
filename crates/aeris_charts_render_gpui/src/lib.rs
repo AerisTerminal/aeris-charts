@@ -325,7 +325,7 @@ impl GpuiChartRenderer {
     /// fixtures and diagnostics that need one primitive list rendered exactly as given — notably
     /// the pixel-parity harness, which must compare the *same* prim list across backends.
     pub fn plan_prims(&mut self, prims: &[Prim], points: &[[f32; 2]]) -> GpuiFrameMetrics {
-        let started = web_time::Instant::now();
+        let started = std::time::Instant::now();
         let mut metrics = GpuiFrameMetrics::default();
         self.plan.clear();
         self.text.reset_counters();
@@ -353,7 +353,7 @@ impl GpuiChartRenderer {
         scale_factor: f32,
     ) -> Result<GpuiFrameMetrics, GpuiRenderError> {
         prepared.validate_scale(scale_factor)?;
-        let started = web_time::Instant::now();
+        let started = std::time::Instant::now();
         let mut metrics = GpuiFrameMetrics::default();
         self.plan.clear();
         self.text.reset_counters();

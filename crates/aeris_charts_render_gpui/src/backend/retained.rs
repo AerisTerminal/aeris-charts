@@ -105,7 +105,7 @@ impl GpuiChartRenderer {
         metrics: GpuiFrameMetrics,
     ) -> Result<PrepaintedChart, GpuiRenderError> {
         prepared.validate_scale(window.scale_factor())?;
-        let started = web_time::Instant::now();
+        let started = std::time::Instant::now();
         let scale = window.scale_factor();
         let viewport = AerisViewport::from_bounds(
             bounds.origin.x.into(),
