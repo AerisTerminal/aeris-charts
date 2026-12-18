@@ -571,6 +571,33 @@ mod tests {
     }
 
     #[test]
+    fn startup_spacing_and_offset_survive_data_before_layout() {
+        for spacing in [6.0, 8.0] {
+            let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
+            chart.apply_bar_spacing_option(spacing);
+            chart.apply_right_offset_option(5.0);
+            let times: Vec<_> = (0..200).map(f64::from).collect();
+            chart
+                .set_series_data(
+                    0,
+                    &times,
+                    &[100.; 200],
+                    &[102.; 200],
+                    &[99.; 200],
+                    &[101.; 200],
+                )
+                .unwrap();
+            chart.recompute_layout_with_measure(true, |_, _| 36., |_, _| 30.);
+            assert_eq!(chart.bar_spacing(), spacing);
+            assert_eq!(chart.right_offset(), 5.0);
+            assert_eq!(
+                chart.logical_to_coordinate(199.).unwrap(),
+                chart.pane_w - 5.5 * spacing - 1.
+            );
+        }
+    }
+
+    #[test]
     fn a_viewport_restored_before_the_first_layout_opens_at_its_range() {
         // Platform launch order: data, then a saved viewport, then the first sized frame.
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);

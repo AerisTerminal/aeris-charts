@@ -556,13 +556,20 @@ impl TimeScaleCore {
     fn max_bar_spacing(&self) -> f64 {
         if self.options.max_bar_spacing > 0.0 {
             self.options.max_bar_spacing
+        } else if self.width == 0.0 {
+            // The default cap depends on the first negotiated pane width.
+            f64::MAX
         } else {
             self.width * 0.5
         }
     }
 
     fn min_bar_spacing(&self) -> f64 {
-        if self.options.fix_left_edge && self.options.fix_right_edge && self.points_len != 0 {
+        if self.width > 0.0
+            && self.options.fix_left_edge
+            && self.options.fix_right_edge
+            && self.points_len != 0
+        {
             self.width / self.points_len as f64
         } else {
             self.options.min_bar_spacing
@@ -602,6 +609,10 @@ impl TimeScaleCore {
     }
 
     fn correct_offset(&mut self) {
+        // Data and viewport options can arrive before layout. set_width applies both bounds.
+        if self.width == 0.0 {
+            return;
+        }
         // block scrolling into the past
         if let Some(min_right_offset) = self.min_right_offset()
             && self.right_offset < min_right_offset

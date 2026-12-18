@@ -53,6 +53,10 @@ Platform-free chart fundamentals: validated canonical columnar data, compact plo
 
 `TimeScaleCore` keeps the exact right offset for gestures, kinetic and animated scrolls, and the public scroll position, but converts coordinates through a painted offset: the exact offset's distance from the `snap_origin` offset, rounded to whole horizontal device pixels at the current bar spacing. `snap_origin` restarts at the current offset whenever the bar spacing changes, and a zoom restarts it after re-anchoring, so the point under the cursor stays exactly in place across zoom steps. The engine pushes the frame's horizontal pixel ratio into the time scale during layout and at every frame build. A pan at constant spacing therefore translates every painted position, hit test, and sub-pixel conflation bucket by the same integer number of device pixels, so per-bar rounding, histogram gap alignment, density buckets, and line antialiasing never reshuffle while the chart moves; a pan advances in one-device-pixel steps.
 
+Before the first positive pane width, `TimeScaleCore` preserves requested spacing and right offset
+subject to explicit spacing limits. The first layout applies width-dependent bounds, then resolves
+any pending visible range.
+
 General Cartesian scale foundations live beside, rather than inside, the financial scales. `LinearScale`,
 `LogScale`, and `SymLogScale` map continuous numeric domains and emit bounded deterministic ticks;
 `BandScale` and `PointScale` map caller-owned category indices without retaining labels or allocating
@@ -979,6 +983,11 @@ Price and volume corrections invalidate only drawings bound to that series; tape
 replay seeks invalidate drawings bound to that stream even when no footprint series is attached.
 A stream remains in use while a profile drawing refers to it, so removal cannot leave a live
 drawing with a missing tape.
+
+The financial time axis ranks major labels within the visible tick range. When the highest rank
+is hourly, all full hours share emphasis. At fixed data edges with closely spaced bars, or when
+interaction is disabled, the engine measures edge labels at their painted weight and shifts them
+inside the pane. Tick stubs and bar coordinates stay at their original positions.
 
 Each pane owns one unified price-scale collection: reserved `left`, `right`, and overlay (`""`)
 scales plus at most sixteen host-created named scales. Named IDs are case-sensitive and pane-local;

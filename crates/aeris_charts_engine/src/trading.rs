@@ -5924,8 +5924,29 @@ mod tests {
         }
         // `103.00` collides with the live close price, so `hollow_at_live_price` outlines it.
         assert_eq!(tag("103.00").border, Some((1.0, style.sell)));
-        assert_eq!(tag("103.50").background.unwrap().4, style.sell.solid());
-        assert_eq!(tag("103.50").color, style.sell.contrast_text());
+        // With all three candles visible, the half-point separation is smaller than a chip
+        // at this height. The stop must outline too, then become solid when there is room.
+        assert_eq!(tag("103.50").border, Some((1.0, style.sell)));
+        chart.css_height = 400.0;
+        chart.recompute_layout_with_measure(
+            true,
+            |text, _| text.len() as f64 * 7.0,
+            |text, _| text.len() as f64 * 6.0,
+        );
+        chart.build_frame();
+        let taller = chart.build_axis_frame(
+            100.0,
+            |text, _| text.len() as f64 * 7.0,
+            |text, _| text.len() as f64 * 6.0,
+        );
+        let stop = taller
+            .labels
+            .iter()
+            .find(|label| label.text == "103.50" && label.background.is_some())
+            .expect("stop price tag");
+        assert!(stop.border.is_none());
+        assert_eq!(stop.background.unwrap().4, style.sell.solid());
+        assert_eq!(stop.color, style.sell.contrast_text());
 
         chart.set_theme(crate::ChartTheme::Light);
         assert_eq!(

@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::axis_metrics::{AXIS_FONT_SCALE, AxisMetrics, COUNTDOWN_FONT_SCALE};
+use aeris_charts_core::scale::time_tick_marks::TickMarkWeight;
 
 /// A last-value label candidate before axis overlap resolution (reference IPriceAxisView state:
 /// the source `coordinate` plus the render coordinate the overlap pass adjusts). `align`
@@ -768,26 +769,29 @@ impl ChartEngine {
             }
         }
         let price_tick_labels = 0..out.labels.len();
-        if let Some((from, to)) = visible_time_axis {
-            let time_marks = self.time_marks(max_label_width);
-            let maximum_weight = time_marks
-                .iter()
-                .map(|(_, weight)| *weight)
-                .max()
-                .unwrap_or(0);
-            for &(index, weight) in &time_marks {
-                if index < from || index > to {
-                    continue;
-                }
+        if let Some((from, to)) = visible_time_axis
+            && self.time_axis_shown()
+        {
+            let spacing = self.time_scale.bar_spacing();
+            let marks = self.tick_marks.build(spacing, max_label_width);
+            let start = marks.partition_point(|m| m.index < from);
+            let end = marks.partition_point(|m| m.index <= to);
+            let visible = marks[start..end].to_vec();
+            let mut major = visible.iter().map(|m| m.weight).max().unwrap_or(0);
+            // Within a session all full hours have the same visual rank.
+            if major > TickMarkWeight::Hour1 as u8 && major < TickMarkWeight::Day as u8 {
+                major = TickMarkWeight::Hour1 as u8;
+            }
+            let disabled = self.time_scale.interaction_disabled();
+            let options = self.time_scale.options();
+            let edge_bars = (max_label_width / spacing).round() as i64;
+            let last = self.time_scale.points_len() as i64 - 1;
+            for mark in visible {
+                let (index, weight) = (mark.index, mark.weight);
                 let Some(ts) = self.axis_time_key_at_logical(index) else {
                     continue;
                 };
-                // A hidden time axis (reference `timeScale.visible` false) drops its whole strip,
-                // tick labels and tick stubs included.
-                if !self.time_axis_shown() {
-                    continue;
-                }
-                let x = self.pane_left + self.time_scale.index_to_coordinate(index);
+                let mut x = self.pane_left + self.time_scale.index_to_coordinate(index);
                 if self.time_ticks_visible {
                     out.time_ticks.push(x);
                 }
@@ -807,6 +811,15 @@ impl ChartEngine {
                 {
                     continue;
                 }
+                let bold = options.allow_bold_labels && weight >= major;
+                // Keep tick stubs at their data coordinates. Only edge labels need measuring.
+                if (disabled || spacing <= max_label_width / 2.0)
+                    && (((disabled || options.fix_left_edge) && index <= edge_bars)
+                        || ((disabled || options.fix_right_edge) && index >= last - edge_bars))
+                {
+                    let half = measure(&text, bold).clamp(0.0, self.pane_w) / 2.0;
+                    x = self.pane_left + (x - self.pane_left).clamp(half, self.pane_w - half);
+                }
                 out.labels.push(AxisLabel {
                     text,
                     x,
@@ -815,8 +828,7 @@ impl ChartEngine {
                     align: AxisTextAlign::Center,
                     midpoint: AxisTextMidpoint::None,
                     font_scale: AXIS_FONT_SCALE,
-                    // reference `timeScale.allowBoldLabels` (default true): bold major labels.
-                    bold: self.time_scale.options().allow_bold_labels && weight >= maximum_weight,
+                    bold,
                     background: None,
                     background_corners: AxisLabelCorners::NONE,
                     measure_extra: 0.0,

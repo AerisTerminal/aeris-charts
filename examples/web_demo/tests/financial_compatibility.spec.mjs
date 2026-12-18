@@ -172,6 +172,51 @@ test("financial product composes through one public chart and ordered frame", as
   expect(result.screenshot_length).toBeGreaterThan(10_000);
 });
 
+test("first candle frame keeps spacing and fits bold hours at the fixed right edge", async ({ page }) => {
+  await open_chart(page);
+  const result = await page.evaluate(async () => {
+    const { create_chart } = await import("/dist/aeris_charts_financial.js");
+    const host = document.createElement("div");
+    host.style.cssText = "width:800px;height:400px";
+    document.body.append(host);
+    const chart = await create_chart(host, { backend: "canvas2d", autoSize: false });
+    const scale = chart.time_scale();
+    const labels = {};
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...rest) {
+      if (text.startsWith("tick-")) {
+        labels[text] = { font: this.font, right: x + this.measureText(text).width / 2 };
+      }
+      return original.call(this, text, x, y, ...rest);
+    };
+    try {
+      chart.resize(800, 400, 1);
+      scale.apply_options({
+        bar_spacing: 8, fix_right_edge: true,
+        tick_mark_formatter: (time) => "tick-" + new Date(time * 1000).toISOString().slice(11, 16),
+      });
+      chart.add_series("candlestick").set_data(Array.from({ length: 2401 }, (_, i) => ({
+        time: 1704067200 + i * 60, open: 100, high: 102, low: 99, close: 101,
+      })));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return {
+        spacing: scale.logical_to_coordinate(2400) - scale.logical_to_coordinate(2399),
+        width: scale.width(), labels,
+      };
+    } finally {
+      CanvasRenderingContext2D.prototype.fillText = original;
+      chart.remove();
+      host.remove();
+    }
+  });
+  expect(result.spacing).toBeCloseTo(8);
+  for (const hour of ["tick-15:00", "tick-16:00"]) {
+    expect(result.labels[hour]?.font).toMatch(/bold|700/);
+  }
+  expect(result.labels["tick-15:30"]?.font).not.toMatch(/bold|700/);
+  expect(result.labels["tick-16:00"].right).toBeCloseTo(result.width, 0);
+});
+
 test("bar close visibility reaches the browser frame for high-low bars", async ({ page }) => {
   await open_chart(page);
 

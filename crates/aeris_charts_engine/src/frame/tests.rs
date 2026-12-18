@@ -18887,6 +18887,64 @@ fn axis_primitives_keep_normal_and_round_tick_weights_distinct() {
 }
 
 #[test]
+fn visible_hour_ticks_share_emphasis_despite_offscreen_year() {
+    let mut chart = ChartEngine::new(720., 300., 1.);
+    let times: Vec<_> = (0..2400)
+        .map(|i| 1704067200. + f64::from(i) * 60.)
+        .collect();
+    let values = vec![100.; times.len()];
+    chart
+        .set_series_data(0, &times, &values, &values, &values, &values)
+        .unwrap();
+    chart.time_scale.set_width(720.);
+    let frame = chart.build_axis_frame(75., |_, _| 30., |_, _| 30.);
+    let major: Vec<_> = frame
+        .labels
+        .iter()
+        .filter(|l| l.y > chart.pane_h && l.bold)
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(major, ["14:00", "15:00"]);
+}
+
+#[test]
+fn fixed_time_edges_move_only_the_label_and_measure_its_weight() {
+    let mut chart = ChartEngine::new(130., 300., 1.);
+    let times: Vec<_> = (0..13)
+        .map(|i| 1704067200. + f64::from(i) * 3600.)
+        .collect();
+    chart
+        .set_series_data(0, &times, &[100.; 13], &[101.; 13], &[99.; 13], &[100.; 13])
+        .unwrap();
+    chart.time_scale.set_width(130.);
+    chart.set_bar_spacing(10.);
+    chart.set_time_ticks_visible(true);
+    let build = |chart: &mut ChartEngine| {
+        chart.build_axis_frame(40., |_, bold| if bold { 40. } else { 30. }, |_, _| 20.)
+    };
+    let free = build(&mut chart);
+    let centers = |frame: &AxisFrame| {
+        frame
+            .labels
+            .iter()
+            .filter(|l| l.y > 300.)
+            .map(|l| l.x)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(centers(&free), free.time_ticks);
+    for disabled in [false, true] {
+        chart.set_fix_left_edge(!disabled);
+        chart.set_fix_right_edge(!disabled);
+        chart.set_interaction_disabled(disabled);
+        let frame = build(&mut chart);
+        assert_eq!(frame.time_ticks, free.time_ticks);
+        let xs = centers(&frame);
+        assert_eq!(xs.first(), Some(&20.));
+        assert_eq!(xs.last(), Some(&115.));
+    }
+}
+
+#[test]
 fn allow_bold_labels_gates_major_time_ticks() {
     let mut chart = crosshair_chart();
     chart.time_scale.set_width(300.0);
