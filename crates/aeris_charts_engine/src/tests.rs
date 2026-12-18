@@ -2929,15 +2929,15 @@ fn layout_font_size_scales_axis_label_box_heights() {
             .fold(0.0_f64, f64::max)
     };
     let axis = chart.build_axis_frame(80.0, |t, _bold| t.len() as f64, |t, _bold| t.len() as f64);
-    // Price tags resolve at 11/12 of layout.fontSize plus 2px padding each side.
-    assert_eq!(tallest_box(&axis), 12.0 * 11.0 / 12.0 + 2.0 * 2.0);
+    // Price tags resolve at layout.fontSize plus proportional padding.
+    assert_eq!(tallest_box(&axis), 17.0);
 
     chart
         .options
         .apply_str(r#"{"layout": {"fontSize": 20}}"#)
         .unwrap();
     let axis = chart.build_axis_frame(80.0, |t, _bold| t.len() as f64, |t, _bold| t.len() as f64);
-    assert_eq!(tallest_box(&axis), 20.0 * 11.0 / 12.0 + 2.0 * 2.0);
+    assert_eq!(tallest_box(&axis), 20.0 * 17.0 / 12.0);
 }
 
 #[test]
@@ -5841,7 +5841,7 @@ fn time_axis_options_height_floor_visibility_collapse_and_char_length() {
     install_bars(&mut chart, 200);
 
     // reference chart-widget.ts `Math.max(optimalHeight(), minimumHeight)`: the auto 22px
-    // strip (axis 11 + 1 border + 3 tick + 3 + 3 padding, even-snapped) is floored at
+    // strip (axis 12 + 1 border + 3 tick + 3 + 3 padding, even-snapped) is floored at
     // `minimumHeight`; `visible:false` collapses it to zero.
     assert_eq!(chart.time_axis_height(), 22.0);
     chart.set_time_axis_minimum_height(40.0);

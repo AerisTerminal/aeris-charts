@@ -213,9 +213,9 @@ fn axis_text_uses_the_run_font_for_the_shared_cap_center_metric() {
     })));
     let mut frame = AxisFrame::default();
     for (text, scale, bold, midpoint) in [
-        ("price", 11.0 / 12.0, false, AxisTextMidpoint::Label),
+        ("price", 1.0, false, AxisTextMidpoint::Label),
         ("countdown", 10.0 / 12.0, true, AxisTextMidpoint::Label),
-        ("time", 11.0 / 12.0, false, AxisTextMidpoint::StableTime),
+        ("time", 1.0, false, AxisTextMidpoint::StableTime),
     ] {
         frame.labels.push(AxisLabel {
             text: text.into(),
@@ -250,9 +250,9 @@ fn axis_text_uses_the_run_font_for_the_shared_cap_center_metric() {
     assert_eq!(
         offsets,
         [
-            ("price", 31.1, 11.0),
+            ("price", 31.2, 12.0),
             ("countdown", 33.0, 10.0),
-            ("time", 31.1, 11.0)
+            ("time", 31.2, 12.0)
         ]
     );
 }
@@ -14169,6 +14169,37 @@ fn crosshair_column_contains_the_wick_column_at_any_dpr() {
 }
 
 #[test]
+fn crosshair_price_and_alert_follow_the_pane_edges_without_moving_price() {
+    let mut chart = crosshair_chart();
+    chart.crosshair_mode = CrosshairMode::Normal;
+    chart.recompute_layout_with_measure(true, |_, _| 36., |_, _| 30.);
+    chart.build_frame();
+    let x = chart.time_scale.index_to_coordinate(1);
+    for y in [0., chart.pane_h - 1.] {
+        chart.crosshair = Some((x, y));
+        let axis = chart.build_axis_frame(80., |_, _| 36., |_, _| 30.);
+        let tag = axis
+            .labels
+            .iter()
+            .find(|l| {
+                l.align == AxisTextAlign::Left
+                    && l.background.is_some_and(|b| b.4 == CROSSHAIR_LABEL_BG)
+            })
+            .unwrap();
+        let (_, top, _, h, _) = tag.background.unwrap();
+        assert_eq!(h, 21.);
+        assert!(top >= 0. && top + h <= chart.pane_h);
+        let chip = chart.alert_create_chip().unwrap();
+        assert_eq!(tag.y, chip.y);
+        assert_eq!(tag.y, top + h / 2.);
+        assert!(chart.alert_create_hit_at(chip.x + chip.size / 2., chip.y));
+        let scale = &chart.panes[0].price_scale;
+        let price = scale.coordinate_to_price(y, chart.series_base_value(0, 0).unwrap());
+        assert_eq!(tag.text, format!("{price:.2}"));
+    }
+}
+
+#[test]
 fn crosshair_clamps_into_pane_instead_of_vanishing() {
     let mut chart = crosshair_chart();
     // reference pane-widget.ts:714-719: out-of-range positions clamp instead of hiding the crosshair.
@@ -15012,8 +15043,8 @@ fn last_value_labels_cover_every_visible_series_and_resolve_overlap() {
         "overlapping chips stay filled — collision is resolved by spacing, not by hollowing"
     );
     // reference `_fixLabelOverlap`: colliding labels are pushed apart by their box height
-    // (shared 15px price row).
-    let height = 11.0 + 2.0 * 2.0;
+    // (shared 17px price row).
+    let height = 17.0;
     let gap = (labels[0].y - labels[1].y).abs();
     assert!(
         (gap - height).abs() < 1e-9,
@@ -19328,11 +19359,11 @@ fn last_value_cluster_rows_toggle_independently() {
     assert!((cd_x - price_x).abs() < 1e-9, "same left edge");
     assert!((cd_w - price_w).abs() < 1e-9, "same width");
     assert_eq!(chip_h, price_h);
-    // Shared metrics: 11px price text with 2px padding per side; 10px countdown text with
+    // Shared metrics: 12px price text with 2.5px padding per side; 10px countdown text with
     // 2px padding per side, so the countdown reads as secondary information.
-    assert_eq!(price_h, 11.0 + 2.0 * 2.0);
+    assert_eq!(price_h, 17.0);
     assert_eq!(cd_h, 10.0 + 2.0 * 2.0);
-    assert_eq!(price.font_scale, 11.0 / 12.0);
+    assert_eq!(price.font_scale, 1.0);
     assert_eq!(countdown.font_scale, 10.0 / 12.0);
     // This mid-blue live background selects white. The countdown keeps that RGB but may not dim
     // below 3:1: white reaches only 3.1:1 here, so the countdown stays opaque.
@@ -19461,7 +19492,7 @@ fn boxed_axis_labels_select_the_axis_facing_corners() {
     assert_eq!(price.color, Color::rgb(0, 0, 0));
     let (price_x, _, _, price_h, _) = price.background.expect("boxed crosshair price label");
     assert_eq!(price_x, chart.pane_left + chart.pane_w);
-    assert_eq!(price_h, 19.0);
+    assert_eq!(price_h, 21.0);
     let time = labels
         .iter()
         .find(|l| l.midpoint == AxisTextMidpoint::StableTime)
@@ -19470,9 +19501,9 @@ fn boxed_axis_labels_select_the_axis_facing_corners() {
     assert_eq!(time.color, Color::rgb(0, 0, 0));
     let (_, time_y, _, time_h, _) = time.background.expect("boxed time label");
     assert_eq!(time_y, chart.pane_h);
-    // Shared time strip: axis 11 + 1 border + 3 tick + 3 + 3 padding = 21, even-snapped 22.
+    // Shared time strip: axis 12 + 1 border + 3 tick + 3 + 3 padding = 22.
     assert_eq!(time_h, 22.0);
-    assert_eq!(time.y, chart.pane_h + 1.0 + 3.0 + 3.0 + 11.0 / 2.0);
+    assert_eq!(time.y, chart.pane_h + 1.0 + 3.0 + 3.0 + 12.0 / 2.0);
     chart.crosshair = None;
 
     // Cluster: only the outer axis-facing corners round; internal boundaries stay sharp.
@@ -19600,11 +19631,7 @@ fn boxed_labels_begin_beyond_the_axis_border_at_every_dpr() {
             title_radii
                 .into_iter()
                 .filter(|radius| *radius > 0.0)
-                .all(|radius| {
-                    (radius - crate::axis_metrics::AxisMetrics::TAG_RADIUS as f32 * dpr as f32)
-                        .abs()
-                        < 1e-4
-                })
+                .all(|radius| { (radius - dpr.round().max(1.0) as f32).abs() < 1e-4 })
         );
         assert!(
             primitives.iter().any(|primitive| matches!(
@@ -19636,22 +19663,22 @@ fn axis_width_negotiation_includes_the_secondary_countdown_row() {
         chart.optimal_price_axis_width_for(PriceScaleTarget::Right, measure, countdown_measure);
     // Tick + price texts are 5 chars here; the reference's worst-case crosshair sample
     // ("9.11"/"12.89") is also 5 chars or less, so the plain strip covers the widest label
-    // (shared chrome: 1 border + 3 tick + 4 + 4 padding + 5 chars at 7px = 47, even 48).
-    assert_eq!(plain, 48.0);
+    // (shared chrome: 1 border + 3 tick + 4 + 8 padding + 5 chars at 7px = 51, even 52).
+    assert_eq!(plain, 52.0);
 
     // The eight-character countdown is wider than the primary price and must widen the strip.
     chart.series[0].countdown_visible = true;
     chart.now_override = Some(300.0 - 86399.0);
     let with_countdown =
         chart.optimal_price_axis_width_for(PriceScaleTarget::Right, measure, countdown_measure);
-    assert_eq!(with_countdown, 60.0);
+    assert_eq!(with_countdown, 64.0);
 
     // The title chip lives OUTSIDE the strip (pane side), so it never widens the axis.
     chart.now_override = Some(250.0); // "00:50" — same 5 chars as the price
     chart.series[0].title = "NDQ".to_string();
     let with_cluster =
         chart.optimal_price_axis_width_for(PriceScaleTarget::Right, measure, countdown_measure);
-    assert_eq!(with_cluster, 48.0, "outside chip must not widen the strip");
+    assert_eq!(with_cluster, 52.0, "outside chip must not widen the strip");
 }
 
 #[test]
@@ -19662,7 +19689,7 @@ fn exact_axis_width_negotiation_includes_the_countdown_row() {
     chart.series[0].countdown_visible = true;
     chart.now_override = Some(300.0 - 86399.0);
 
-    // Eight-char countdown at 6px plus shared 12px chrome: 60 even.
+    // Eight-char countdown at 6px plus shared 16px chrome: 64 even.
     assert_eq!(
         chart.optimal_exact_price_axis_width_for(
             0,
@@ -19670,7 +19697,7 @@ fn exact_axis_width_negotiation_includes_the_countdown_row() {
             measure,
             countdown_measure
         ),
-        60.0
+        64.0
     );
 }
 
@@ -19868,17 +19895,17 @@ fn compact_axis_fixture_strips_and_tags_share_metrics_across_dpr() {
         "axis label geometry is CSS-px: DPR must not move it"
     );
 
-    // Every axis-attached glyph runs at 11/12 of layout.fontSize; countdown at 10/12.
+    // Every axis-attached glyph runs at layout.fontSize; countdown at 10/12.
     for label in &labels_dpr1 {
         let expected = if label.text == "00:50" {
             10.0 / 12.0
         } else {
-            11.0 / 12.0
+            1.0
         };
         assert_eq!(label.font_scale, expected, "scale for {:?}", label.text);
     }
-    // Boxed price-side tags share one horizontal chrome: 12px around the measured advance.
-    // Ordinary tags remain 15px high; only the transient crosshair Y tag is 19px.
+    // Boxed price-side tags share one horizontal chrome: 16px around the measured advance.
+    // Ordinary tags are 17px high; only the transient crosshair Y tag is 21px.
     for label in labels_dpr1.iter().filter(|l| {
         l.background.is_some()
             && l.midpoint == AxisTextMidpoint::Label
@@ -19887,13 +19914,13 @@ fn compact_axis_fixture_strips_and_tags_share_metrics_across_dpr() {
             && l.text != "00:50"
     }) {
         let (_, _, w, h, background) = label.background.expect("boxed");
-        assert_eq!(w, 12.0 + label.text.len() as f64 * 7.0);
+        assert_eq!(w, 16.0 + label.text.len() as f64 * 7.0);
         assert_eq!(
             h,
             if background == CROSSHAIR_LABEL_BG {
-                19.0
+                21.0
             } else {
-                15.0
+                17.0
             }
         );
     }
@@ -20001,8 +20028,8 @@ fn last_value_cluster_overlap_resolution_uses_the_total_height() {
         )
         .labels;
     // Two colliding two-row clusters: the overlap pass pushes them apart by each cluster's
-    // total height (15px price row + 14px countdown row), measured between the price rows.
-    let cluster_height = (11.0 + 2.0 * 2.0) + (10.0 + 2.0 * 2.0);
+    // total height (17px price row + 14px countdown row), measured between the price rows.
+    let cluster_height = (17.0) + (10.0 + 2.0 * 2.0);
     let mut price_ys: Vec<f64> = labels
         .iter()
         .filter(|l| l.background.is_some() && l.text == "12.50")

@@ -131,12 +131,27 @@ test("candles stay one device pixel per bitmap pixel at real fractional device s
         scroller.scrollTop = 7;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         window.__scroll_chart = chart;
+        window.__scroll_series = series;
         const rect = host.getBoundingClientRect();
         return { left: rect.left, top: rect.top, pane_left: chart.wasm.pane_left() };
       });
       await settle(page);
       const clip = { x: box.left + box.pane_left + 30, y: box.top + 30, width: 420, height: 220 };
       results.push({ scale, case: "scrolled container", share: blended_ink_share(await composited(cdp, clip)) });
+      if (scale < 1) {
+        // With no wick or body ink, only the one-device-pixel outline can paint magenta.
+        await page.evaluate(() => window.__scroll_series.apply_options({
+          up_color: "transparent", down_color: "transparent", wick_visible: false,
+          border_visible: true, border_up_color: "#ff00ff", border_down_color: "#ff00ff",
+        }));
+        await settle(page);
+        const { data } = await composited(cdp, clip);
+        let outline_pixels = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 255) outline_pixels++;
+        }
+        expect(outline_pixels, "hollow candle outlines below 1x").toBeGreaterThan(100);
+      }
     } finally {
       await browser.close();
     }

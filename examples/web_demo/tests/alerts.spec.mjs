@@ -138,15 +138,17 @@ for (const backend of ["canvas2d", "webgpu"]) {
     expect(await page.evaluate(() => window.__chart.backend())).toBe(backend);
     await page.evaluate(() => window.__chart.apply_options({ crosshair: { mode: 0 } }));
     const box = await page.locator("#chart_container canvas:last-of-type").boundingBox();
-    const y = box.height * 0.3;
+    const y = Math.round(box.height * 0.3);
     await page.mouse.move(box.x + 200, box.y + y);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const plotWidth = await page.evaluate(() => window.__chart.time_scale().width());
-    const png = PNG.sync.read(await page.screenshot({ clip: { x: box.x + plotWidth - 19, y: box.y + y - 9.5, width: 19, height: 19 } }));
+    const png = PNG.sync.read(await page.screenshot({ clip: { x: box.x + plotWidth - 21, y: box.y + y - 10.5, width: 21, height: 21 } }));
+    // The screenshot rounds the clip outward. Map SVG positions with the actual DPR.
+    const dpr = await page.evaluate(() => devicePixelRatio);
     const peak = (x, y) => {
       let value = 0;
-      const px = Math.round(x / 19 * png.width);
-      const py = Math.round(y / 19 * png.height);
+      const px = Math.floor(x * dpr);
+      const py = Math.floor(y * dpr);
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const offset = ((py + dy) * png.width + px + dx) * 4;
         value = Math.max(value, Math.min(...png.data.subarray(offset, offset + 3)));
@@ -154,10 +156,10 @@ for (const backend of ["canvas2d", "webgpu"]) {
       return value;
     };
     // White at the plus center and circle's cardinal points; dark outside the ring.
-    for (const [x, y] of [[9.5, 9.5], [9.5, 2.375], [9.5, 16.625], [2.375, 9.5], [16.625, 9.5]]) {
+    for (const [x, y] of [[10.5, 10.5], [10.5, 2.625], [10.5, 18.375], [2.625, 10.5], [18.375, 10.5]]) {
       expect(peak(x, y), `missing circular-plus stroke at ${x},${y}`).toBeGreaterThan(150);
     }
-    for (const [x, y] of [[2, 2], [17, 2], [2, 17], [17, 17]]) {
+    for (const [x, y] of [[2, 2], [19, 2], [2, 19], [19, 19]]) {
       expect(peak(x, y), `square corner at ${x},${y}`).toBeLessThan(100);
     }
   });

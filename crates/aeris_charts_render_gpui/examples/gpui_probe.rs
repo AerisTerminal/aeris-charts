@@ -3373,7 +3373,7 @@ mod tests {
             |text, _| text.len() as f64 * 7.0,
             |text, _| text.len() as f64 * 7.0,
         );
-        assert_eq!(probe.engine.axis_w, 54.0);
+        assert_eq!(probe.engine.axis_w, 58.0);
     }
 
     #[test]

@@ -1220,7 +1220,7 @@ test("browser and GPUI fixture negotiate the same axis width with the same glyph
     host.remove();
     return axis_width;
   });
-  expect(width).toBe(54);
+  expect(width).toBe(58);
 });
 
 test("axis cap centering measures the painted axis font size", async ({ page }) => {
@@ -1241,8 +1241,8 @@ test("axis cap centering measures the painted axis font size", async ({ page }) 
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return window.__axis_cap_fonts;
   });
-  expect(fonts.some((font) => /\b22px\b/.test(font)), `axis labels must measure at 22px: ${fonts}`).toBe(true);
-  expect(fonts.some((font) => /\b24px\b/.test(font)), `layout 24px must not stand in for the axis font: ${fonts}`).toBe(false);
+  expect(fonts.some((font) => /\b24px\b/.test(font)), `axis labels must measure at 24px: ${fonts}`).toBe(true);
+  expect(fonts.some((font) => /\b22px\b/.test(font)), `unexpected reduced axis font: ${fonts}`).toBe(false);
 });
 
 test("reference 5.2 reference is deterministic and reports Aeris fidelity @machine", async ({ page }, test_info) => {
@@ -1961,16 +1961,17 @@ test("multiline axis labels paint in presented Canvas2D and WebGPU frames", asyn
       const { create_chart } = await import("/dist/aeris_charts_financial.js");
       const host = document.createElement("div");
       host.id = "axis-parity-host";
-      host.style.cssText = "width:420px;height:300px;background:#fff";
+      host.style.cssText = "width:424px;height:300px;background:#fff";
       document.body.replaceChildren(host);
       const chart = await create_chart(host, {
         backend: requested, autoSize: false, __force_webgpu_fallback_adapter: true,
-        // The ink budget below is calibrated to this face; rotated-run antialiasing under the
-        // dark-pixel threshold differs per face, so the fixture pins it like every parity fixture.
-        layout: { background: { type: "solid", color: "#ffffff" }, textColor: "#111111", fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" },
+        // The extra 4px of outer padding needs a 424px host to retain the calibrated plot.
+        // The rotated ink budget was measured with this face at 11px. Pin both so changes
+        // to axis defaults do not change the glyphs being compared across backends.
+        layout: { background: { type: "solid", color: "#ffffff" }, textColor: "#111111", fontSize: 11, fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif" },
         initialPane: { horizontal_domain: { type: "category", scale: "point" } },
       });
-      chart.resize(420, 300, 1);
+      chart.resize(424, 300, 1);
       chart.add_axis({ id: "x", pane: 0, dimension: "x", scale: "point", tick_angle: -45,
         ticks: ["Jan", "Feb", "Mar"].map((value) => ({
           type: "category", value, label: `${value}\nRevenue`,
@@ -1996,7 +1997,7 @@ test("multiline axis labels paint in presented Canvas2D and WebGPU frames", asyn
     await settle_page(page);
     const png = PNG.sync.read(await page.locator("#axis-parity-host")
       .screenshot({ animations: "disabled" }));
-    const scale = png.width / 420;
+    const scale = png.width / 424;
     const dark = (x0, y0, x1, y1) => {
       let count = 0;
       for (let y = Math.floor(y0 * scale); y < Math.ceil(y1 * scale); y++) {

@@ -321,7 +321,7 @@ impl ChartEngine {
                         });
                     } else {
                         let corners = label.background_corners;
-                        let radius = (AxisMetrics::TAG_RADIUS * dpr) as f32;
+                        let radius = AxisMetrics::tag_radius_px(dpr);
                         output.push(Prim::RoundRect {
                             x: bx as f32,
                             y: by as f32,
@@ -393,7 +393,7 @@ impl ChartEngine {
                     });
                 } else {
                     let corners = label.background_corners;
-                    let radius = (AxisMetrics::TAG_RADIUS * dpr) as f32;
+                    let radius = AxisMetrics::tag_radius_px(dpr);
                     output.push(Prim::RoundRect {
                         x: bx as f32,
                         y: by as f32,

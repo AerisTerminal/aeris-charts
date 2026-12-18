@@ -7211,7 +7211,15 @@ for (const backend of ["canvas2d", "webgpu"]) {
       const old = screenshot_pixels(resized.chart);
       const current = screenshot_pixels(fresh.chart);
       const geometry = resized.chart.panes()[0].get_geometry();
-      const picked = old.red[Math.floor(old.red.length / 2)];
+      // The median pixel can sit on a partially covered edge after a font or layout change.
+      // Probe the center of the painted bar at that row in both hit-test paths.
+      const [mx, my] = old.red[Math.floor(old.red.length / 2)];
+      const row = old.red.filter(([, y]) => y === my).map(([x]) => x);
+      let left = mx;
+      let right = mx;
+      while (row.includes(left - 1)) left--;
+      while (row.includes(right + 1)) right++;
+      const picked = [Math.floor((left + right) / 2), my];
       const direct_hit = picked && resized.chart.general_hit_test(0, picked[0] - geometry.left, picked[1]);
       let axis_pixels_match = true;
       for (let y = 0; y < 240 && axis_pixels_match; y++) {

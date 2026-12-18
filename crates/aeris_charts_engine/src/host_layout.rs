@@ -518,15 +518,15 @@ mod tests {
     #[test]
     fn axis_label_cap_uses_the_painted_axis_font() {
         let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
-        assert_eq!(chart.axis_font_size(), 11.0);
-        assert_eq!(chart.axis_label_width_cap(), 75.0);
+        assert_eq!(chart.axis_font_size(), 12.0);
+        assert_eq!(chart.axis_label_width_cap(), 80.0);
         chart
             .options
             .apply_str(r#"{"layout":{"fontSize":24}}"#)
             .unwrap();
         chart.set_tick_mark_max_character_length(5);
-        assert_eq!(chart.axis_font_size(), 22.0);
-        assert_eq!(chart.axis_label_width_cap(), 81.25);
+        assert_eq!(chart.axis_font_size(), 24.0);
+        assert_eq!(chart.axis_label_width_cap(), 87.5);
     }
 
     #[test]

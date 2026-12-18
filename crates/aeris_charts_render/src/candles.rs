@@ -29,20 +29,22 @@ pub struct CandlesParams {
     pub border_visible: bool,
 }
 
-/// Port of `_calculateBorderWidth`.
-fn calculate_border_width(bar_width: i32, pixel_ratio: f64) -> i32 {
-    const BAR_BORDER_WIDTH: f64 = 1.0;
-
-    let mut border_width = (BAR_BORDER_WIDTH * pixel_ratio).floor() as i32;
-    if bar_width <= 2 * border_width {
-        border_width = ((bar_width as f64 - 1.0) * 0.5).floor() as i32;
-    }
-    let res = (pixel_ratio.floor() as i32).max(border_width);
-    if bar_width <= res * 2 {
-        // do not draw bodies, restore source value
-        return (pixel_ratio.floor() as i32).max((BAR_BORDER_WIDTH * pixel_ratio).floor() as i32);
-    }
-    res
+/// Use the same inclusive device columns in every pass. At tight spacings adjacent
+/// rounded centers can be closer than the nominal width. Give the shared column to
+/// the earlier bar, keeping the right edge fixed and at least one column per bar.
+fn candle_columns(
+    items: &[CandleItem],
+    ratio: f64,
+    width: i32,
+) -> impl Iterator<Item = (&CandleItem, i32, i32)> {
+    let mut previous = None;
+    items.iter().map(move |bar| {
+        let left = (bar.x * ratio).round() as i32 - width / 2;
+        let right = left + width - 1;
+        let start = previous.map_or(left, |edge: i32| left.max(edge + 1).min(right));
+        previous = Some(right);
+        (bar, start, right)
+    })
 }
 
 /// Builds the draw-list prims for the visible candles. `items` must already be sliced to the
@@ -53,56 +55,31 @@ pub fn build_candles(items: &[CandleItem], params: &CandlesParams, out: &mut Vec
     }
 
     let hpr = params.horizontal_pixel_ratio;
-    let vpr = params.vertical_pixel_ratio;
-
-    let mut bar_width = optimal_candlestick_width(params.bar_spacing, hpr);
-    bar_width = apply_crosshair_parity(bar_width, hpr);
-
+    let width =
+        apply_crosshair_parity(optimal_candlestick_width(params.bar_spacing, hpr), hpr).max(1);
+    // A one-CSS-pixel stroke must still occupy a column below 100% browser zoom.
+    let stroke = hpr.floor().max(1.0) as i32;
     if params.wick_visible {
-        draw_wicks(items, params, bar_width, out);
+        draw_wicks(items, params, stroke, out);
     }
-
     if params.border_visible {
-        draw_borders(items, params, bar_width, out);
+        draw_borders(items, params, width, stroke, out);
     }
-
-    let border_width = calculate_border_width(bar_width, hpr);
-    if !params.border_visible || bar_width > border_width * 2 {
-        draw_bodies(items, params, bar_width, border_width, out);
+    let inset = if params.border_visible { stroke } else { 0 };
+    if width > inset * 2 {
+        draw_bodies(items, params, width, inset, out);
     }
-
-    let _ = vpr;
 }
 
-fn draw_wicks(items: &[CandleItem], params: &CandlesParams, bar_width: i32, out: &mut Vec<Prim>) {
-    let hpr = params.horizontal_pixel_ratio;
+fn draw_wicks(items: &[CandleItem], params: &CandlesParams, wick_width: i32, out: &mut Vec<Prim>) {
     let vpr = params.vertical_pixel_ratio;
-
-    let mut wick_width = (hpr.floor()).min((params.bar_spacing * hpr).floor()) as i32;
-    wick_width = (hpr.floor() as i32).max(wick_width.min(bar_width));
-    // Sub-1 DPR guard: floor(hpr) is 0 there, which would collapse the wick one column LEFT
-    // of the bar center (right = left - 1, the prev-edge clamp then pins it there) while the
-    // crosshair paints the center column — keep the wick on the center column like the
-    // crosshair's own `max(1, floor)` width rule.
-    wick_width = wick_width.max(1);
-    let wick_offset = (wick_width as f64 * 0.5).floor() as i32;
-
-    let mut prev_edge: Option<i32> = None;
-
-    for bar in items {
+    for (bar, left, right) in candle_columns(items, params.horizontal_pixel_ratio, wick_width) {
         let top = (bar.open_y.min(bar.close_y) * vpr).round() as i32;
         let bottom = (bar.open_y.max(bar.close_y) * vpr).round() as i32;
 
         let high = (bar.high_y * vpr).round() as i32;
         let low = (bar.low_y * vpr).round() as i32;
 
-        let scaled_x = (hpr * bar.x).round() as i32;
-
-        let mut left = scaled_x - wick_offset;
-        let right = left + wick_width - 1;
-        if let Some(prev) = prev_edge {
-            left = (prev + 1).max(left).min(right);
-        }
         let width = right - left + 1;
 
         // upper wick: high -> body top; lower wick: body bottom + 1 -> low
@@ -124,29 +101,21 @@ fn draw_wicks(items: &[CandleItem], params: &CandlesParams, bar_width: i32, out:
             },
             color: bar.wick_color,
         });
-
-        prev_edge = Some(right);
     }
 }
 
-fn draw_borders(items: &[CandleItem], params: &CandlesParams, bar_width: i32, out: &mut Vec<Prim>) {
+fn draw_borders(
+    items: &[CandleItem],
+    params: &CandlesParams,
+    bar_width: i32,
+    border_width: i32,
+    out: &mut Vec<Prim>,
+) {
     let hpr = params.horizontal_pixel_ratio;
     let vpr = params.vertical_pixel_ratio;
-
-    let border_width = calculate_border_width(bar_width, hpr);
-    let mut prev_edge: Option<i32> = None;
-
-    for bar in items {
-        let mut left = (bar.x * hpr).round() as i32 - (bar_width as f64 * 0.5).floor() as i32;
-        // important: compute right before patching left
-        let right = left + bar_width - 1;
-
+    for (bar, left, right) in candle_columns(items, hpr, bar_width) {
         let top = (bar.open_y.min(bar.close_y) * vpr).round() as i32;
         let bottom = (bar.open_y.max(bar.close_y) * vpr).round() as i32;
-
-        if let Some(prev) = prev_edge {
-            left = (prev + 1).max(left).min(right);
-        }
 
         if params.bar_spacing * hpr > (2 * border_width) as f64 {
             out.push(Prim::RectFrame {
@@ -170,7 +139,6 @@ fn draw_borders(items: &[CandleItem], params: &CandlesParams, bar_width: i32, ou
                 color: bar.border_color,
             });
         }
-        prev_edge = Some(right);
     }
 }
 
@@ -184,21 +152,12 @@ fn draw_bodies(
     let hpr = params.horizontal_pixel_ratio;
     let vpr = params.vertical_pixel_ratio;
 
-    for bar in items {
-        let mut top = (bar.open_y.min(bar.close_y) * vpr).round() as i32;
-        let mut bottom = (bar.open_y.max(bar.close_y) * vpr).round() as i32;
-
-        let mut left = (bar.x * hpr).round() as i32 - (bar_width as f64 * 0.5).floor() as i32;
-        let mut right = left + bar_width - 1;
-
-        if params.border_visible {
-            left += border_width;
-            top += border_width;
-            right -= border_width;
-            bottom -= border_width;
-        }
-
-        if top > bottom {
+    for (bar, left, right) in candle_columns(items, hpr, bar_width) {
+        let top = (bar.open_y.min(bar.close_y) * vpr).round() as i32 + border_width;
+        let bottom = (bar.open_y.max(bar.close_y) * vpr).round() as i32 - border_width;
+        let left = left + border_width;
+        let right = right - border_width;
+        if top > bottom || left > right {
             continue;
         }
 
@@ -254,6 +213,92 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn reduced_dpr_retains_hollow_outlines_and_dense_body_columns() {
+        for dpr in [0.5, 0.67, 0.75, 0.9] {
+            let mut out = Vec::new();
+            let bar = candle(40., 40., 20., 60., 30.);
+            build_candles(&[bar], &params(10., dpr), &mut out);
+            assert!(
+                matches!(out[2], Prim::RectFrame { border: 1, .. }),
+                "{dpr}: {out:?}"
+            );
+            out.clear();
+            let mut dense = params(0.5, dpr);
+            dense.border_visible = false;
+            build_candles(&[bar], &dense, &mut out);
+            let rects = rects(&out);
+            assert_eq!(rects[2].w, 1);
+            assert_eq!(rects[2].x, rects[0].x);
+        }
+    }
+
+    #[test]
+    fn adjacent_bodies_share_the_same_columns_with_and_without_borders() {
+        for (spacing, dpr) in [(2.5, 1.), (2.6, 2.), (2.5, 3.), (0.5, 2.)] {
+            let bars: Vec<_> = (0..12)
+                .map(|i| candle(10. + spacing * f64::from(i), 50., 10., 70., 20.))
+                .collect();
+            let spans = |border_visible| {
+                let mut out = Vec::new();
+                build_candles(
+                    &bars,
+                    &CandlesParams {
+                        border_visible,
+                        wick_visible: false,
+                        ..params(spacing, dpr)
+                    },
+                    &mut out,
+                );
+                let rects = rects(&out);
+                let spans = &rects[..bars.len()];
+                for pair in spans.windows(2) {
+                    assert!(
+                        pair[0].x + pair[0].w <= pair[1].x,
+                        "{spacing} at {dpr}: {pair:?}"
+                    );
+                }
+                if border_visible {
+                    let inset = dpr.floor() as i32;
+                    let expected: Vec<_> = spans
+                        .iter()
+                        .filter(|r| r.w > 2 * inset)
+                        .map(|r| (r.x + inset, r.w - 2 * inset))
+                        .collect();
+                    let actual: Vec<_> = rects[bars.len()..].iter().map(|r| (r.x, r.w)).collect();
+                    assert_eq!(actual, expected);
+                }
+                spans.to_vec()
+            };
+            assert_eq!(spans(true), spans(false));
+        }
+    }
+
+    #[test]
+    fn zoom_preserves_reference_widths_and_centered_wicks() {
+        for (spacing, widths) in [
+            (6., [5, 5, 7, 10, 15]),
+            (8., [5, 7, 9, 12, 19]),
+            (12., [9, 11, 13, 18, 29]),
+            (50., [39, 49, 59, 80, 119]),
+        ] {
+            for (dpr, width) in [1., 1.25, 1.5, 2., 3.].into_iter().zip(widths) {
+                let bars = [40., 40. + spacing].map(|x| candle(x, 50., 10., 70., 20.));
+                let mut out = Vec::new();
+                build_candles(&bars, &params(spacing, dpr), &mut out);
+                let rects = rects(&out);
+                for i in 0..2 {
+                    let wick = rects[i * 2];
+                    let body = rects[4 + i];
+                    assert_eq!(body.w, width, "spacing {spacing}, DPR {dpr}");
+                    assert_eq!(body.x * 2 + body.w, wick.x * 2 + wick.w);
+                }
+                let gap = rects[5].x - rects[4].x - width;
+                assert_eq!(gap, (spacing * dpr).round() as i32 - width);
+            }
+        }
     }
 
     #[test]

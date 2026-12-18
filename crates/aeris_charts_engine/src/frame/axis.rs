@@ -1,7 +1,7 @@
 //! Axis frame production: price/time labels, widths, marker/price-line/crosshair labels.
 //!
 //! All sizes come from the shared [`AxisMetrics`](crate::axis_metrics::AxisMetrics): axis text
-//! at 11/12 of `layout.fontSize`, countdown text at 10/12, price chrome of 12 CSS px around
+//! at `layout.fontSize`, countdown text at 10/12, price chrome of 16 CSS px around
 //! measured text, and an even-snapped time strip. Hosts measure axis strings at the axis size
 //! (`measure`) and countdown strings at the countdown size (`countdown_measure`), each with
 //! matching weight — advances are never derived by shrinking another size's measurement.
@@ -3115,6 +3115,8 @@ impl ChartEngine {
                 );
                 let width = AxisMetrics::price_tag_width(measure(&text, false));
                 let height = metrics.crosshair_price_tag_height();
+                let pane = &self.panes[pi];
+                let label_y = metrics.crosshair_price_tag_center(snap_y, pane.top, pane.height);
                 let (label_x, align, background_x) = if side == PriceScaleSide::Left {
                     (
                         strip_x + strip_width - AxisMetrics::PRICE_TEXT_INSET,
@@ -3138,7 +3140,7 @@ impl ChartEngine {
                 labels.push(AxisLabel {
                     text,
                     x: label_x,
-                    y: snap_y,
+                    y: label_y,
                     color: label_text,
                     align,
                     midpoint: AxisTextMidpoint::Label,
@@ -3146,7 +3148,7 @@ impl ChartEngine {
                     bold: false,
                     background: Some((
                         background_x,
-                        snap_y - height / 2.0,
+                        label_y - height / 2.0,
                         width,
                         height,
                         label_bg,

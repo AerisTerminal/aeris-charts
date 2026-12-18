@@ -223,13 +223,14 @@ pub fn place_run(x: f32, y: f32, bbox: RunBBox) -> Option<RunPlacement> {
     if abl + abr <= 0.0 || asc + desc <= 0.0 {
         return None;
     }
-    // Symmetric pad: keeps overhanging ink (italic) and anti-aliased edge texels inside the
-    // quad; the pad texels are transparent, so the quad's pixel-aligned edges blend to nothing.
-    const PAD: i32 = 2;
-    let base_x = (x - abl).floor() as i32 - PAD;
-    let base_y = (y - asc).floor() as i32 - PAD;
-    let right = (x + abr).ceil() as i32 + PAD;
-    let bottom = (y + desc).ceil() as i32 + PAD;
+    // Round the ink bounds outward and keep one guard row above and below for filtering.
+    // Leave an extra horizontal pixel for italic overhang.
+    const PAD_X: i32 = 2;
+    const PAD_Y: i32 = 1;
+    let base_x = (x - abl).floor() as i32 - PAD_X;
+    let base_y = (y - asc).floor() as i32 - PAD_Y;
+    let right = (x + abr).ceil() as i32 + PAD_X;
+    let bottom = (y + desc).ceil() as i32 + PAD_Y;
     Some(RunPlacement {
         base_x,
         base_y,
@@ -425,12 +426,12 @@ mod tests {
         };
         let p = place_run(100.4, 50.6, bbox).unwrap();
         assert_eq!(p.base_x, 97); // floor(100.4 - 1) - 2
-        assert_eq!(p.base_y, 38); // floor(50.6 - 10) - 2
+        assert_eq!(p.base_y, 39); // floor(50.6 - 10) - 1
         assert_eq!(p.w, 35); // ceil(100.4 + 29) + 2 - 97 = 132 - 97
-        assert_eq!(p.h, 17); // ceil(50.6 + 2) + 2 - 38 = 55 - 38
+        assert_eq!(p.h, 15); // ceil(50.6 + 2) + 1 - 39 = 54 - 39
         // The in-raster draw position keeps the anchor's fractional phase exactly.
         assert!((p.draw_x - 3.4).abs() < 1e-4);
-        assert!((p.draw_y - 12.6).abs() < 1e-4);
+        assert!((p.draw_y - 11.6).abs() < 1e-4);
     }
 
     #[test]

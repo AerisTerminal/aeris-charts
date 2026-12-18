@@ -825,7 +825,7 @@ mod tests {
             );
             let icon = axis.crosshair_action_icon.as_ref().unwrap();
             let expected = aeris_charts_render::crosshair_icon::crosshair_icon(
-                (19.0 * 0.9 * dpr).round() as u32,
+                (21.0 * 0.9 * dpr).round() as u32,
             );
             assert_eq!(icon.image.pixels, expected.pixels);
             let mut prims = Vec::new();

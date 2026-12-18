@@ -106,7 +106,9 @@ impl ChartEngine {
         } else {
             raw_price
         };
-        let size = self.axis_metrics().crosshair_price_tag_height();
+        let metrics = self.axis_metrics();
+        let size = metrics.crosshair_price_tag_height();
+        let pane = &self.panes[pane_index];
         let full_x = if side == PriceScaleSide::Right {
             strip_x - size
         } else {
@@ -117,7 +119,7 @@ impl ChartEngine {
             price_scale,
             price,
             x: full_x - self.pane_left,
-            y: snap_y,
+            y: metrics.crosshair_price_tag_center(snap_y, pane.top, pane.height),
             size,
         })
     }
@@ -750,7 +752,7 @@ impl ChartEngine {
         hpr: f64,
         vpr: f64,
     ) {
-        let radius = AxisMetrics::TAG_RADIUS as f32 * vpr as f32;
+        let radius = AxisMetrics::tag_radius_px(vpr);
         let radii = match price_scale {
             AlertPriceScale::Left => [0.0, radius, radius, 0.0],
             AlertPriceScale::Right | AlertPriceScale::Overlay => [radius, 0.0, 0.0, radius],

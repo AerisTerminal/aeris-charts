@@ -343,7 +343,7 @@ test("bar highlight default follows dark and light chart surfaces", async ({ pag
   });
   await page.waitForTimeout(40);
   const light_base = pixel_at(await page.screenshot(), point, viewport);
-  await page.mouse.move(point.x + 1, point.y);
+  await page.mouse.move(point.x, point.y + 2);
   await page.waitForTimeout(40);
   const light_highlight = pixel_at(await page.screenshot(), point, viewport);
   expect(light_highlight[0] + light_highlight[1] + light_highlight[2])

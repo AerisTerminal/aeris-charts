@@ -6,14 +6,14 @@
 //! Hosts measure text at the resolved sizes below (never at `layout.fontSize` with the painted
 //! result shrunk), passing weight through so bold labels measure bold.
 //!
-//! Resolved sizes: axis-attached text runs at 11/12 of `layout.fontSize` (11 CSS px at the
+//! Resolved sizes: axis-attached text runs at `layout.fontSize` (12 CSS px at the
 //! 12 px default) with the configured family and proportional scaling for larger user fonts;
-//! countdown text runs at 10/11 of the axis size (10 CSS px by default). Opacity is never
+//! countdown text runs at 10/12 of the axis size (10 CSS px by default). Opacity is never
 //! reduced to imitate a thinner font.
 
 /// Axis-attached text scale relative to `layout.fontSize`.
-pub(crate) const AXIS_FONT_SCALE: f64 = 11.0 / 12.0;
-/// Countdown text scale relative to `layout.fontSize` (10/11 of the axis size).
+pub(crate) const AXIS_FONT_SCALE: f64 = 1.0;
+/// Countdown text scale relative to `layout.fontSize` (10/12 of the axis size).
 pub(crate) const COUNTDOWN_FONT_SCALE: f64 = 10.0 / 12.0;
 
 /// Fallback `layout.fontSize` when the configured value is non-finite or non-positive.
@@ -24,7 +24,7 @@ const DEFAULT_LAYOUT_FONT_SIZE: f64 = 12.0;
 /// hosts must measure at.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AxisMetrics {
-    /// Resolved axis text size: 11/12 of layout (11 CSS px by default).
+    /// Resolved axis text size: layout size (12 CSS px by default).
     pub axis: f64,
     /// Resolved countdown text size: 10/12 of layout (10 CSS px by default).
     pub countdown: f64,
@@ -51,23 +51,29 @@ impl AxisMetrics {
     /// Tick allowance plus inner padding between the border and tag text.
     pub const PRICE_TEXT_GAP: f64 = 3.0 + 4.0;
     /// Outer padding between tag text and the strip edge.
-    pub const PRICE_PAD_OUTER: f64 = 4.0;
+    pub const PRICE_PAD_OUTER: f64 = 8.0;
     /// Price-strip chrome around the widest required text: border + gap + outer padding.
     pub const PRICE_CHROME: f64 = Self::PRICE_BORDER + Self::PRICE_TEXT_GAP + Self::PRICE_PAD_OUTER;
 
     /// Text inset from the strip border for tick labels and tag text: border + gap.
     pub const PRICE_TEXT_INSET: f64 = Self::PRICE_BORDER + Self::PRICE_TEXT_GAP;
 
-    /// Price tag height: axis text plus 2 px padding above and below (15 CSS px by default).
+    /// Price tag height: axis text plus 2.5 px default padding above and below (17 CSS px by default).
     pub fn price_tag_height(&self) -> f64 {
-        self.axis + 2.0 * 2.0
+        self.axis * 17.0 / 12.0
     }
 
     /// Crosshair price-tag height: the ordinary price tag plus 2 px of additional padding on
-    /// both sides (19 CSS px by default), matching its distinct reference treatment without
+    /// both sides (21 CSS px by default), matching its distinct reference treatment without
     /// changing any other price-attached chip.
     pub fn crosshair_price_tag_height(&self) -> f64 {
-        self.price_tag_height() + 4.0
+        self.axis * 21.0 / 12.0
+    }
+
+    /// Keep the tag and alert button together without changing the price under the pointer.
+    pub fn crosshair_price_tag_center(&self, y: f64, top: f64, height: f64) -> f64 {
+        let inset = self.crosshair_price_tag_height().min(height) / 2.0;
+        top + (y - top).clamp(inset, height - inset)
     }
 
     /// Countdown row height: countdown text plus 2 px padding above and below (14 CSS px by
@@ -92,7 +98,10 @@ impl AxisMetrics {
     pub const TIME_TAG_PAD_X: f64 = 6.0;
 
     /// Shared corner radius for axis-attached price, time, drawing, alert, and live-value chips.
-    pub const TAG_RADIUS: f64 = 1.0;
+    pub fn tag_radius_px(dpr: f64) -> f32 {
+        // Snap the 1 CSS px corner to the same grid as the box edges and border.
+        dpr.round().max(1.0) as f32
+    }
 
     /// Tick stub length painted at the strip edge.
     pub const TICK_LENGTH: f64 = 3.0;
@@ -130,7 +139,7 @@ impl crate::ChartEngine {
         AxisMetrics::new(self.options.get().layout.font_size)
     }
 
-    /// Resolved axis-attached text size in CSS px (11 at the 12 px default). Hosts measure
+    /// Resolved axis-attached text size in CSS px (12 at the 12 px default). Hosts measure
     /// axis labels (ticks, tags, clusters, crosshair, price-line, drawing, trading/alert tags)
     /// at this size with matching weight.
     pub fn axis_font_size(&self) -> f64 {
@@ -172,39 +181,38 @@ mod tests {
     #[test]
     fn default_sizes_match_the_compact_spec() {
         let metrics = AxisMetrics::new(12.0);
-        assert_eq!(metrics.axis, 11.0);
+        assert_eq!(metrics.axis, 12.0);
         assert_eq!(metrics.countdown, 10.0);
-        // Price strip chrome keeps its 1 px border slot + 3 tick + 4 + 4 padding. Visible border
+        // Price strip chrome keeps its 1 px border slot + 3 tick + 4 + 8 padding. Visible border
         // thickness is a paint token and does not perturb the chart's established layout geometry.
-        assert_eq!(AxisMetrics::PRICE_CHROME, 12.0);
+        assert_eq!(AxisMetrics::PRICE_CHROME, 16.0);
         assert_eq!(AxisMetrics::PRICE_TEXT_INSET, 8.0);
-        // Price tags: 11 + 2 + 2. Crosshair price tags add 2 px per side.
+        // Price tags: 12 + 2.5 + 2.5. Crosshair price tags add 2 px per side.
         // Countdown rows: 10 + 2 + 2.
-        assert_eq!(metrics.price_tag_height(), 15.0);
-        assert_eq!(metrics.crosshair_price_tag_height(), 19.0);
+        assert_eq!(metrics.price_tag_height(), 17.0);
+        assert_eq!(metrics.crosshair_price_tag_height(), 21.0);
         assert_eq!(metrics.countdown_row_height(), 14.0);
-        // Time strip: 11 + 1 + 3 + 3 + 3 = 21, even-snapped to 22.
+        // Time strip: 12 + 1 + 3 + 3 + 3 = 22, even-snapped to 22.
         assert_eq!(metrics.time_strip_height(), 22.0);
-        assert_eq!(metrics.time_text_dy(), 1.0 + 3.0 + 3.0 + 11.0 / 2.0);
+        assert_eq!(metrics.time_text_dy(), 1.0 + 3.0 + 3.0 + 12.0 / 2.0);
         // Strip widths: chrome plus text, ceiled, minimum-floored, even-snapped.
-        assert_eq!(AxisMetrics::price_strip_width(35.0, 0.0), 48.0);
+        assert_eq!(AxisMetrics::price_strip_width(35.0, 0.0), 52.0);
         assert_eq!(AxisMetrics::price_strip_width(0.0, 64.0), 64.0);
-        assert_eq!(AxisMetrics::price_tag_width(35.0), 47.0);
+        assert_eq!(AxisMetrics::price_tag_width(35.0), 51.0);
         assert_eq!(AxisMetrics::time_tag_width(40.0), 52.0);
-        assert_eq!(AxisMetrics::TAG_RADIUS, 1.0);
+        assert_eq!(AxisMetrics::tag_radius_px(0.75), 1.0);
+        assert_eq!(AxisMetrics::tag_radius_px(1.25), 1.0);
+        assert_eq!(AxisMetrics::tag_radius_px(1.5), 2.0);
         assert_eq!(AxisMetrics::TICK_LENGTH, 3.0);
     }
 
     #[test]
     fn larger_fonts_scale_proportionally_and_stay_even() {
         let metrics = AxisMetrics::new(20.0);
-        assert_eq!(metrics.axis, 20.0 * 11.0 / 12.0);
+        assert_eq!(metrics.axis, 20.0);
         assert_eq!(metrics.countdown, 20.0 * 10.0 / 12.0);
-        assert_eq!(metrics.price_tag_height(), 20.0 * 11.0 / 12.0 + 4.0);
-        assert_eq!(
-            metrics.crosshair_price_tag_height(),
-            20.0 * 11.0 / 12.0 + 8.0
-        );
+        assert_eq!(metrics.price_tag_height(), 20.0 * 17.0 / 12.0);
+        assert_eq!(metrics.crosshair_price_tag_height(), 20.0 * 21.0 / 12.0);
         assert_eq!(metrics.countdown_row_height(), 20.0 * 10.0 / 12.0 + 4.0);
         let height = metrics.time_strip_height();
         assert_eq!(height % 2.0, 0.0, "time strip stays even-snapped");
@@ -216,7 +224,7 @@ mod tests {
     fn malformed_layout_fonts_fall_back_to_the_default() {
         for bad in [f64::NAN, f64::INFINITY, 0.0, -3.0] {
             let metrics = AxisMetrics::new(bad);
-            assert_eq!(metrics.axis, 11.0);
+            assert_eq!(metrics.axis, 12.0);
             assert_eq!(metrics.countdown, 10.0);
             assert_eq!(metrics.time_strip_height(), 22.0);
         }

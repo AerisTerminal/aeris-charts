@@ -1006,20 +1006,17 @@ without changing any series' `countdown_visible` preference. The horizontal grid
 side when equal orders meet. Hidden and empty named scales retain state without consuming layout or
 receiving labels and input.
 
-Axis chrome is engine-owned and compact: axis-attached text resolves to 11/12 of `layout.fontSize`
-(11 CSS px at the 12 px default) with the configured family, countdown text to 10/12 of layout
-(10 px), scaling proportionally with larger fonts. The price strip keeps a stable 1 px border slot,
-3 px tick, and 4 px padding on each side while the visible border inside that slot uses the canonical
-design-system width; the time strip likewise keeps its existing border slot, text, tick, and vertical padding,
-tick, and vertical padding, snapped to an even CSS-pixel height (22 px by default). Price tags are
-axis text plus 2 px padding above and below (15 px), while the crosshair Y-axis tag alone adds 2 px
-per side (19 px); countdown rows are countdown text plus 2 px padding per side (14 px), and time tags
-fit the strip height with 6 px horizontal padding per side. Axis-attached price, time, drawing,
-alert, and live-value chips share a 1 CSS-pixel corner radius. Tick
-density, collision spacing, drag bounds, and crosshair placement derive from the same metrics, and
-hosts measure axis strings at the axis size and countdown strings at the countdown size with matching
-weight. Font, DPR, formatter, and minimum-dimension changes invalidate measurements, retained labels,
-and layout together.
+The engine uses `layout.fontSize` for axis text (12 CSS px by default) and 10/12 of it for
+countdowns. Hosts measure both at the painted size and weight. Price tags and crosshair price
+tags scale with the font, starting at 17 and 21 px respectively. The crosshair tag and alert
+button stay aligned at pane edges. Moving them inward preserves the line and price at the
+snapped coordinate. Countdown rows add 2 px above and below their text (14 px by default).
+The price strip reserves a 1 px border slot, a 3 px tick, 4 px inner padding and 8 px outer padding.
+The time strip adds a 1 px border slot, 3 px tick and 3 px vertical padding per side, rounded
+up to an even height (22 px by default). Time tags use 6 px horizontal padding per side.
+Axis chips share a 1 CSS px corner radius snapped to at least one whole device pixel. Tick density, collision spacing and drag bounds
+derive from the same metrics. Font, DPR, formatter and minimum-dimension changes invalidate
+measurements, retained labels and layout together.
 
 Pane scale geometry is pane-local. Every scale a pane owns is laid out against that pane's own slot
 height and carries the pane's top edge as its single explicit transform into chart-content space, so
@@ -1652,6 +1649,11 @@ parallel engine-cell-to-host-pane identity map.
 
 ### `aeris_charts_render`
 
+Candles use the same device-column rounding rule for wicks, borders and bodies. When adjacent
+bars have distinct rounded centers but overlap, the earlier bar keeps the shared column.
+The fill fits inside the resulting outline. Wicks and visible borders occupy at least one
+device pixel even below a pixel ratio of one.
+
 This dependency-free crate defines backend-neutral drawing primitives, colors, geometry, bar-width rules, and the ordered `DrawList`. This is the contract shared by every renderer. Pixel snapping, primitive ordering, clipping intent, and geometry must be decided before backend execution whenever possible. Curved polylines expand their Catmull-Rom spline adaptively by device-px interval length — intervals already a few pixels long render as their chord (dense freehand brush samples), long sparse intervals keep up to 16 segments — and round joins are emitted only where a turn opens a visible wedge, so tessellation volume stays proportional to what the pixels can show on every backend. Area fills split segments where their line crosses the base, and band fills use shared crossing triangles where their upper and lower lines swap; neither GPU paints overlapping bow-tie triangles. `line::build_area_fill` records which segments cross, and GPUI traces each resulting lobe separately for its edge fringe from that list rather than by comparing coordinates. Polyline strokes for the GPU backends come from one shared anti-aliased stroker (`line::stroke_aa`): a solid core ending half a device pixel inside the nominal edge, a centered one-pixel coverage transition, faded butt caps, and round joins that fill only the outer wedge of a turn. Neighboring segment triangles are clipped at each joint bisector so translucent inner turns cannot blend twice. A joint clips only when both neighbors extend past the inner geometry each must cover for the other, decided from a fixed four-segment window without allocation; sharp turns between short segments (dense zig-zags, wide strokes) keep both segments whole, accepting a doubly blended inner turn instead of an uncovered notch. Before tessellating, the stroker streams its points through a sleeve simplifier (`STROKE_SIMPLIFY_TOLERANCE_PX`, a quarter device pixel): a point is dropped only while every skipped point stays within that distance of the kept chord and ahead of its start, so spikes, reversals, NaN breaks, and both endpoints survive exactly. A run also ends where consecutive points are a whole device pixel or more apart, so a line at ordinary bar spacing keeps every point and its kept set cannot depend on which point the line starts at while bars scroll past the pane edge. A zoomed-out line with several points per pixel column therefore tessellates in proportion to its visible turns rather than its sample count, with no allocation. It emits each vertex with a signed edge distance, and each executor chooses the encoding — WebGPU multiplies vertex alpha by coverage on top of MSAA, GPUI writes the path shader `st` channel — so both backends tessellate identical geometry. Line points are never snapped to the pixel grid: sub-pixel positions plus coverage are what keep diagonals smooth. The shared draw-list admission rule drops circles with non-finite or non-positive radii and polylines with non-finite or non-positive widths before any executor changes paint state. The Canvas2D contract strokes with round joins and butt caps, matching the reference line renderer. `line::round_rect_polygon` is likewise the single rounded-rectangle tessellation for WebGPU and GPUI, with corner chords scaled to the device radius. For an inside border, `line::round_rect_border` returns the ring triangles together with the outer and inner contours; both executors fan the inner fill over exactly the ring's inner vertices, so fill and ring share their boundary at rounded corners. Shared `line::circle_segments` bounds full-circle chord error to 0.1 device pixel through radius 200, with a 256-segment work cap, and supplies disc, ring, and native arc tessellation.
 
 `Prim::Polyline` dash and dot spans follow the expanded simple, stepped, or curved path through
@@ -1958,7 +1960,9 @@ resident while panning instead of re-rasterizing every run each frame.
 Footprint cell numbers print at one whole-device-pixel size per frame, so row
 heights that drift with autoscale during a pan keep the same runs instead of making every number a
 new raster each frame.
-The rasterizer canvas uses the atlas's own coordinates: each newly rasterized browser text run is
+Each browser text slot rounds the actual ink bounds outward and adds two device pixels for
+horizontal overhang and one above and below for antialiasing. The draw offset preserves the
+anchor's fractional position. The rasterizer canvas uses the atlas's own coordinates: each newly rasterized browser text run is
 drawn, clipped to its slot, at that slot's position, and after lowering the frame uploads one
 GPU-side `copyExternalImageToTexture` per atlas shelf it touched (straight alpha into the sRGB
 atlas). There is no `getImageData` readback and no per-run canvas resize or copy, so a burst of new

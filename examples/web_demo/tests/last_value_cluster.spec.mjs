@@ -9,7 +9,7 @@ import { PNG } from "pngjs";
 const LABEL = [247, 82, 95]; // #f7525f — the deterministic final DOWN bar's label color
 const CHIP = LABEL; // the title chip shares the main label color by default
 const BORDER = [51, 51, 51]; // #333333 - dark axis border (`--border-primary`)
-const ROW = 15; // 11px axis text + 2*2 padding (compact price row)
+const ROW = 17; // 12px axis text + 2.5px padding on each side
 const ROW_CD = 14; // 10px countdown text + 2*2 padding
 
 const test_port = Number.parseInt(process.env.AERIS_CHARTS_TEST_PORT ?? "4174", 10);
@@ -278,7 +278,7 @@ test("last-value cluster paints chip, price, and countdown rows; the chip matche
   const on = await capture(page);
   const box = find_cluster(on, anchor.pane_w);
   expect(box.top, "cluster box should be located").toBeGreaterThanOrEqual(0);
-  // One connected two-row box (15px price + 14px countdown at the default font).
+  // One connected two-row box (17px price + 14px countdown at the default font).
   expect(box.bottom - box.top).toBeGreaterThanOrEqual(ROW + ROW_CD - 4);
   expect(box.bottom - box.top).toBeLessThanOrEqual(ROW + ROW_CD + 4);
   // The title chip sits OUTSIDE the axis strip and ends exactly at the border's pane-side edge,
@@ -410,7 +410,7 @@ test("crosshair price and time glyphs stay centered in their label boxes", async
   expect_white_ink_centered(shot, price_text_label, 2);
   // The compact time box includes border + 3px tick space above the text body. Its glyph is
   // therefore deliberately below the full box center rather than incorrectly centered in it
-  // (1px border + 3px tick + 3px pad above vs 3px pad below the 11px body centers ink 1.5px low).
+  // (1px border + 3px tick + 3px pad above vs 3px pad below the 12px body centers ink 2px low).
   // Measure digit-only ink so the result does not depend on the hovered date: the trailing
   // HH:MM run has no descenders, unlike month names such as "Sep". The digit-only price text
   // in the same font is the reference, which cancels the font's cap-versus-em asymmetry.
@@ -573,6 +573,9 @@ test("precision-zero daily countdown reserves the complete live-label width", as
   });
   const result = await page.evaluate(async () => {
     const now = Math.floor(Date.now() / 1000);
+    // A fixed-width face makes eight countdown characters wider than the retained
+    // six-character price from the original demo even at the smaller countdown size.
+    window.__chart.apply_options({ layout: { fontFamily: "monospace" } });
     const bars = [2, 1, 0].map((days, index) => ({
       time: now - days * 86_400,
       open: 101 + index,
@@ -598,8 +601,8 @@ test("precision-zero daily countdown reserves the complete live-label width", as
   const shot = await capture(page);
   const box = find_cluster(shot, result.pane_w);
   expect(box.top).toBeGreaterThanOrEqual(0);
-  // Compact strips reserve 12px chrome around measured text (34px floor ⇒ 46px minimum).
-  expect(shot.width - result.pane_w).toBeGreaterThanOrEqual(46);
+  // Eight countdown characters plus 16px of space around the text.
+  expect(shot.width - result.pane_w).toBeGreaterThanOrEqual(50);
   const countdown_row = { ...box, top: box.bottom - 14 };
   const is_countdown_ink = (color) => near(color, [247, 200, 199], 24);
   expect(count_where(shot, countdown_row, is_countdown_ink)).toBeGreaterThan(8);
@@ -719,9 +722,9 @@ test("price and countdown chips share an exact edge at any DPR (no attachment ga
       value_y: window.__main.price_to_coordinate(window.__cluster_close),
     }));
     const border_dev_x = Math.round(geom.pane_edge * dpr) + Math.round(4 * dpr);
-    // Full cluster (15px price + 14px countdown rows) centers 7px below the value.
-    const top_dev = Math.round((geom.value_y - 7.5) * dpr);
-    const bottom_dev = Math.round((geom.value_y + 21.5) * dpr);
+    // Full cluster (17px price + 14px countdown rows) centers 7px below the value.
+    const top_dev = Math.round((geom.value_y - ROW / 2) * dpr);
+    const bottom_dev = Math.round((geom.value_y + ROW / 2 + ROW_CD) * dpr);
     const is_box = (x, y) => {
       const o = (y * shot.width + x) * 4;
       return shot.data[o] > 200 && shot.data[o + 1] < 130 && shot.data[o + 2] < 130;

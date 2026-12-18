@@ -130,7 +130,7 @@ pub fn parity_fixture() -> ParityFixture {
         css_width: 1280.0,
         css_height: 720.0,
         pixel_ratio: 1.5,
-        price_axis_width: 46.0,
+        price_axis_width: 52.0,
         time_axis_height: 22.0,
         bar_count: 1000,
         end_time: 1_767_225_600,
