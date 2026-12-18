@@ -164,9 +164,12 @@ impl ChartEngine {
             }
             if time_scale.border_visible && self.time_ticks_visible && self.time_axis_shown() {
                 let y0 = (pane_h * dpr).round();
+                // Pane geometry snaps its origin separately from its bitmap-local coordinates.
+                let origin = (pane_left * dpr).round();
+                let hpr = self.frame_pixel_ratios().0;
                 for x in &axis_frame.time_ticks {
                     rect(
-                        (x * dpr).round() - tick_off,
+                        origin + ((x - pane_left) * hpr).round() - tick_off,
                         y0,
                         f64::from(border_w),
                         tick_len,

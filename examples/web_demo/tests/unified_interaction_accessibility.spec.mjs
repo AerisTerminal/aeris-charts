@@ -64,7 +64,7 @@ test("an armed drawing tool keeps the engine crosshair cursor over series", asyn
   expect(await overlay.evaluate((element) => element.style.cursor)).toBe("crosshair");
 });
 
-test("auto wheel pins the right edge, Ctrl zooms at the cursor, and horizontal deltas pan", async ({ page }) => {
+test("wheel defaults to the cursor, supports right pinning and Ctrl override, and pans horizontally", async ({ page }) => {
   await open_chart(page);
   const box = await page.locator("#chart_container canvas:last-of-type").boundingBox();
   const geometry = await page.evaluate(() => ({
@@ -80,8 +80,15 @@ test("auto wheel pins the right edge, Ctrl zooms at the cursor, and horizontal d
   }), paneX);
   await page.mouse.move(box.x + geometry.paneLeft + paneX, box.y + box.height / 2);
 
-  // Measured TradingView behavior: a plain wheel keeps the right offset (the latest bars stay
-  // put) while the bar under the cursor moves.
+  const initial = await state();
+  expect(initial.rightBarStays).toBe(false);
+  await page.mouse.wheel(0, -24);
+  const focused = await state();
+  expect(focused.spacing).toBeGreaterThan(initial.spacing);
+  expect(focused.logical).toBeCloseTo(initial.logical, 5);
+  expect(focused.offset).not.toBeCloseTo(initial.offset, 8);
+
+  await page.evaluate(() => window.__chart.time_scale().apply_options({ right_bar_stays_on_scroll: true }));
   const beforeZoom = await state();
   expect(beforeZoom.rightBarStays).toBe(true);
   await page.mouse.wheel(0, -24);

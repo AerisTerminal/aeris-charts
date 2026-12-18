@@ -17,7 +17,6 @@ async function open_pair(page) {
     window.__chart.time_scale().apply_options({
       bar_spacing: 6,
       right_offset: 0,
-      right_bar_stays_on_scroll: false,
     });
   });
 }
@@ -27,7 +26,6 @@ async function reset_pair(page) {
     window.__chart.time_scale().apply_options({
       bar_spacing: 6,
       right_offset: 0,
-      right_bar_stays_on_scroll: false,
     });
   });
   const oracle = page.frames().find((frame) => frame.url().includes("/reference.html"));
@@ -35,7 +33,6 @@ async function reset_pair(page) {
     window.__reference.chart.timeScale().applyOptions({
       barSpacing: 6,
       rightOffset: 0,
-      rightBarStaysOnScroll: false,
     });
   });
   // Both implementations invalidate asynchronously. Do not let a pending reset from the previous

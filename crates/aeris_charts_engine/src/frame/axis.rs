@@ -653,14 +653,6 @@ impl ChartEngine {
             general_tooltip: include_transient,
             ..AxisFrame::default()
         };
-        // Time-axis ticks may legitimately extend beyond the last canonical data row when the
-        // host enables display-only future time projection. Price/series geometry must continue
-        // using the canonical visible data range above, but time labels should follow the full
-        // logical viewport and let `axis_time_key_at` decide whether a projected timestamp exists.
-        let visible_time_axis = self
-            .time_scale
-            .visible_strict_range()
-            .map(|range| (range.left(), range.right()));
         let layout_text_color = self.primary_text_color();
         // Per-scale label color (reference `textColor`): the scale's own color when set, else the
         // layout text color (price-axis-widget.ts:569).
@@ -769,14 +761,9 @@ impl ChartEngine {
             }
         }
         let price_tick_labels = 0..out.labels.len();
-        if let Some((from, to)) = visible_time_axis
-            && self.time_axis_shown()
-        {
+        if self.time_axis_shown() {
             let spacing = self.time_scale.bar_spacing();
-            let marks = self.tick_marks.build(spacing, max_label_width);
-            let start = marks.partition_point(|m| m.index < from);
-            let end = marks.partition_point(|m| m.index <= to);
-            let visible = marks[start..end].to_vec();
+            let visible = self.visible_time_marks(max_label_width);
             let mut major = visible.iter().map(|m| m.weight).max().unwrap_or(0);
             // Within a session all full hours have the same visual rank.
             if major > TickMarkWeight::Hour1 as u8 && major < TickMarkWeight::Day as u8 {

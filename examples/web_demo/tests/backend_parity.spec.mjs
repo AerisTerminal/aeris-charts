@@ -1003,8 +1003,7 @@ test("public time and price scale handles are engine-owned and reference-compati
     fix_left_edge: false,
     fix_right_edge: false,
     lock_visible_time_range_on_resize: false,
-    // Measured TradingView default: ordinary wheel zoom keeps the right edge pinned.
-    right_bar_stays_on_scroll: true,
+    right_bar_stays_on_scroll: false,
     shift_visible_range_on_new_bar: true,
     allow_shift_visible_range_on_whitespace_replacement: false,
     allow_bold_labels: true,

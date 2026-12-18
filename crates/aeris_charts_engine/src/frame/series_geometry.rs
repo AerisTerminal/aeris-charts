@@ -405,43 +405,43 @@ impl ChartEngine {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn build_grid_frame(
+    pub(super) fn build_time_grid(
         &self,
         out: &mut Vec<Prim>,
-        marks: &[(i64, u8)],
-        from: i64,
-        to: i64,
-        width: i32,
+        marks: &[TickMark],
         top: i32,
         height: i32,
+        hpr: f64,
+    ) {
+        let lines = &self.options.get().grid.vert_lines;
+        let color = css_color(&lines.color, GRID);
+        let style = crate::line_style_from_u8(lines.style);
+        let width = hpr.floor().max(1.0) as i32;
+        for mark in marks {
+            out.push(Prim::VLine {
+                x: (self.time_scale.index_to_coordinate(mark.index) * hpr).round() as i32,
+                y0: top - width,
+                y1: top + height + width,
+                width,
+                style,
+                color,
+            });
+        }
+    }
+
+    pub(super) fn build_price_grid(
+        &self,
+        out: &mut Vec<Prim>,
+        width: i32,
         hpr: f64,
         vpr: f64,
         scale: &aeris_charts_core::scale::price_scale_core::PriceScaleCore,
         tick_base: i64,
     ) {
         let grid = &self.options.get().grid;
-        let vert = css_color(&grid.vert_lines.color, GRID);
         let horz = css_color(&grid.horz_lines.color, GRID);
-        // reference lineStyle (0 solid … 4 sparse-dotted); the backends expand dash patterns into
-        // segment rects identically.
-        let vert_style = crate::line_style_from_u8(grid.vert_lines.style);
         let horz_style = crate::line_style_from_u8(grid.horz_lines.style);
         let lw = 1f64.max(hpr.floor()) as i32;
-        if grid.vert_lines.visible {
-            for &(idx, _) in marks {
-                if idx >= from && idx <= to {
-                    out.push(Prim::VLine {
-                        x: (self.time_scale.index_to_coordinate(idx) * hpr).round() as i32,
-                        y0: top - lw,
-                        y1: top + height + lw,
-                        width: lw,
-                        style: vert_style,
-                        color: vert,
-                    });
-                }
-            }
-        }
         if grid.horz_lines.visible {
             let edge_inset = self.axis_metrics().axis / 2.0 + 1.0;
             for mark in scale.build_tick_marks(tick_base, edge_inset) {

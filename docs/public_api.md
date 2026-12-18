@@ -239,11 +239,10 @@ semantics survive the reset; only their engine-owned visual styling is restored.
 Default mouse-wheel zoom changes bar spacing by 10% per saturated notch (smaller trackpad deltas
 stay proportional), and one event applies at most one notch, so a fast spin stays controlled.
 Horizontal wheel and trackpad deltas pan 80 px per notch. Dragging a price axis scales its range at
-0.8 of the reference rate. Ordinary wheel zoom keeps the right edge pinned,
-because `right_bar_stays_on_scroll` defaults to `true`: the gap after the latest bar stays constant
-while history compresses or expands. Ctrl/Cmd + wheel, macOS trackpad pinch (delivered as Ctrl +
-wheel), and touch pinch zoom around the pointer instead. Setting `right_bar_stays_on_scroll: false`
-restores cursor-anchored ordinary zoom. Vertical and horizontal deltas independently zoom and pan
+0.8 of the reference rate. Ordinary wheel zoom keeps the time under the pointer fixed by default.
+Set `right_bar_stays_on_scroll: true` to preserve the right offset in bars during ordinary zoom.
+Ctrl/Cmd + wheel and pinch always use the pointer anchor. When zooming time over a price strip,
+the anchor stays inside the plot. Vertical and horizontal deltas independently zoom and pan
 the time scale on the pane, time axis, or price axis; Shift does not change routing.
 `wheel_behavior: "pan"` and `"zoom"` are explicit Aeris extensions; explicit zoom retains
 price-axis wheel zoom.

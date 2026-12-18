@@ -14809,6 +14809,64 @@ fn named_scale_crosshair_labels_use_exact_strips_ranges_and_formatters() {
 }
 
 #[test]
+fn financial_grid_matches_visible_time_ticks_through_zoom_and_projection() {
+    let mut chart = ChartEngine::new(801., 400., 1.25);
+    let times: Vec<_> = (0..365)
+        .map(|i| 1704067200. + f64::from(i) * 86400.)
+        .collect();
+    let values = vec![100.; times.len()];
+    chart
+        .set_series_data(0, &times, &values, &values, &values, &values)
+        .unwrap();
+    chart
+        .apply_options(
+            r#"{"grid":{"vertLines":{"visible":true}},"leftPriceScale":{"visible":true}}"#,
+        )
+        .unwrap();
+    chart.set_time_ticks_visible(true);
+    chart.set_future_time_projection(Some(86400), 90);
+    for (font, spacing, offset) in [(12, 6., 0.), (18, 6.6, 37.), (12, 7.2, -20.)] {
+        chart
+            .apply_options(&format!(r#"{{"layout":{{"fontSize":{font}}}}}"#))
+            .unwrap();
+        chart.apply_bar_spacing_option(spacing);
+        chart.set_right_offset(offset);
+        chart.recompute_layout_with_measure(true, |_, _| 36., |_, _| 30.);
+        let frame = chart.build_frame();
+        let axis = chart.build_axis_frame(chart.axis_label_width_cap(), |_, _| 36., |_, _| 30.);
+        let grid: Vec<_> = frame.panes[0]
+            .under
+            .iter()
+            .filter_map(|p| match p {
+                Prim::VLine { x, .. } => Some(*x),
+                _ => None,
+            })
+            .collect();
+        assert!(grid.len() > 2);
+        let mut chrome = Vec::new();
+        chart.build_axis_primitives_into(&axis, &mut chrome);
+        let ticks: Vec<_> = chrome
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Rect { rect, .. }
+                    if rect.y == (chart.pane_h * chart.dpr).round() as i32
+                        && rect.w == 1
+                        && rect.h > 1 =>
+                {
+                    Some(rect.x)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            grid, ticks,
+            "font {font}, spacing {spacing}, offset {offset}"
+        );
+        assert_eq!(ticks.len(), axis.time_ticks.len());
+    }
+}
+
+#[test]
 fn grid_uses_the_innermost_populated_scale_and_prefers_right_on_equal_order() {
     let mut chart = ChartEngine::new(800.0, 500.0, 1.0);
     chart

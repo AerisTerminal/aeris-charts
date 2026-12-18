@@ -2022,8 +2022,7 @@ impl ChartEngine {
     }
 
     /// Wheel zoom of the time scale at pane x `x`. Ctrl/Cmd zooms around the pointer; otherwise the
-    /// time scale's right-bar policy decides the anchor (by default the right edge stays pinned, as
-    /// measured on TradingView). Every host's wheel path resolves the anchor here.
+    /// time scale defaults to the pointer and optionally preserves the right offset.
     pub fn wheel_zoom_time_scale(&mut self, x: f64, scale: f64, modifiers: InputModifiers) {
         if modifiers.control || modifiers.meta {
             self.time_scale_zoom_focused(x, scale);
@@ -6066,8 +6065,28 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_wheel_preserves_the_pointer_and_clamps_strip_anchors() {
+        for x in [-40., 125.25, 511.75, 860.] {
+            let mut chart = chart();
+            let anchor = f64::clamp(x, 1., chart.time_scale.width());
+            let before = chart.time_scale.coordinate_to_float_index(anchor);
+            for delta_y in [1., -0.5, 0.125] {
+                assert!(chart.input_wheel(WheelSample {
+                    x,
+                    y: 100.,
+                    delta_y,
+                    ..Default::default()
+                }));
+                let after = chart.time_scale.coordinate_to_float_index(anchor);
+                assert!((after - before).abs() < 1e-6, "{x}: {before} -> {after}");
+            }
+        }
+    }
+
+    #[test]
     fn wheel_zoom_pins_the_right_edge_while_modifiers_and_pinch_zoom_at_the_pointer() {
         let mut chart = chart();
+        chart.set_right_bar_stays_on_scroll(true);
         let cursor = 300.0;
         let wheel = |delta_y, modifiers| WheelSample {
             x: cursor,

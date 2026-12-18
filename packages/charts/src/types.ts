@@ -1960,10 +1960,9 @@ export interface time_scale_options {
   /** Keep the visible range constant across chart resizes (reference `lockVisibleTimeRangeOnResize`). */
   lock_visible_time_range_on_resize?: boolean;
   /**
-   * Keep the right-most bar pinned during ordinary time-scale zoom. Defaults to `true`, matching
-   * measured TradingView wheel zoom: the gap after the latest bar stays constant while history
-   * compresses or expands. Ctrl/Cmd + wheel and pinch always zoom around the pointer. Set `false`
-   * for cursor-anchored ordinary zoom (the Lightweight Charts default).
+   * Ordinary wheel zoom keeps the time under the pointer fixed by default. Set this to `true`
+   * to preserve the right offset in bars instead. Ctrl/Cmd + wheel and pinch always use the
+   * pointer anchor, even with right-edge pinning enabled.
    */
   right_bar_stays_on_scroll?: boolean;
   /**

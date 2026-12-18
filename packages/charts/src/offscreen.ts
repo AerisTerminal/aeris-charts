@@ -162,7 +162,7 @@ export interface offscreen_wheel_event {
   delta_mode?: 0 | 1 | 2;
   /** Pixel-mode raw delta unit, in device pixels per CSS pixel; omit for CSS-pixel events. */
   pixel_ratio?: number;
-  /** Ctrl (or `meta_key`, macOS Cmd) zooms around the pointer instead of pinning the right edge. */
+  /** Ctrl (or `meta_key`, macOS Cmd) forces pointer anchoring even when right-edge pinning is enabled. */
   ctrl_key?: boolean;
   shift_key?: boolean;
   alt_key?: boolean;

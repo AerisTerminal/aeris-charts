@@ -217,6 +217,53 @@ test("first candle frame keeps spacing and fits bold hours at the fixed right ed
   expect(result.labels["tick-16:00"].right).toBeCloseTo(result.width, 0);
 });
 
+test("daily grid pixels meet time ticks after zoom and font changes", async ({ page }) => {
+  await open_chart(page);
+  const samples = await page.evaluate(async () => {
+    const { create_chart } = await import("/dist/aeris_charts_financial.js");
+    const host = document.createElement("div");
+    host.style.cssText = "width:801px;height:400px";
+    document.body.append(host);
+    const chart = await create_chart(host, {
+      backend: "canvas2d", autoSize: false,
+      grid: { vertLines: { visible: true, style: 0, color: "#ff00ff" } },
+      timeScale: { borderVisible: true, borderColor: "#ff00ff" },
+    });
+    try {
+      chart.resize(801, 400, 1.25);
+      chart.add_series("candlestick").set_data(Array.from({ length: 365 }, (_, i) => ({
+        time: 1704067200 + i * 86400, open: 100, high: 102, low: 99, close: 101,
+      })));
+      const samples = [];
+      for (const [fontSize, bar_spacing] of [[12, 6], [18, 6.6]]) {
+        chart.apply_options({ layout: { fontSize } });
+        chart.time_scale().apply_options({ bar_spacing, ticks_visible: true });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const canvas = chart.take_screenshot();
+        const ctx = canvas.getContext("2d");
+        const columns = (y) => {
+          const row = ctx.getImageData(0, y, canvas.width, 1).data;
+          const xs = [];
+          for (let i = 0; i < row.length; i += 4) {
+            if (row[i] === 255 && row[i + 1] === 0 && row[i + 2] === 255) xs.push(i / 4);
+          }
+          return xs;
+        };
+        const boundary = Math.round(chart.wasm.pane_height(0) * 1.25);
+        samples.push({ grid: columns(10), ticks: columns(boundary + 2) });
+      }
+      return samples;
+    } finally {
+      chart.remove();
+      host.remove();
+    }
+  });
+  for (const { grid, ticks } of samples) {
+    expect(grid.length).toBeGreaterThan(2);
+    expect(ticks).toEqual(grid);
+  }
+});
+
 test("bar close visibility reaches the browser frame for high-low bars", async ({ page }) => {
   await open_chart(page);
 

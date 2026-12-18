@@ -22,6 +22,7 @@ use aeris_charts_core::model::magnet::{CrosshairMode, magnet_snap_coordinate};
 use aeris_charts_core::model::plot_list::{MismatchDirection, PlotListView, PlotValueIndex};
 use aeris_charts_core::model::price_range::PriceRange;
 use aeris_charts_core::scale::price_scale_core::{PriceScaleCore, PriceScaleMode};
+use aeris_charts_core::scale::time_tick_marks::TickMark;
 use aeris_charts_core::style::{
     AREA_FILL_FAINT_ALPHA, AREA_FILL_STRONG_ALPHA, DEFAULT_BORDER_PRIMARY_HOVER_RGB,
     DEFAULT_BORDER_PRIMARY_RGB, DEFAULT_CROSSHAIR_LABEL_RGB, DEFAULT_NEGATIVE_RGB,
@@ -1910,11 +1911,12 @@ impl ChartEngine {
         output.pixel_ratio = self.dpr;
         output.panes.resize_with(pane_count, FramePane::default);
         output.panes.truncate(pane_count);
-        let time_marks = if layout_dirty || scene_dirty {
-            self.time_marks_for_frame()
-        } else {
-            Vec::new()
-        };
+        let time_marks =
+            if (layout_dirty || scene_dirty) && self.options.get().grid.vert_lines.visible {
+                self.visible_time_marks(self.axis_label_width_cap())
+            } else {
+                Vec::new()
+            };
         let mut retained = std::mem::take(&mut self.retained_frame);
         retained
             .panes
@@ -1945,6 +1947,15 @@ impl ChartEngine {
                 {
                     cache.under.prims.push(background);
                 }
+                if !time_marks.is_empty() && self.pane_uses_financial_time(pi) {
+                    self.build_time_grid(
+                        &mut cache.under.prims,
+                        &time_marks,
+                        top_px as i32,
+                        height_px as i32,
+                        hpr,
+                    );
+                }
                 if let Some((from, to)) = visible {
                     let mut grid_targets: Vec<_> = pane
                         .scale_targets()
@@ -1965,14 +1976,9 @@ impl ChartEngine {
                     });
                     if let Some(grid_target) = grid_targets.first().copied() {
                         let grid_scale = pane_scale(pane, grid_target);
-                        self.build_grid_frame(
+                        self.build_price_grid(
                             &mut cache.under.prims,
-                            &time_marks,
-                            from,
-                            to,
                             pane_w_px as i32,
-                            top_px as i32,
-                            height_px as i32,
                             hpr,
                             vpr,
                             grid_scale,
@@ -3418,14 +3424,21 @@ impl ChartEngine {
         }
     }
 
-    fn time_marks_for_frame(&mut self) -> Vec<(i64, u8)> {
-        // reference time-scale.ts:635 — `(fontSize + 4) * 5 / 8 * tickMarkMaxCharacterLength` with
-        // the grid's fixed 12px estimate; the option widens/narrows the mark spacing.
-        let max_width = (12.0 + 4.0) * 5.0 / 8.0 * f64::from(self.tick_mark_max_character_length);
-        self.time_marks(max_width)
+    // Grid and labels read the same cached selection. Slice by logical viewport so
+    // projected ticks survive without extending the series data range.
+    fn visible_time_marks(&mut self, max_width: f64) -> Vec<TickMark> {
+        let Some(range) = self.time_scale.visible_strict_range() else {
+            return Vec::new();
+        };
+        let marks = self
+            .tick_marks
+            .build(self.time_scale.bar_spacing(), max_width);
+        let start = marks.partition_point(|m| m.index < range.left());
+        let end = marks.partition_point(|m| m.index <= range.right());
+        marks[start..end].to_vec()
     }
 
-    /// Build the time marks used by both the frame grid and host axis labels.
+    /// All selected marks, including those outside the viewport.
     pub fn time_marks(&mut self, max_label_width: f64) -> Vec<(i64, u8)> {
         self.tick_marks
             .build(self.time_scale.bar_spacing(), max_label_width)

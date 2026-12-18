@@ -47,11 +47,7 @@ impl Default for TimeScaleOptions {
             fix_left_edge: false,
             fix_right_edge: false,
             lock_visible_time_range_on_resize: false,
-            // Measured TradingView behavior: ordinary wheel zoom keeps the right edge pinned (the
-            // right offset in bars is preserved), so the latest bars stay put while history
-            // compresses or expands. Ctrl/Cmd wheel zoom and pinch remain anchored at the pointer;
-            // hosts may opt back into cursor-anchored ordinary zoom by setting this to false.
-            right_bar_stays_on_scroll: true,
+            right_bar_stays_on_scroll: false,
             // reference defaults (time-scale-options-defaults.ts:17-18).
             shift_visible_range_on_new_bar: true,
             allow_shift_visible_range_on_whitespace_replacement: false,
@@ -661,6 +657,8 @@ impl TimeScaleCore {
     }
 
     fn zoom_impl(&mut self, zoom_point: Coordinate, scale: f64, keep_zoom_point: bool) {
+        // A wheel or pinch over a price strip still zooms time, anchored at the plot edge.
+        let zoom_point = zoom_point.min(self.width).max(1.0);
         // The anchor is the point the user sees under the cursor, which is the painted transform.
         let float_index_at_zoom_point = self.coordinate_to_float_index(zoom_point);
 
@@ -978,10 +976,11 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_zoom_pins_the_right_edge_by_default_like_tradingview() {
+    fn ordinary_zoom_preserves_the_right_offset_when_pinned() {
         // A unit zoom increment scales bar spacing by exactly 1.1 / 0.9 while the right offset in
         // bars (the gap after the latest bar) stays constant.
         let mut s = scale(400.0, 6.0, 7.0, 500, 300);
+        s.set_right_bar_stays_on_scroll(true);
         assert!(s.options().right_bar_stays_on_scroll);
         let cursor = 250.0;
         let before_index = s.coordinate_to_float_index(cursor);
@@ -996,9 +995,9 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_zoom_is_cursor_anchored_when_the_right_pin_is_disabled() {
+    fn ordinary_zoom_is_cursor_anchored_by_default() {
         let mut s = scale(400.0, 6.0, 0.0, 500, 300);
-        s.set_right_bar_stays_on_scroll(false);
+        assert!(!s.options().right_bar_stays_on_scroll);
         let cursor = 250.0;
         let before = s.coordinate_to_float_index(cursor);
         s.zoom(cursor, 1.0); // zoom in 10%
@@ -1013,6 +1012,7 @@ mod tests {
     #[test]
     fn focused_zoom_keeps_point_under_cursor_even_with_right_bar_pin_enabled() {
         let mut s = scale(400.0, 6.0, 0.0, 500, 300);
+        s.set_right_bar_stays_on_scroll(true);
         let cursor = 250.0;
         let before = s.coordinate_to_float_index(cursor);
         s.zoom_focused(cursor, 1.0);
