@@ -37,6 +37,8 @@ pub const PANE_SEPARATOR_HIT: f64 = 4.0;
 pub const TRADING_TOOLTIP_DWELL_MS: f64 = 450.0;
 /// Host requests retained between drains; the oldest is dropped when a host stops draining.
 const MAX_PENDING_INPUT_EVENTS: usize = 32;
+/// One normalized wheel notch changes time-scale spacing by 12% (one scale unit is 10%).
+const TIME_WHEEL_ZOOM_STEP: f64 = 1.2;
 /// Keyboard `+`/`-` zoom step around the plot center.
 const KEYBOARD_ZOOM_STEP: f64 = 0.5;
 /// Share of the plot width one PageUp/PageDown scrolls.
@@ -2007,7 +2009,11 @@ impl ChartEngine {
             if let Some(target) = price_target {
                 self.price_axis_wheel_zoom(pane, target, sample.y, scale);
             } else {
-                self.wheel_zoom_time_scale(sample.x, scale, sample.modifiers);
+                self.wheel_zoom_time_scale(
+                    sample.x,
+                    scale * TIME_WHEEL_ZOOM_STEP,
+                    sample.modifiers,
+                );
             }
         }
         if scroll {
@@ -6070,13 +6076,16 @@ mod tests {
             let mut chart = chart();
             let anchor = f64::clamp(x, 1., chart.time_scale.width());
             let before = chart.time_scale.coordinate_to_float_index(anchor);
-            for delta_y in [1., -0.5, 0.125] {
+            for delta_y in [1., -0.5, 0.125, -1.] {
+                let spacing = chart.bar_spacing();
                 assert!(chart.input_wheel(WheelSample {
                     x,
                     y: 100.,
                     delta_y,
                     ..Default::default()
                 }));
+                let expected = spacing * (1.0 + 0.12 * delta_y);
+                assert!((chart.bar_spacing() - expected).abs() < 1e-9);
                 let after = chart.time_scale.coordinate_to_float_index(anchor);
                 assert!((after - before).abs() < 1e-6, "{x}: {before} -> {after}");
             }
@@ -6095,12 +6104,12 @@ mod tests {
             modifiers,
             ..WheelSample::default()
         };
-        // Plain wheel: exact 10% steps with the right offset in bars (the gap after the latest bar)
+        // Plain wheel: exact 12% steps with the right offset in bars (the gap after the latest bar)
         // unchanged, wherever the pointer is.
         let spacing = chart.bar_spacing();
         let offset = chart.time_scale.right_offset();
         assert!(chart.input_wheel(wheel(-1.0, InputModifiers::default())));
-        assert!((chart.bar_spacing() - spacing * 0.9).abs() < 1e-9);
+        assert!((chart.bar_spacing() - spacing * 0.88).abs() < 1e-9);
         assert_eq!(chart.time_scale.right_offset(), offset);
 
         // A coalesced fast spin moves exactly one notch.
@@ -6109,7 +6118,7 @@ mod tests {
         let mut coalesced = self::chart();
         assert!(coalesced.input_wheel(wheel(3.0, InputModifiers::default())));
         assert!((coalesced.bar_spacing() - stepped.bar_spacing()).abs() < 1e-9);
-        assert!((coalesced.bar_spacing() - spacing * 1.1).abs() < 1e-9);
+        assert!((coalesced.bar_spacing() - spacing * 1.12).abs() < 1e-9);
 
         // Horizontal wheel pan moves 80 px per normalized wheel notch.
         let mut panned = self::chart();

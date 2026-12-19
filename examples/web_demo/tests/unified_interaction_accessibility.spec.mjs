@@ -88,6 +88,15 @@ test("wheel defaults to the cursor, supports right pinning and Ctrl override, an
   expect(focused.logical).toBeCloseTo(initial.logical, 5);
   expect(focused.offset).not.toBeCloseTo(initial.offset, 8);
 
+  // A large wheel event saturates at a single 12% step regardless of device scale.
+  await page.mouse.wheel(0, -400);
+  const zoomedIn = await state();
+  expect(zoomedIn.spacing).toBeCloseTo(focused.spacing * 1.12, 6);
+  await page.mouse.wheel(0, 400);
+  const zoomedOut = await state();
+  expect(zoomedOut.spacing).toBeCloseTo(zoomedIn.spacing * 0.88, 6);
+  expect(zoomedOut.logical).toBeCloseTo(initial.logical, 5);
+
   await page.evaluate(() => window.__chart.time_scale().apply_options({ right_bar_stays_on_scroll: true }));
   const beforeZoom = await state();
   expect(beforeZoom.rightBarStays).toBe(true);

@@ -624,9 +624,8 @@ pub const PINCH_ZOOM_INTENSITY: f64 = 5.0;
 /// wheel notch, minus for the "natural" direction.
 pub const WHEEL_SCROLL_PX_PER_DELTA: f64 = -80.0;
 
-/// Convert a host-normalized wheel delta to the reference zoom increment: a full notch changes bar
-/// spacing by 10%. The input saturates at one notch per sample, so a fast spin that the browser or
-/// OS coalesces into one large delta still moves one controlled step.
+/// Limit a host-normalized wheel delta to one notch before applying the target-specific
+/// zoom rate. A coalesced fast spin still moves one controlled step.
 pub fn wheel_zoom_scale(delta_y: f64) -> f64 {
     if !delta_y.is_finite() {
         return 0.0;

@@ -236,7 +236,7 @@ semantic follow states such as unpinned series colors and price-scale text. Wate
 visibility, scale modes/ranges/margins/layout constraints, viewport zoom/scroll, and indicator/data
 semantics survive the reset; only their engine-owned visual styling is restored.
 
-Default mouse-wheel zoom changes bar spacing by 10% per saturated notch (smaller trackpad deltas
+Default mouse-wheel zoom changes bar spacing by 12% per saturated notch (smaller trackpad deltas
 stay proportional), and one event applies at most one notch, so a fast spin stays controlled.
 Horizontal wheel and trackpad deltas pan 80 px per notch. Dragging a price axis scales its range at
 0.8 of the reference rate. Ordinary wheel zoom keeps the time under the pointer fixed by default.

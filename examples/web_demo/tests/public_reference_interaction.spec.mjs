@@ -97,11 +97,17 @@ async function dispatch_wheel_pair(page, trace, axis = false) {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 }
 
+// Compare the change in spacing, since a full notch moves Aeris 12% and the reference 10%.
+function expected_wheel_ratio(before, after) {
+  return 1 + (after.reference.spacing / before.reference.spacing - 1) * 1.2;
+}
+
 test("normalized wheel traces retain behavior learned from the public reference fixture", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "synthetic line/page WheelEvent scaling differs across browser test drivers");
   await open_pair(page);
   for (const trace of [
     { deltaX: 0, deltaY: -24, deltaMode: 0 },
+    { deltaX: 0, deltaY: 24, deltaMode: 0 },
     { deltaX: 0, deltaY: -1, deltaMode: 1 },
     { deltaX: 0, deltaY: -1, deltaMode: 2 },
     { deltaX: 18, deltaY: 0, deltaMode: 0 },
@@ -114,7 +120,7 @@ test("normalized wheel traces retain behavior learned from the public reference 
     await dispatch_wheel_pair(page, trace);
     const after = await states(page);
     expect(after.Aeris.spacing / before.Aeris.spacing, JSON.stringify(trace))
-      .toBeCloseTo(after.reference.spacing / before.reference.spacing, 8);
+      .toBeCloseTo(expected_wheel_ratio(before, after), 8);
     if (trace.deltaY === 0) {
       expect(after.Aeris.offset - before.Aeris.offset, JSON.stringify(trace))
         .toBeCloseTo(after.reference.offset - before.reference.offset, 6);
@@ -129,7 +135,7 @@ test("normalized wheel traces retain behavior learned from the public reference 
   await dispatch_wheel_pair(page, { deltaX: 0, deltaY: -24, deltaMode: 0 }, true);
   const after_axis = await states(page);
   expect(after_axis.Aeris.spacing / before_axis.Aeris.spacing)
-    .toBeCloseTo(after_axis.reference.spacing / before_axis.reference.spacing, 8);
+    .toBeCloseTo(expected_wheel_ratio(before_axis, after_axis), 8);
 });
 
 test("pane drag slop and click/double-click callback counts match the oracle", async ({ page, browserName }) => {
