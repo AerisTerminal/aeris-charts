@@ -2218,6 +2218,15 @@ Run `cargo run --manifest-path crates/aeris_charts_render_gpui/tools/consumer/Ca
 
 GPUI scene construction is measured by `cargo run -p aeris_charts_render_gpui --example plan_bench --release`, which holds every fixture's p99 lowering time within 2 ms and the zoomed-out indicator fixture (`fixtures::dense_indicator_chart`: 4,000 visible candles, colored overlay volume, and five EMA lines) within 200,000 path commands. The always-run test `crates/aeris_charts_render_gpui/tests/dense_chart.rs` checks the same fixture by counts: path commands per line point and GPUI primitives submitted for its quads. `examples/gpui_dense_hover.rs` drives that fixture's crosshair in a real GPUI window and reports frame intervals, geometry paints and replays, and CPU paint cost including view prepaint. Compare with `AERIS_CHARTS_DENSE_DIRECT=1` in the same release binary. For a moving viewport use `AERIS_CHARTS_DENSE_PAN=1` with more loaded bars than visible bars.
 
+The portable Chromium suite in `examples/web_demo/tests/backend_parity.spec.mjs` compares
+presented Canvas2D and WebGPU candle panes byte for byte across the spacing, DPR and theme
+cases in `examples/web_demo/fixtures/d1/reference_matrix.json` plus a tight 2.5 px spacing.
+It checks body and wick columns, gaps, theme backgrounds and price-tag geometry independently
+of backend agreement. Subpixel spacing uses the varied OHLC fixture to exercise aggregation.
+The 3× high-contrast price tag allows one four-sample coverage step only at its rounded outer
+corners. Pointer probes check crosshair price tags at both pane edges. The separate
+`@machine` comparison against Lightweight Charts retains its regional pixel budgets.
+
 Run Playwright for browser behavior, rendering, interaction, packaging, or parity changes. Run GPUI parity and replay checks for GPUI executor changes. The Windows native GPUI CI job runs the official-window pixel-parity harness against tiny-skia and fails on a missing capture or any crisp-rect mismatch; the same harness enforces the crosshair icon image against native rendering with at most one channel value of blending-rounding difference. Linux CI selects GPUI's X11 compositor and Mesa's software EGL path under Xvfb, then captures the real 1× window pixels for crisp rectangles and filled meshes. Its filled-scene gate bounds the measured edge residual against tiny-skia while mesh tests verify a coverage ramp on AreaFill, BandFill, Triangle, and RoundRect. Changes to the icon source or masks also run `node examples/web_demo/build_crosshair_icon.mjs --check`.
 
 The evidence harness has one entry point:

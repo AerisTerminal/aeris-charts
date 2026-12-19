@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import { fixture_theme } from "../fixture_styles.js";
 import { test, monitor_page, wait_for_chart } from "./page_ready.mjs";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/d1/candles.json", import.meta.url), "utf8"));
@@ -1306,6 +1307,177 @@ test("reference 5.2 reference is deterministic and reports Aeris fidelity @machi
     expect(report[name].perceptual_percent / 100, `${name} exceeded its recorded reference fidelity ceiling`).toBeLessThanOrEqual(ceiling);
   }
 });
+
+// Keep the portable gate independent of OS-specific reference font rasterization.
+// Fixed device widths come from the reference width curve and crosshair parity.
+const candle_cases = [
+  ...reference_matrix.cases,
+  { name: "dpr-1-spacing-2_5-dark", dpr: 1, spacing: 2.5, theme: "dark" },
+];
+
+const candle_widths = new Map([
+  ["2.5@1", 3], ["6@1", 5], ["6@1.25", 5], ["6@1.5", 7],
+  ["6@2", 10], ["6@3", 15], ["50@1.5", 59],
+]);
+
+function candle_ink(png, x, y) {
+  const i = 4 * (y * png.width + x);
+  return png.data[i] > 180 && png.data[i + 1] < 80 && png.data[i + 2] > 180;
+}
+
+function price_tag_rows(image, pane_width, dpr) {
+  // Probe the inner padding, between the strip border and the first glyph.
+  const x = Math.round((pane_width + 4) * dpr);
+  const rows = [];
+  for (let y = 0; y < image.height; y++) {
+    if (candle_ink(image, x, y)) rows.push(y);
+  }
+  return rows;
+}
+
+async function capture_candle_case(page, entry, backend) {
+  const query = new URLSearchParams({
+    runtimeTest: "presentedFrame", backend, forceFallbackAdapter: "1",
+    theme: entry.theme, dpr: entry.dpr, spacing: entry.spacing,
+  });
+  await page.goto(`/?${query}`);
+  await wait_for_chart(page);
+  const geometry = await page.evaluate(async (spacing) => {
+    const { __chart: chart, __main: series, __data: data } = window;
+    // At subpixel spacing retain the varied OHLC history to exercise aggregation.
+    // Otherwise use horizontal slices through identical bodies and upper wicks.
+    if (spacing >= 1) {
+      series.apply_options({ up_color: "#ff00ff", wick_up_color: "#ff00ff", border_up_color: "#ff00ff" });
+      series.set_data(data.map(({ time }) => ({ time, open: 100, high: 115, low: 95, close: 110 })));
+      chart.time_scale().apply_options({ bar_spacing: spacing, right_offset: 0 });
+    }
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const time = chart.time_scale();
+    return {
+      spacing: time.options().bar_spacing, width: time.width(), height: chart.wasm.pane_height(0),
+      centers: [6, 5, 4, 3, 2].map((n) => time.logical_to_coordinate(data.length - n)),
+      body: series.price_to_coordinate(105), wick: series.price_to_coordinate(112),
+      close: series.price_to_coordinate(110),
+    };
+  }, entry.spacing);
+  expect(await page.evaluate(() => window.__chart.backend())).toBe(backend === "auto" ? "webgpu" : backend);
+  const bytes = await page.screenshot({ animations: "disabled" });
+  return { bytes, image: PNG.sync.read(bytes), geometry };
+}
+
+function check_candle_ink({ image, geometry }, { spacing, dpr }) {
+  const { centers, body, wick, width } = geometry;
+  const xs = centers.map((x) => Math.round(x * dpr));
+  for (let i = 1; i < centers.length; i++) {
+    expect(centers[i] - centers[i - 1]).toBeCloseTo(spacing, 8);
+  }
+  const body_width = candle_widths.get(`${spacing}@${dpr}`);
+  expect(body_width, "each spacing/DPR pair needs a calibrated width").toBeDefined();
+  for (const [price_y, size] of [[body, body_width], [wick, Math.floor(dpr)]]) {
+    const y = Math.round(price_y * dpr);
+    const left = xs[0];
+    const right = xs.at(-1);
+    const ink = Array.from({ length: right - left }, (_, i) => candle_ink(image, left + i, y));
+    const expected = ink.map((_, i) => xs.some((x) => {
+      const start = x - Math.floor(size / 2);
+      return left + i >= start && left + i < start + size;
+    }));
+    expect(ink, `candle columns at y=${y}`).toEqual(expected);
+  }
+  const rows = price_tag_rows(image, width, dpr);
+  expect([Math.floor(17 * dpr), Math.ceil(17 * dpr)]).toContain(rows.length);
+  const top = rows[0];
+  const bottom = rows.at(-1);
+  expect(bottom - top + 1, "unbroken tag fill").toBe(rows.length);
+  expect(Math.abs((top + bottom + 1) / 2 - geometry.close * dpr)).toBeLessThanOrEqual(1);
+  return { top, bottom };
+}
+
+// The 3x magenta tag has two 3x3 rounded corners. At full contrast the 4-sample
+// GPU resolves a partial pixel in 1/4 steps (observed peak 57/255 vs Canvas2D).
+// Allow one sample only inside those corners. Keep the normal AA limit elsewhere.
+function check_axis_edges(a, b, tag) {
+  const diff = rgba_diff(a.data, b.data, 0);
+  expect(diff.different_pixels).toBeLessThanOrEqual(2600);
+  if (!tag || diff.maximum_channel_delta <= 40) {
+    expect(diff.maximum_channel_delta).toBeLessThanOrEqual(40);
+    return;
+  }
+  for (let i = 0; i < a.data.length; i++) {
+    const delta = Math.abs(a.data[i] - b.data[i]);
+    if (delta <= 40) continue;
+    const pixel = Math.floor(i / 4);
+    const x = pixel % a.width;
+    const y = Math.floor(pixel / a.width);
+    const corner = x >= a.width - 3 && y >= tag.top && y <= tag.bottom &&
+      Math.min(y - tag.top, tag.bottom - y) < 3;
+    expect(delta, `axis edge at ${x},${y}`).toBeLessThanOrEqual(corner ? 64 : 40);
+  }
+}
+
+for (const entry of candle_cases) {
+  test.describe(`candle fidelity ${entry.name}`, () => {
+    test.use({ deviceScaleFactor: entry.dpr, colorScheme: entry.theme,
+      viewport: { width: fixture.css_width, height: fixture.css_height } });
+    test("presented candles and axes match across backends", async ({ page }, test_info) => {
+      const canvas = await capture_candle_case(page, entry, "canvas2d");
+      const gpu = await capture_candle_case(page, entry, "auto");
+      try {
+        expect(gpu.geometry).toEqual(canvas.geometry);
+        const { width, height, spacing } = canvas.geometry;
+        expect(spacing).toBe(entry.spacing);
+        expect(height).toBe(fixture.css_height - fixture.time_axis_height);
+        const size = [fixture.css_width, fixture.css_height].map((v) => Math.round(v * entry.dpr));
+        for (const { image } of [canvas, gpu]) {
+          expect([image.width, image.height]).toEqual(size);
+        }
+        const pane = (png) => crop_png(png, 0, 0, Math.round(width * entry.dpr), Math.round(height * entry.dpr));
+        expect(pane(gpu.image).data.equals(pane(canvas.image).data), "exact pane pixels").toBe(true);
+        const tag = spacing >= 1 ? check_candle_ink(canvas, entry) : null;
+        check_axis_edges(canvas.image, gpu.image, entry.dpr === 3 ? tag : null);
+        const background = fixture_theme(entry.theme).background;
+        const rgb = Buffer.from(background.slice(1), "hex");
+        // The top margin is above every wick. Ignore isolated grid and border pixels.
+        let matches = 0;
+        const samples = Math.floor(width * entry.dpr);
+        for (let x = 0; x < samples; x++) {
+          const i = (canvas.image.width * 4 + x) * 4;
+          if (canvas.image.data.subarray(i, i + 3).equals(rgb)) matches++;
+        }
+        expect(matches, "theme background").toBeGreaterThan(samples / 2);
+      } catch (error) {
+        for (const [name, shot] of [["canvas2d", canvas], ["webgpu", gpu]]) {
+          await test_info.attach(`${name}.png`, { body: shot.bytes, contentType: "image/png" });
+        }
+        throw error;
+      }
+    });
+  });
+}
+
+for (const backend of ["canvas2d", "auto"]) {
+  test(`crosshair price tag stays inside both pane edges (${backend})`, async ({ page }) => {
+    await page.goto(`/?runtimeTest=presentedFrame&backend=${backend}&forceFallbackAdapter=1`);
+    await wait_for_chart(page);
+    const { width, height, dpr } = await page.evaluate(() => {
+      window.__chart.apply_options({
+        crosshair: { mode: 0, horzLine: { labelBackgroundColor: "#ff00ff" } },
+      });
+      return { width: window.__chart.time_scale().width(), height: window.__chart.wasm.pane_height(0), dpr: devicePixelRatio };
+    });
+    for (const y of [1, height - 1]) {
+      await page.mouse.move(Math.floor(width / 2), y);
+      await settle_page(page);
+      const image = PNG.sync.read(await page.screenshot({ animations: "disabled" }));
+      const rows = price_tag_rows(image, width, dpr);
+      const top = Math.round((y === 1 ? 0 : height - 21) * dpr);
+      const bottom = Math.round((y === 1 ? 21 : height) * dpr);
+      expect(rows).toEqual(Array.from({ length: bottom - top }, (_, i) => top + i));
+    }
+    expect(await page.evaluate(() => window.__chart.backend())).toBe(backend === "auto" ? "webgpu" : backend);
+  });
+}
 
 test("reference spacing, DPR, and theme matrix reports regional fidelity @machine", async ({ browser }, test_info) => {
   expect(reference_matrix.fixture).toBe(fixture.name);
